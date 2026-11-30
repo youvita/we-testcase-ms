@@ -579,6 +579,12 @@ export const draftPrefixSchema = z.object({
   tcIdPrefix: z.string().max(60).nullish(),
 });
 
+/** One module for several drafts: renaming a module's group before accepting. */
+export const draftModuleSchema = z.object({
+  ids: z.array(z.string().min(1)).min(1).max(500),
+  moduleName: trimmed(120).min(1, "Module is required"),
+});
+
 export const draftReviewSchema = z.object({
   action: z.enum(["accept", "reject"]),
   ids: z

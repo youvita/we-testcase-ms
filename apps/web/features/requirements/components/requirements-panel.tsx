@@ -210,8 +210,9 @@ export function RequirementsPanel({
 
   const paging = useClientPagination(visible, `${search}|${docFilter}|${coverage}`);
 
-  // Always paged. With more than one section, a page's rows are grouped under
-  // their sections (counts and progress still cover the whole section).
+  // Always paged. With sections, a page's rows are grouped under them — one
+  // section too, so a single module looks as it does among several (counts
+  // and progress still cover the whole section).
   const groupsOf = (items: RequirementDto[]) => {
     const byKey = new Map<string, Group>();
     for (const req of items) {
@@ -234,7 +235,7 @@ export function RequirementsPanel({
   };
   const allGroups = useMemo(() => groupsOf(visible), [visible]);
   const groups = useMemo(() => groupsOf(paging.pageItems), [paging.pageItems]);
-  const grouped = allGroups.length > 1 || byFolder;
+  const grouped = allGroups.length > 1 || byFolder || allGroups.some((group) => group.section);
 
   // Each folder's summary covers all its requirements, whatever the filter.
   const folderProgress = useMemo(() => {
@@ -470,7 +471,7 @@ export function RequirementsPanel({
               <SelectItem value="uncovered">Not covered</SelectItem>
               <SelectItem value="covered">Covered</SelectItem>
               <SelectItem value="questions">With open questions</SelectItem>
-              <SelectItem value="changes">Changed in new version</SelectItem>
+              <SelectItem value="changes">Changes to handle</SelectItem>
               <SelectItem value="verified">Verified by the PO</SelectItem>
               <SelectItem value="unverified">Not verified by the PO</SelectItem>
               <SelectItem value="removed">Removed</SelectItem>
@@ -1296,7 +1297,7 @@ function FolderRow({
               {counts.changed > 0 && (
                 <span className="text-status-blocked">
                   {" · "}
-                  {counts.changed} changed in new version
+                  {counts.changed} change{counts.changed === 1 ? "" : "s"} to handle
                 </span>
               )}
               {counts.unverified > 0 && (

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { prisma } from "@/lib/prisma";
 import { createProject, resetDatabase } from "@/test/db";
+import { API_SPEC_MARKER } from "@/utils/openapi-markdown";
 
 import type { SessionUser } from "@/lib/session";
 
@@ -142,5 +143,119 @@ describe("a PRD", () => {
       data: { projectId: project.id, createdById: owner.id, kind: "PRD", title: "PRD", content: "x", charCount: 1 },
     });
     await expect(startExtraction(prd.id, owner as unknown as SessionUser)).rejects.toThrow(/product background/);
+  });
+});
+
+describe("a requirement's own document", () => {
+  it("is background when drafting its cases, but not an API spec or a document outside the batch", async () => {
+    const { project, owner } = await createProject();
+    const doc = (kind: "PRD" | "FRD" | "OTHER", title: string, content: string) =>
+      prisma.requirementDoc.create({
+        data: { projectId: project.id, createdById: owner.id, kind, title, content, charCount: content.length },
+      });
+    const ia = await doc(
+      "FRD",
+      "2FA IA",
+      "Release Objective / Summary Add 2FA so a stolen password alone cannot open a billing account.\n\nRow 11:\n- Name *: 2FA Login",
+    );
+    const spec = await doc("OTHER", "Auth API", `${API_SPEC_MARKER}\n\n### POST /auth/otp\nIdentifier: POST /auth/otp`);
+    await doc("FRD", "Reports FRD", "Monthly revenue report for finance.");
+    const fromIa = await prisma.requirement.create({
+      data: { docId: ia.id, projectId: project.id, code: "REQ-1", title: "User verifies an OTP after the password" },
+    });
+    const fromSpec = await prisma.requirement.create({
+      data: { docId: spec.id, projectId: project.id, code: "REQ-2", title: "POST /auth/otp checks the code" },
+    });
+    const job = await prisma.aiJob.create({
+      data: {
+        projectId: project.id,
+        createdById: owner.id,
+        kind: "GENERATE_TEST_CASES",
+        input: { requirementIds: [fromIa.id, fromSpec.id], platform: "WEB", depth: "essential" },
+      },
+    });
+
+    (globalThis as { __aiJobs?: { resumed?: Promise<void> } }).__aiJobs!.resumed = undefined;
+    await resumeJobs();
+    await vi.waitFor(
+      async () => {
+        const row = await prisma.aiJob.findUniqueOrThrow({ where: { id: job.id } });
+        if (row.status === "RUNNING" || row.status === "QUEUED") throw new Error("still going");
+      },
+      { timeout: 5_000, interval: 20 },
+    );
+
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain("The document these requirements come from");
+    expect(prompts[0]).toContain("a stolen password alone cannot open a billing account");
+    // The API spec's requirement already names its endpoint; the spec itself is not repeated.
+    expect(prompts[0]).not.toContain(API_SPEC_MARKER);
+    expect(prompts[0]).not.toContain("Monthly revenue report");
+    // No PRD in the project: no product background block.
+    expect(prompts[0]).not.toContain("Product background, from the PRD");
+  });
+
+  it("is left out when it is a PRD", async () => {
+    const { project, owner } = await createProject();
+    const prd = await prisma.requirementDoc.create({
+      data: { projectId: project.id, createdById: owner.id, kind: "PRD", title: "PRD", content: "Merchants reconcile monthly.", charCount: 28 },
+    });
+    const req = await prisma.requirement.create({
+      data: { docId: prd.id, projectId: project.id, code: "REQ-1", title: "Something" },
+    });
+    await prisma.aiJob.create({
+      data: {
+        projectId: project.id,
+        createdById: owner.id,
+        kind: "GENERATE_TEST_CASES",
+        input: { requirementIds: [req.id], platform: "WEB", depth: "essential" },
+      },
+    });
+
+    (globalThis as { __aiJobs?: { resumed?: Promise<void> } }).__aiJobs!.resumed = undefined;
+    await resumeJobs();
+    await vi.waitFor(() => expect(prompts).toHaveLength(1), { timeout: 5_000, interval: 20 });
+    // Already there as product background; not a second time as the source.
+    expect(prompts[0]).not.toContain("The document these requirements come from");
+    expect(prompts[0]!.match(/Merchants reconcile monthly/g)).toHaveLength(1);
+  });
+});
+
+describe("the module a draft goes under", () => {
+  it("is the one the requirement's section names, over the model's pick", async () => {
+    const { project, owner } = await createProject();
+    const ia = await prisma.requirementDoc.create({
+      data: { projectId: project.id, createdById: owner.id, kind: "FRD", title: "IA", content: "x", charCount: 1 },
+    });
+    const named = await prisma.requirement.create({
+      data: { docId: ia.id, projectId: project.id, code: "REQ-1", title: "Verify OTP", section: "Module 1: Login & Security" },
+    });
+    const plain = await prisma.requirement.create({
+      data: { docId: ia.id, projectId: project.id, code: "REQ-2", title: "Bill list", section: "3.2 Billing" },
+    });
+    await prisma.aiJob.create({
+      data: {
+        projectId: project.id,
+        createdById: owner.id,
+        kind: "GENERATE_TEST_CASES",
+        input: { requirementIds: [named.id, plain.id], platform: "WEB", depth: "essential" },
+      },
+    });
+
+    (globalThis as { __aiJobs?: { resumed?: Promise<void> } }).__aiJobs!.resumed = undefined;
+    await resumeJobs();
+    await vi.waitFor(
+      async () => {
+        if ((await prisma.testCaseDraft.count()) < 2) throw new Error("still going");
+      },
+      { timeout: 5_000, interval: 20 },
+    );
+
+    const drafts = await prisma.testCaseDraft.findMany({ orderBy: { title: "asc" } });
+    // The mock model always answers "Login".
+    expect(drafts.map((d) => [d.title, d.moduleName])).toEqual([
+      ["Check REQ-1", "Login & Security"],
+      ["Check REQ-2", "Login"],
+    ]);
   });
 });

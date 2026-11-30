@@ -222,7 +222,8 @@ export type RequirementDto = {
   previous: RequirementSnapshot | null;
   /** An earlier requirement this one may replace under a new code; QA decides. */
   possibleMatch: { id: string; code: string; title: string } | null;
-  testCases: { id: string; tcId: string; status: ExecutionStatus }[];
+  /** `needsCheck`: its requirement changed since QA last confirmed the case still holds. */
+  testCases: { id: string; tcId: string; status: ExecutionStatus; needsCheck: boolean }[];
   /** Pending AI drafts that would cover this requirement. */
   pendingDraftCount: number;
   /** When the PO (an admin) confirmed its text, and who; null while not. */

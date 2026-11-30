@@ -258,6 +258,96 @@ export async function addRequirementDocVersion(
   return updated;
 }
 
+/**
+ * Take back the latest version: the document gets the text before it, and its
+ * requirements go back to how they were before that version was read.
+ *
+ * - added by it: deleted, with their links to test cases (the cases stay);
+ *   one it brought back from removed is removed again.
+ * - changed by it: the earlier text returns, and the "requirement changed"
+ *   flag it put on their test cases is cleared. The PO verifies them again.
+ * - not found by it and since confirmed removed: back in force.
+ *
+ * What the reading before it found is not kept, so no badges show afterwards.
+ */
+export async function undoLatestDocVersion(docId: string) {
+  const doc = await prisma.requirementDoc.findUnique({
+    where: { id: docId },
+    select: { version: true },
+  });
+  if (!doc) throw notFound("Document");
+  const earlier = await prisma.requirementDocVersion.findUnique({
+    where: { docId_version: { docId, version: doc.version - 1 } },
+  });
+  if (!earlier) throw badRequest("This document has no earlier version to go back to");
+  const reading = await prisma.aiJob.findFirst({
+    where: { docId, status: { in: ["QUEUED", "RUNNING"] } },
+    select: { id: true },
+  });
+  if (reading) throw badRequest("This document is being read. Try again once it finishes.");
+
+  const uploadedAt = earlier.replacedAt;
+  const touched = await prisma.requirement.findMany({
+    where: { docId, changedInVersion: doc.version },
+    select: { id: true, change: true, previous: true, createdAt: true },
+  });
+
+  const created = (row: (typeof touched)[number]) => row.change === "ADDED" && row.createdAt >= uploadedAt;
+
+  await prisma.$transaction(async (tx) => {
+    await tx.requirement.deleteMany({ where: { id: { in: touched.filter(created).map((row) => row.id) } } });
+    // Codes are unique per document and may have swapped between rows: free
+    // them before any takes its old one back. Only these get earlier text
+    // back; a MISSING row's `previous` is left from an older reading.
+    const recoded = touched.filter(
+      (row) => !created(row) && row.previous && (row.change === "CHANGED" || row.change === "ADDED"),
+    );
+    for (const row of recoded) {
+      await tx.requirement.update({ where: { id: row.id }, data: { code: `undo:${row.id}` } });
+    }
+
+    for (const row of touched) {
+      if (created(row)) continue;
+      const before = row.previous as RequirementSnapshot | null;
+      const reset = { change: null, changedInVersion: null, previous: Prisma.DbNull, possibleMatchId: null };
+      if (row.change === "ADDED") {
+        // It was removed before this version found it again.
+        await tx.requirement.update({
+          where: { id: row.id },
+          data: { ...reset, ...(before ? textOf(before) : {}), status: "REMOVED" },
+        });
+        continue;
+      }
+      if (row.change === "CHANGED" && before) {
+        await tx.requirement.update({ where: { id: row.id }, data: { ...reset, ...textOf(before) } });
+        await tx.testCaseRequirement.updateMany({
+          where: { requirementId: row.id, requirementChangedAt: { gte: uploadedAt } },
+          data: { requirementChangedAt: null },
+        });
+        continue;
+      }
+      await tx.requirement.update({
+        where: { id: row.id },
+        // Only one this version did not find can have been removed since.
+        data: { ...reset, ...(row.change === "MISSING" ? { status: "ACTIVE" as const } : {}) },
+      });
+    }
+
+    await tx.requirementDoc.update({
+      where: { id: docId },
+      data: {
+        version: earlier.version,
+        content: earlier.content,
+        charCount: earlier.charCount,
+        fileName: earlier.fileName,
+      },
+    });
+    await tx.requirementDocVersion.delete({ where: { id: earlier.id } });
+  });
+
+  return { version: earlier.version };
+}
+
 /** Its requirements go with it, and so do their links to test cases. The cases stay. */
 export async function deleteRequirementDoc(docId: string) {
   await prisma.requirementDoc.delete({ where: { id: docId } });
@@ -282,6 +372,7 @@ export async function listRequirements(
         testCases: {
           where: { testCase: { deletedAt: null } },
           select: {
+            requirementChangedAt: true,
             testCase: { select: { id: true, tcId: true, status: true } },
           },
           orderBy: { testCase: { tcId: "asc" } },
@@ -320,7 +411,7 @@ export async function listRequirements(
       change,
       previous: change === "CHANGED" ? (row.previous as RequirementSnapshot | null) : null,
       possibleMatch: row.possibleMatch,
-      testCases: row.testCases.map((link) => link.testCase),
+      testCases: row.testCases.map((link) => ({ ...link.testCase, needsCheck: link.requirementChangedAt !== null })),
       pendingDraftCount: pendingByRequirement.get(row.id) ?? 0,
       verifiedAt: row.verifiedAt?.toISOString() ?? null,
       verifiedBy: row.verifiedBy,

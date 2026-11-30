@@ -19,6 +19,7 @@ import { requireUser } from "@/lib/session";
 import { listJobs } from "@/services/ai-job.service";
 import { listAdmins, listPoQuestions } from "@/services/clarification.service";
 import { listMentionable } from "@/services/mention.service";
+import { listModules } from "@/services/module.service";
 import { listSignInCases } from "@/services/automation-script.service";
 import { listRunEnvironments } from "@/services/run-environment.service";
 import { getProject } from "@/services/project.service";
@@ -46,7 +47,7 @@ export default async function RequirementsPage({
   const project = await getProject(projectId).catch(() => null);
   if (!project) notFound();
 
-  const [docs, requirements, drafts, jobs, environments, signInCases, questions, admins, people, { explore, tab, focus, coverage: coverageParam }] =
+  const [docs, requirements, drafts, jobs, environments, signInCases, questions, admins, people, modules, { explore, tab, focus, coverage: coverageParam }] =
     await Promise.all([
       listRequirementDocs(projectId),
       listRequirements(projectId),
@@ -57,6 +58,7 @@ export default async function RequirementsPage({
       listPoQuestions(projectId),
       listAdmins(),
       listMentionable(projectId),
+      listModules(projectId),
       searchParams,
     ]);
 
@@ -139,6 +141,7 @@ export default async function RequirementsPage({
         // From a reminder to verify: the requirements still waiting.
         showUnverified={coverageParam === "unverified"}
         people={people}
+        moduleNames={modules.map((mod) => mod.name)}
       />
 
       <p className="flex items-center gap-1.5 text-xs text-muted-foreground">

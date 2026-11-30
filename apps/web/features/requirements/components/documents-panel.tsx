@@ -13,12 +13,14 @@ import {
   Folder,
   FolderInput,
   History,
+  Info,
   Loader2,
   MoreHorizontal,
   Pencil,
   Plus,
   Sparkles,
   Trash2,
+  Undo2,
   Upload,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -51,6 +53,7 @@ import {
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { EmptyState } from "@/components/shared/empty-state";
 import { PaginationControls } from "@/components/shared/pagination-controls";
@@ -62,16 +65,23 @@ import {
   type RequirementDocVersionDto,
 } from "@wetestcase/dto";
 import { SCROLL_BOX } from "@/components/ui/table";
+import { withBasePath } from "@/lib/base-path";
 import { cn } from "@/lib/utils";
 import { useClientPagination } from "@/hooks/use-client-pagination";
 import { api, downloadFile, errorMessage } from "@/utils/api-client";
 import { formatRelative } from "@/utils/format";
+import { kindNamedIn } from "@/utils/document-kind";
 
 import type { StartAi } from "./requirements-workspace";
 
 const ACCEPT = ".pdf,.docx,.md,.markdown,.txt,.html,.htm,.json,.yaml,.yml,.xlsx,.xls,.csv";
+/** An Excel sheet a PM fills in instead of writing a PRD and FRD; read as an FRD. */
+const IA_TEMPLATE_URL = "/templates/IA_Template_FRD.xlsx";
 /** Swagger / OpenAPI specs and Postman collections come as JSON or YAML. */
 const isSpecFile = (name: string) => /\.(json|ya?ml)$/i.test(name);
+
+const FOLDER_HELP =
+  "Keeps one feature's documents together, e.g. its PRD, FRD and IA sheet under \"Billing\". The Documents and Requirements lists are grouped by folder. Leave it empty if you don't need it.";
 
 const KIND_LABELS: Record<RequirementDocKind, string> = { PRD: "PRD", FRD: "FRD", OTHER: "Other spec" };
 
@@ -440,6 +450,7 @@ export function DocumentsPanel({
 
       <VersionHistoryDialog
         doc={history}
+        canManage={canManage}
         onClose={() => setHistory(null)}
         onView={(doc, version) => setViewing({ doc, version })}
       />
@@ -463,6 +474,34 @@ export function DocumentsPanel({
  * Add a document, or — with `newVersionOf` — replace an existing one's text
  * with a newer version, whose reading is then compared with the one before.
  */
+/** A numbered step of the upload form. */
+function StepHeading({
+  n,
+  title,
+  optional,
+  last,
+  children,
+}: {
+  n: number;
+  title: string;
+  optional?: boolean;
+  last?: boolean;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div className="flex items-center gap-2">
+      {!(n === 1 && last) && (
+        <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary text-[11px] font-semibold text-primary-foreground">
+          {n}
+        </span>
+      )}
+      <h3 className="text-sm font-medium">{title}</h3>
+      {optional && <span className="text-xs text-muted-foreground">optional</span>}
+      {children}
+    </div>
+  );
+}
+
 function UploadDialog({
   projectId,
   folders,
@@ -534,6 +573,19 @@ function UploadDialog({
     }
   }
 
+  // What happens to it, as far as can be told before its text is read.
+  const named = file && isSpecFile(file.name) ? "OTHER" : kindNamedIn({ title, fileName: file?.name });
+  const effective = kind === "AUTO" ? named : kind;
+  const auto = kind === "AUTO";
+  const kindHint =
+    effective === "PRD"
+      ? `${auto ? "Looks like a PRD. " : ""}Used as background only — no requirements are listed from it.`
+      : file && isSpecFile(file.name) && auto
+        ? "Looks like an API spec. Each endpoint becomes a requirement."
+        : effective === "FRD" || effective === "OTHER"
+          ? `${auto ? `Looks like ${effective === "FRD" ? "an FRD" : "a spec"}. ` : ""}Its requirements are listed, ready for test cases.`
+          : "We check the file name and first page. A PRD is used as background only; anything else has its requirements listed.";
+
   const ready =
     mode === "file"
       ? file !== null
@@ -558,94 +610,146 @@ function UploadDialog({
               ? newVersionOf.kind === "PRD"
                 ? `Replaces version ${newVersionOf.version}, which is kept. Drafting uses the new text as product background from now on.`
                 : `Replaces version ${newVersionOf.version}, which is kept. The AI reads the new text on your Claude subscription and marks each requirement new, changed or not found, so you can review the test cases linked to them.`
-              : kind === "PRD"
-                ? "A PRD is product background: it is not read into requirements, and the AI reads it whenever it drafts test cases."
-                : kind === "AUTO"
-                  ? "Its type is detected from the document. An FRD or other spec is read into requirements as soon as it is added, on your Claude subscription; a PRD is kept as product background."
-                  : "The AI reads it into requirements as soon as it is added, on your Claude subscription."}
+              : "Three steps: add the file, check its type, and optionally name it."}
           </DialogDescription>
         </DialogHeader>
 
-        <Tabs value={mode} onValueChange={(value) => setMode(value as "file" | "paste")}>
-          <TabsList className="grid w-full grid-cols-2">
-            <TabsTrigger value="file">Upload a file</TabsTrigger>
-            <TabsTrigger value="paste">Paste text</TabsTrigger>
-          </TabsList>
+        <Tabs value={mode} onValueChange={(value) => setMode(value as "file" | "paste")} className="space-y-5">
+          <section className="space-y-3">
+            <StepHeading n={1} title={newVersionOf ? "Add the new version" : "Add the document"} last={!!newVersionOf}>
+              <TabsList className="ml-auto h-8">
+                <TabsTrigger value="file" className="h-6 text-xs">Upload a file</TabsTrigger>
+                <TabsTrigger value="paste" className="h-6 text-xs">Paste text</TabsTrigger>
+              </TabsList>
+            </StepHeading>
 
-          <div className={cn("mt-4 grid gap-4 sm:grid-cols-[1fr_190px]", newVersionOf && "hidden")}>
-            <div className="space-y-2">
-              <Label htmlFor="doc-title">Title</Label>
-              <Input
-                id="doc-title"
-                value={title}
-                placeholder={mode === "file" ? "Defaults to the file name" : "e.g. Payment FRD v1.2"}
-                onChange={(event) => setTitle(event.target.value)}
+            <TabsContent value="file" className="mt-0 space-y-2">
+              <input
+                ref={fileRef}
+                type="file"
+                accept={ACCEPT}
+                className="sr-only"
+                onChange={(event) => {
+                  const picked = event.target.files?.[0] ?? null;
+                  setFile(picked);
+                }}
               />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="doc-kind">Type</Label>
-              <Select value={kind} onValueChange={(value) => setKind(value as RequirementDocKind | "AUTO")}>
-                <SelectTrigger id="doc-kind">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="AUTO">Detect automatically</SelectItem>
-                  {REQUIREMENT_DOC_KINDS.map((option) => (
-                    <SelectItem key={option} value={option}>
-                      {KIND_LABELS[option]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
-          <div className={cn("mt-4 space-y-2", newVersionOf && "hidden")}>
-            <Label htmlFor="doc-folder">Folder</Label>
-            <FolderField id="doc-folder" value={folder} onChange={setFolder} folders={folders} />
-          </div>
-
-          <TabsContent value="file" className="mt-4 space-y-2">
-            <input
-              ref={fileRef}
-              type="file"
-              accept={ACCEPT}
-              className="sr-only"
-              onChange={(event) => {
-                const picked = event.target.files?.[0] ?? null;
-                setFile(picked);
-              }}
-            />
-            <button
-              type="button"
-              onClick={() => fileRef.current?.click()}
-              className="flex w-full flex-col items-center gap-2 rounded-lg border border-dashed px-4 py-8 text-sm text-muted-foreground transition-colors hover:bg-muted/50"
-            >
-              <Upload className="size-5" />
-              {file ? (
-                <span className="font-medium text-foreground">{file.name}</span>
-              ) : (
-                <span>
-                  Choose a PDF, Word (.docx), Excel (.xlsx, .csv), Markdown, text or HTML file, or a
-                  Swagger / OpenAPI spec or Postman collection (.json, .yaml) — up to 20 MB
-                </span>
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                className={cn(
+                  "flex w-full flex-col items-center gap-2 rounded-lg border border-dashed px-4 py-6 text-sm text-muted-foreground transition-colors hover:bg-muted/50",
+                  file && "border-solid border-status-passed/40 bg-status-passed/5",
+                )}
+              >
+                {file ? (
+                  <>
+                    <FileText className="size-5 text-status-passed" />
+                    <span className="font-medium text-foreground">{file.name}</span>
+                    <span className="text-xs">Click to choose another file</span>
+                  </>
+                ) : (
+                  <>
+                    <Upload className="size-5" />
+                    <span className="font-medium text-foreground">Choose a file</span>
+                    <span className="text-xs">
+                      PDF, Word (.docx), Excel (.xlsx, .csv), Markdown, text, HTML, or a Swagger / OpenAPI
+                      spec or Postman collection (.json, .yaml) — up to 20 MB
+                    </span>
+                  </>
+                )}
+              </button>
+              <p className="text-xs text-muted-foreground">
+                {file && isSpecFile(file.name)
+                  ? "Each endpoint becomes its own section with its fields, responses and checks — reading it gives one requirement per endpoint. Variable values and credentials are not copied."
+                  : file && /\.xlsx$/i.test(file.name)
+                    ? "Save the sheet in Excel before uploading: formula cells such as the IA template's Item IDs are read as Excel last saved them."
+                    : "Scanned PDFs have no text to read; export the original document instead."}
+              </p>
+              {!newVersionOf && (
+                <p className="text-xs text-muted-foreground">
+                  No PRD or FRD yet?{" "}
+                  <a
+                    href={withBasePath(IA_TEMPLATE_URL)}
+                    download
+                    className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-2"
+                  >
+                    <Download className="size-3" />
+                    Download the IA template (.xlsx)
+                  </a>{" "}
+                  — the PM fills it in, and you upload it here.
+                </p>
               )}
-            </button>
-            <p className="text-xs text-muted-foreground">
-              {file && isSpecFile(file.name)
-                ? "Each endpoint becomes its own section with its fields, responses and checks — reading it gives one requirement per endpoint. Variable values and credentials are not copied."
-                : "Scanned PDFs have no text to read; export the original document instead."}
-            </p>
-          </TabsContent>
+            </TabsContent>
 
-          <TabsContent value="paste" className="mt-4">
-            <Textarea
-              rows={12}
-              value={content}
-              placeholder="Paste the document here. Headings help the AI keep sections apart."
-              onChange={(event) => setContent(event.target.value)}
-            />
-          </TabsContent>
+            <TabsContent value="paste" className="mt-0">
+              <Textarea
+                rows={10}
+                value={content}
+                placeholder="Paste the document here. Headings help the AI keep sections apart."
+                onChange={(event) => setContent(event.target.value)}
+              />
+            </TabsContent>
+          </section>
+
+          {!newVersionOf && (
+            <section className="space-y-3">
+              <StepHeading n={2} title="Check its type" />
+              <div className="grid gap-3 sm:grid-cols-2 sm:items-center">
+                <Select value={kind} onValueChange={(value) => setKind(value as RequirementDocKind | "AUTO")}>
+                  <SelectTrigger id="doc-kind" aria-label="Type">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="AUTO">Detect automatically</SelectItem>
+                    {REQUIREMENT_DOC_KINDS.map((option) => (
+                      <SelectItem key={option} value={option}>
+                        {KIND_LABELS[option]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs leading-snug text-muted-foreground">{kindHint}</p>
+              </div>
+            </section>
+          )}
+
+          {!newVersionOf && (
+            <section className="space-y-3">
+              <StepHeading n={3} title="Name it" optional last />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <div className="flex h-4 items-center">
+                    <Label htmlFor="doc-title" className="text-xs text-muted-foreground">Title</Label>
+                  </div>
+                  <Input
+                    id="doc-title"
+                    value={title}
+                    placeholder={mode === "file" ? "Defaults to the file name" : "e.g. Payment FRD v1.2"}
+                    onChange={(event) => setTitle(event.target.value)}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <div className="flex h-4 items-center gap-1">
+                    <Label htmlFor="doc-folder" className="text-xs text-muted-foreground">Folder</Label>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <button
+                          type="button"
+                          className="inline-flex size-4 items-center justify-center text-muted-foreground hover:text-foreground"
+                          aria-label={FOLDER_HELP}
+                        >
+                          <Info className="size-3" />
+                        </button>
+                      </TooltipTrigger>
+                      <TooltipContent className="max-w-64">{FOLDER_HELP}</TooltipContent>
+                    </Tooltip>
+                  </div>
+                  <FolderField id="doc-folder" value={folder} onChange={setFolder} folders={folders} />
+                </div>
+              </div>
+            </section>
+          )}
         </Tabs>
 
         <DialogFooter>
@@ -1012,15 +1116,32 @@ function RenameFolderDialog({
 /** Every version of a document, newest first, to view or download. */
 function VersionHistoryDialog({
   doc,
+  canManage,
   onClose,
   onView,
 }: {
   doc: RequirementDocDto | null;
+  canManage: boolean;
   onClose: () => void;
   onView: (doc: RequirementDocDto, version: number) => void;
 }) {
+  const router = useRouter();
   const [versions, setVersions] = useState<RequirementDocVersionDto[] | null>(null);
+  const [undoing, setUndoing] = useState(false);
   const docId = doc?.id;
+
+  async function undoLatest() {
+    if (!docId) return;
+    try {
+      const { version } = await api.delete<{ version: number }>(`/api/requirement-docs/${docId}/versions/latest`);
+      toast.success(`Back to version ${version}`);
+      router.refresh();
+      onClose();
+    } catch (error) {
+      toast.error(errorMessage(error));
+      throw error;
+    }
+  }
 
   useEffect(() => {
     if (!docId) return;
@@ -1069,6 +1190,17 @@ function VersionHistoryDialog({
                     {v.fileName ?? "Pasted text"} · {Math.max(1, Math.round(v.charCount / 1000))}k characters
                   </p>
                 </div>
+                {canManage && v.current && v.version > 1 && (
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label={`Undo version ${v.version}`}
+                    title={`Undo version ${v.version}`}
+                    onClick={() => setUndoing(true)}
+                  >
+                    <Undo2 className="size-4" />
+                  </Button>
+                )}
                 <Button
                   size="icon"
                   variant="ghost"
@@ -1090,6 +1222,14 @@ function VersionHistoryDialog({
           </ul>
         )}
       </DialogContent>
+      <ConfirmDialog
+        open={undoing}
+        onOpenChange={setUndoing}
+        title={`Undo version ${doc?.version ?? ""}?`}
+        description={`The document goes back to version ${(doc?.version ?? 2) - 1}. Requirements this version added are deleted (their test cases stay, unlinked); ones it changed get their earlier text back and need the PO to verify them again.`}
+        confirmLabel="Undo version"
+        onConfirm={undoLatest}
+      />
     </Dialog>
   );
 }

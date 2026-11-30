@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { badRequest, notFound } from "@/lib/api";
 import { AiError, askClaude, parseJsonReply } from "@/lib/claude";
-import { apiSpecIdentifier } from "@/utils/openapi-markdown";
+import { apiSpecIdentifier, isConvertedApiSpec } from "@/utils/openapi-markdown";
 import { splitOpenQuestions } from "@/utils/open-questions";
 import type { SessionUser } from "@/lib/session";
 import {
@@ -365,6 +365,16 @@ export async function moduleOutline(projectId: string): Promise<string> {
     .join(", ");
 }
 
+/**
+ * The module a section heading names, as an IA sheet's Module row reads after
+ * upload ("Module 1: Login & Security" → "Login & Security"). Other headings
+ * ("3.2 Billing") name no module: the model picks one.
+ */
+export function moduleFromSection(section: string | null | undefined): string | undefined {
+  const name = section?.match(/^module\s+[\w.]*\s*:\s*(.+)$/i)?.[1]?.trim();
+  return name ? name.slice(0, 120) : undefined;
+}
+
 /** The prompt rule for sub-modules, shared with exploring. */
 export const SUB_MODULE_RULE =
   "subModule: the part of the module the case belongs to — usually the action or screen, e.g. Create, Edit, Delete, Search, List. Reuse an existing sub-module when one fits; leave it empty when the module has no natural parts.";
@@ -409,6 +419,8 @@ function generatePrompt(options: {
   instructions?: string;
   /** The project's PRDs, from `productBackground`. */
   background?: string;
+  /** The documents these requirements were read from, from `sourceBackground`. */
+  source?: string;
   requirements: RequirementForPrompt[];
 }) {
   const requirements = options.requirements
@@ -436,6 +448,15 @@ ${options.instructions ? `Extra instructions from QA: ${options.instructions}\n`
 Product background, from the PRD — for context only: who the users are, their goals, business rules and terms. Use it to make the cases realistic; write cases only for the requirements below, never for something only the PRD mentions.
 """
 ${options.background}
+"""
+`
+      : ""
+  }${
+    options.source
+      ? `
+The document these requirements come from — for context only: the goals, users, flows and rules around them. Use it to make the cases realistic; write cases only for the requirements below, never for another part of the document.
+"""
+${options.source}
 """
 `
       : ""
@@ -479,6 +500,29 @@ export async function productBackground(projectId: string): Promise<string | und
   const text = prds.map((prd) => `# ${prd.title}\n\n${prd.content.trim()}`).join("\n\n");
   return text.length > BACKGROUND_CHARS
     ? `${text.slice(0, BACKGROUND_CHARS)}\n[… the rest of the PRD is left out]`
+    : text;
+}
+
+/**
+ * The documents requirements were read from, as background for drafting
+ * their cases: a requirement keeps only what to test, while its document also
+ * says why and for whom — the release objective and business purpose of an IA
+ * sheet, say. Not PRDs (`productBackground` has them) and not API specs, whose
+ * requirements already carry the endpoint.
+ */
+export async function sourceBackground(docIds: string[]): Promise<string | undefined> {
+  const docs = await prisma.requirementDoc.findMany({
+    where: { id: { in: docIds }, kind: { not: "PRD" } },
+    orderBy: { createdAt: "asc" },
+    select: { title: true, content: true },
+  });
+  const text = docs
+    .filter((doc) => !isConvertedApiSpec(doc.content))
+    .map((doc) => `# ${doc.title}\n\n${doc.content.trim()}`)
+    .join("\n\n");
+  if (!text) return undefined;
+  return text.length > BACKGROUND_CHARS
+    ? `${text.slice(0, BACKGROUND_CHARS)}\n[… the rest of the document is left out]`
     : text;
 }
 
@@ -562,11 +606,13 @@ defineJob("GENERATE_TEST_CASES", async (job) => {
           orderBy: { position: "asc" },
           select: {
             id: true,
+            docId: true,
             code: true,
             title: true,
             description: true,
             acceptanceCriteria: true,
             openQuestions: true,
+            section: true,
             testCases: {
               where: { testCase: { deletedAt: null } },
               select: { testCase: { select: { title: true } } },
@@ -576,6 +622,7 @@ defineJob("GENERATE_TEST_CASES", async (job) => {
         moduleOutline(projectId),
       ]);
       if (requirements.length === 0) continue;
+      const source = await sourceBackground([...new Set(requirements.map((req) => req.docId))]);
 
       const reply = await askClaude({
         token,
@@ -589,11 +636,13 @@ defineJob("GENERATE_TEST_CASES", async (job) => {
           modules,
           instructions: input.instructions,
           background,
+          source,
           requirements,
         }),
       });
 
       const idByCode = new Map(requirements.map((req) => [req.code, req.id]));
+      const moduleById = new Map(requirements.map((req) => [req.id, moduleFromSection(req.section)]));
       const cases = parseItems(reply, "testCases", draftReplySchema);
 
       // Cancelled: earlier batches' drafts stay for review; this one is not saved.
@@ -603,10 +652,14 @@ defineJob("GENERATE_TEST_CASES", async (job) => {
           const linked = testCase.requirementCodes
             .map((code) => idByCode.get(code.trim()))
             .filter((id): id is string => Boolean(id));
+          // The document names the module: the case goes there, not under a
+          // similar existing one the model picked.
+          const named = linked.map((id) => moduleById.get(id)).find(Boolean)
+            ?? (requirements.length === 1 ? moduleById.get(requirements[0]!.id) : undefined);
           return {
             projectId,
             jobId,
-            moduleName: testCase.module,
+            moduleName: named ?? testCase.module,
             subModule: testCase.subModule,
             title: testCase.title,
             preconditions: testCase.preconditions ?? null,

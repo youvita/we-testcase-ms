@@ -17,6 +17,7 @@ import {
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
+import { similarModules } from "@/utils/module-names";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -86,8 +87,11 @@ export function DraftsPanel({
   questions,
   po,
   focusId,
+  moduleNames = [],
 }: {
   projectId: string;
+  /** The project's existing modules. */
+  moduleNames?: string[];
   drafts: TestCaseDraftDto[];
   platforms: Platform[];
   /** Open "Explore the app"; absent when exploring is not possible here. */
@@ -420,8 +424,13 @@ export function DraftsPanel({
                 }
               />
             )}
-            <CardTitle className="text-base">{moduleName}</CardTitle>
-            <span className="text-sm text-muted-foreground">{moduleDrafts.length}</span>
+            <ModuleNameField
+              projectId={projectId}
+              moduleName={moduleName}
+              drafts={moduleDrafts}
+              canManage={canManage}
+              moduleNames={moduleNames}
+            />
             <ModulePrefixField projectId={projectId} drafts={moduleDrafts} canManage={canManage} />
           </CardHeader>
           <CardContent className="divide-y p-0">
@@ -854,6 +863,129 @@ function DraftEditDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/**
+ * A module group's name, renamable for all its drafts at once. Saved on Enter
+ * or when the box loses focus; Escape or a blank name keeps the old one.
+ * Renaming to another group's name joins the two.
+ */
+function ModuleNameField({
+  projectId,
+  moduleName,
+  drafts,
+  canManage,
+  moduleNames,
+}: {
+  projectId: string;
+  moduleName: string;
+  drafts: TestCaseDraftDto[];
+  canManage: boolean;
+  moduleNames: string[];
+}) {
+  const router = useRouter();
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(moduleName);
+  const [saving, setSaving] = useState(false);
+  const name = moduleName.trim() || "General";
+  const isNew = !moduleNames.includes(name);
+  const similar = isNew ? similarModules(name, moduleNames) : [];
+
+  async function save(next = value.trim()) {
+    if (!next || next === moduleName) {
+      setValue(moduleName);
+      setEditing(false);
+      return;
+    }
+    setSaving(true);
+    try {
+      await api.post(`/api/projects/${projectId}/test-case-drafts/module`, {
+        ids: drafts.map((d) => d.id),
+        moduleName: next,
+      });
+      toast.success(`${drafts.length} draft${drafts.length === 1 ? "" : "s"} moved to "${next}"`);
+      setEditing(false);
+      router.refresh();
+    } catch (error) {
+      toast.error(errorMessage(error));
+      setValue(moduleName);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const count = <span className="text-sm text-muted-foreground">{drafts.length}</span>;
+
+  if (!canManage || !editing) {
+    return (
+      <div className="min-w-0">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <CardTitle className="truncate text-base">{moduleName}</CardTitle>
+          {count}
+          {canManage && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7 text-muted-foreground"
+              aria-label={`Rename module ${moduleName}`}
+              title="Rename this module for all its drafts"
+              onClick={() => {
+                setValue(moduleName);
+                setEditing(true);
+              }}
+            >
+              <Pencil className="size-3.5" />
+            </Button>
+          )}
+        </div>
+        {isNew && moduleNames.length > 0 && (
+          <p className="flex flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
+            <span className="mr-0.5 size-1.5 rounded-full bg-status-blocked" aria-hidden />
+            New module, created when you accept.
+            {canManage && similar.length > 0 && (
+              <>
+                <span>Use existing module name:</span>
+                {similar.map((existing, index) => (
+                  <span key={existing}>
+                    <button
+                      type="button"
+                      className="font-medium text-primary underline-offset-2 hover:underline disabled:opacity-50"
+                      disabled={saving}
+                      title={`Move these drafts to the existing "${existing}" module`}
+                      onClick={() => void save(existing)}
+                    >
+                      {existing}
+                    </button>
+                    {index < similar.length - 1 ? "," : "?"}
+                  </span>
+                ))}
+              </>
+            )}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <Input
+      autoFocus
+      aria-label="Module name for these drafts"
+      className="h-8 w-64 text-base font-semibold"
+      value={value}
+      maxLength={120}
+      disabled={saving}
+      onChange={(e) => setValue(e.target.value)}
+      onBlur={() => void save()}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+        if (e.key === "Escape") {
+          setValue(moduleName);
+          setEditing(false);
+        }
+      }}
+    />
   );
 }
 

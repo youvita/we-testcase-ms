@@ -63,6 +63,7 @@ export function RequirementsWorkspace({
   focus,
   showUnverified = false,
   people = [],
+  moduleNames = [],
 }: {
   projectId: string;
   projectName: string;
@@ -86,6 +87,8 @@ export function RequirementsWorkspace({
   showUnverified?: boolean;
   /** Who a message can @mention: those who can open the project. */
   people?: MentionablePerson[];
+  /** The project's modules, for telling a draft group's new module from an existing one. */
+  moduleNames?: string[];
 }) {
   const router = useRouter();
   const [jobs, setJobs] = useState(initialJobs);
@@ -287,6 +290,7 @@ export function RequirementsWorkspace({
             questions={questions.filter((question) => question.draftId)}
             po={po}
             focusId={shownFocus?.tab === "drafts" ? shownFocus.id : undefined}
+            moduleNames={moduleNames}
           />
         </TabsContent>
 

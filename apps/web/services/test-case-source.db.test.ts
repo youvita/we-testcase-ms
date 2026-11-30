@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { testCaseQuerySchema } from "@/lib/validations";
 import { createProject, createTestCase, resetDatabase } from "@/test/db";
 
-import { startRequirementReading, updateRequirement } from "./requirement.service";
+import { listRequirements, startRequirementReading, updateRequirement } from "./requirement.service";
 import { listPendingDrafts } from "./test-case-draft.service";
 import { confirmRequirementChanges, listTestCases, updateTestCase } from "./test-case.service";
 
@@ -140,6 +140,16 @@ describe("a requirement changing under its test cases", () => {
     await updateRequirement(ctx.requirement.id, { code: "FR-1", title: "Create a bill", description: "Changed." });
     expect(await confirmRequirementChanges(ctx.testCase.id)).toEqual({ cleared: 1 });
     expect(await flagged(ctx.project.id)).toEqual([]);
+  });
+
+  it("tells the requirements list which of its cases still need checking", async () => {
+    const ctx = await linked();
+    const needsCheck = async () => (await listRequirements(ctx.project.id))[0]!.testCases.map((tc) => tc.needsCheck);
+    expect(await needsCheck()).toEqual([false]);
+    await updateRequirement(ctx.requirement.id, { code: "FR-1", title: "Create a bill", description: "Changed." });
+    expect(await needsCheck()).toEqual([true]);
+    await confirmRequirementChanges(ctx.testCase.id);
+    expect(await needsCheck()).toEqual([false]);
   });
 
   it("clears when the case is edited", async () => {
