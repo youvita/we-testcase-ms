@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { GitCompare, Loader2 } from "lucide-react";
+import { GitCompare, Loader2, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -17,10 +17,22 @@ import { diffLines } from "@/utils/line-diff";
  * (services/requirement.service.ts); this only shows and settles it.
  */
 
-/** A requirement QA has something to look at for the current version. */
+/**
+ * What the current version did to it that QA has not dealt with yet. A new
+ * requirement is dealt with once a case covers it; a changed one once each of
+ * its cases has been checked against the new text. The badges stay either way.
+ */
 export function needsAttention(req: RequirementDto): boolean {
   if (req.status === "REMOVED") return false;
-  return req.change === "ADDED" || req.change === "CHANGED" || req.change === "MISSING" || req.possibleMatch !== null;
+  return isUncoveredNew(req) || isUncheckedChange(req) || req.change === "MISSING" || req.possibleMatch !== null;
+}
+
+function isUncoveredNew(req: RequirementDto) {
+  return req.change === "ADDED" && req.testCases.length === 0;
+}
+
+function isUncheckedChange(req: RequirementDto) {
+  return req.change === "CHANGED" && req.testCases.some((tc) => tc.needsCheck);
 }
 
 const BADGES = {
@@ -55,6 +67,8 @@ export function ChangeBadge({ requirement }: { requirement: RequirementDto }) {
   );
 }
 
+const BANNER_CLOSED_KEY = "requirements:changes-banner-closed";
+
 /** One line counting what the latest versions changed, with a way to see just those. */
 export function ChangesBanner({
   requirements,
@@ -66,12 +80,31 @@ export function ChangesBanner({
   const active = requirements.filter((req) => req.status === "ACTIVE");
   const count = (test: (req: RequirementDto) => boolean) => active.filter(test).length;
   const parts = [
-    [count((req) => req.change === "ADDED"), "new"],
-    [count((req) => req.change === "CHANGED"), "changed"],
+    [count(isUncoveredNew), "new without a test case"],
+    [count(isUncheckedChange), "changed with test cases to check"],
     [count((req) => req.change === "MISSING"), "not found in the new text"],
     [count((req) => req.possibleMatch !== null), "may be renamed"],
   ] as const;
-  if (parts.every(([n]) => n === 0)) return null;
+  // Closing hides it for these changes only: a new one brings it back.
+  const signature = active.filter(needsAttention).map((req) => `${req.id}:${req.docVersion}`).sort().join(",");
+  const [closed, setClosed] = useState<string | null>(null);
+  useEffect(() => {
+    try {
+      setClosed(localStorage.getItem(BANNER_CLOSED_KEY));
+    } catch {
+      // No storage: it shows until closed on this page.
+    }
+  }, []);
+  function close() {
+    setClosed(signature);
+    try {
+      localStorage.setItem(BANNER_CLOSED_KEY, signature);
+    } catch {
+      // Closed for this visit only.
+    }
+  }
+
+  if (parts.every(([n]) => n === 0) || closed === signature) return null;
 
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-status-blocked/30 bg-status-blocked/5 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
@@ -83,12 +116,17 @@ export function ChangesBanner({
             .filter(([n]) => n > 0)
             .map(([n, label]) => `${n} ${label}`)
             .join(" · ")}
-          . Check the test cases linked to them.
+          .
         </p>
       </div>
-      <Button size="sm" variant="outline" className="shrink-0" onClick={onReview}>
-        Review changes
-      </Button>
+      <div className="flex shrink-0 items-center gap-1">
+        <Button size="sm" variant="outline" onClick={onReview}>
+          Review changes
+        </Button>
+        <Button size="icon" variant="ghost" className="size-8" onClick={close} aria-label="Close" title="Close">
+          <X className="size-4" />
+        </Button>
+      </div>
     </div>
   );
 }

@@ -49,6 +49,7 @@ export {
   testCaseDraftSchema,
   draftReviewSchema,
   draftPrefixSchema,
+  draftModuleSchema,
   runEnvironmentSchema,
   automationScriptSchema,
   testRunCreateSchema,

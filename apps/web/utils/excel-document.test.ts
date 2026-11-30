@@ -43,6 +43,39 @@ describe("a requirements list in Excel", () => {
     expect(text).not.toContain("## Lists");
   });
 
+  it("leaves out a row whose Change Type is Cancelled", async () => {
+    const text = await extractDocumentText({
+      fileName: "2FA FRD.xlsx",
+      buffer: workbook({
+        IA: [
+          ["Level *", "Item ID (auto)", "Name *", "Change Type *"],
+          ["Feature", "1.1", "2FA Login", "New"],
+          ["Sub-feature", "1.1.1", "SMS fallback", "Cancelled"],
+          ["Sub-feature", "1.1.2", "Verify OTP", "New"],
+        ],
+      }),
+    });
+    expect(text).toContain("- Name *: 2FA Login");
+    expect(text).toContain("Row 4:\n- Level *: Sub-feature\n- Item ID (auto): 1.1.2\n- Name *: Verify OTP");
+    expect(text).not.toContain("SMS fallback");
+  });
+
+  it("writes a Module row as a heading over its features, not as a row", async () => {
+    const text = await extractDocumentText({
+      fileName: "2FA FRD.xlsx",
+      buffer: workbook({
+        IA: [
+          ["Level *", "Item ID (auto)", "Name *", "Change Type *", "Description / Business Purpose", "User Role"],
+          ["Module", "1", "Login & Security", "Updated", "Keep billing accounts safe.", "All users"],
+          ["Feature", "1.1", "2FA Login", "New", "A stolen password alone must not sign anyone in.", "All users"],
+        ],
+      }),
+    });
+    expect(text).toContain("### Module 1: Login & Security\n\nKeep billing accounts safe.\n\nRow 3:\n- Level *: Feature");
+    expect(text).not.toContain("Row 2:");
+    expect(text).not.toContain("- Level *: Module");
+  });
+
   it("reads a UTF-8 CSV without mangling it", async () => {
     const text = await extractDocumentText({
       fileName: "reqs.csv",

@@ -127,6 +127,18 @@ export async function setDraftsPrefix(projectId: string, ids: string[], prefix: 
   return { updated: count };
 }
 
+/**
+ * One module for these drafts — renaming a module's group before accepting.
+ * Accepting files each case under its module, created if new.
+ */
+export async function setDraftsModule(projectId: string, ids: string[], moduleName: string) {
+  const { count } = await prisma.testCaseDraft.updateMany({
+    where: { projectId, id: { in: ids }, status: "PENDING" },
+    data: { moduleName: moduleName.trim() },
+  });
+  return { updated: count };
+}
+
 // Shared with the review screen, which shows the IDs drafts will get.
 export { tcIdStem } from "@wetestcase/dto";
 

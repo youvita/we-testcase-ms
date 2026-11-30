@@ -38,6 +38,7 @@ const NAME_HEADER = /(^| )(name|title|summary|feature|function|operation)$/;
 /** How far down a sheet its header row, or a detail sheet's Method and URL, are looked for. */
 const SEARCH_ROWS = 20;
 const JWT = /eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*/g;
+const CANCELLED = /^cancell?ed$/i;
 const MORE_ROWS = "More rows for this endpoint:";
 /** Link cells ("GO", "<= GO") that only jump between sheets. */
 const NAVIGATION = /^(<=?\s*)?go(\s*=?>)?$/i;
@@ -212,9 +213,15 @@ function readTable(sheet: Sheet): Table | null {
   const headerCells = sheet.rows[headerIndex]!.cells;
   const header = Array.from({ length: width }, (_, i) => headerCells[i] || `Column ${i + 1}`);
   const preamble = sheet.rows.slice(0, headerIndex).map(({ cells }) => filled(cells).join(" ")).filter(Boolean);
-  const body = sheet.rows.slice(headerIndex + 1).filter(({ cells }) => filled(cells).length);
-
   const names = header.map(normalize);
+  // A row whose Change Type is "Cancelled" was dropped while planning (the IA
+  // template keeps it so the IDs below it stay put): it is not a requirement.
+  const changeType = names.indexOf("change type");
+  const body = sheet.rows
+    .slice(headerIndex + 1)
+    .filter(({ cells }) => filled(cells).length)
+    .filter(({ cells }) => changeType < 0 || !CANCELLED.test(cells[changeType] ?? ""));
+
   const methodColumn = names.findIndex((name) => METHOD_HEADER.test(name));
   const pathColumn = names.findIndex((name) => PATH_HEADER.test(name));
   if (methodColumn === -1 || pathColumn === -1) return { header, preamble, records: body, endpoints: [] };
@@ -272,8 +279,21 @@ function endpointLines(code: string, endpoint: Endpoint): string[] {
 function recordLines(table: Table): string[] {
   const used = table.header.filter((_, i) => table.records.some(({ cells }) => cells[i]));
   if (!table.records.length) return [];
+  // An IA sheet's Module row only groups the features under it: written as a
+  // heading, so it is read as their section and not as a requirement.
+  const names = table.header.map(normalize);
+  const level = names.indexOf("level");
+  const name = names.indexOf("name");
+  const id = names.findIndex((column) => column.startsWith("item id"));
+  const purpose = names.findIndex((column) => column.includes("business purpose") || column === "description");
   const lines = [`Columns: ${used.join(", ")}`];
   for (const record of table.records) {
+    const cell = (i: number) => (i >= 0 ? (record.cells[i] ?? "") : "");
+    if (name >= 0 && /^module$/i.test(cell(level)) && cell(name)) {
+      lines.push("", `### Module ${[cell(id), cell(name)].filter(Boolean).join(": ")}`);
+      if (cell(purpose)) lines.push("", cell(purpose));
+      continue;
+    }
     lines.push("", `Row ${record.row}:`, ...fieldLines(table.header, record.cells));
   }
   return lines;

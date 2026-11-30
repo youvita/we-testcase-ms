@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { detectDocKind } from "./document-kind";
+import { detectDocKind, kindNamedIn } from "./document-kind";
 
 const prose = "Some text about the feature that is long enough to be a paragraph of a document.";
 
@@ -47,5 +47,13 @@ describe("detectDocKind", () => {
 
   it("calls anything else Other", () => {
     expect(detectDocKind({ title: "Release notes", fileName: "notes.txt", content: prose })).toBe("OTHER");
+  });
+});
+
+describe("kindNamedIn", () => {
+  it("tells the kind from the name alone, or nothing", () => {
+    expect(kindNamedIn({ fileName: "IA_Template_FRD.xlsx" })).toBe("FRD");
+    expect(kindNamedIn({ title: "Billing PRD v2" })).toBe("PRD");
+    expect(kindNamedIn({ fileName: "WeBill365 2FA Login.xlsx" })).toBeNull();
   });
 });

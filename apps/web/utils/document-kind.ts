@@ -38,6 +38,14 @@ export function detectDocKind(doc: {
   if (/^#\s.*— API reference\s*$/.test(firstLine)) return "OTHER";
 
   // What the uploader called it outweighs what the text says.
+  return kindNamedIn(doc) ?? named(doc.content.slice(0, OPENING_CHARS)) ?? "OTHER";
+}
+
+/**
+ * The kind its title or file name says, before its text is read — what the
+ * upload form can show straight away. Null when neither says.
+ */
+export function kindNamedIn(doc: { title?: string | null; fileName?: string | null }): RequirementDocKind | null {
   const name = [doc.title, doc.fileName?.replace(/\.[^.]+$/, "")].filter(Boolean).join(" ");
-  return named(name.replace(/[_.]+/g, " ")) ?? named(doc.content.slice(0, OPENING_CHARS)) ?? "OTHER";
+  return named(name.replace(/[_.]+/g, " "));
 }

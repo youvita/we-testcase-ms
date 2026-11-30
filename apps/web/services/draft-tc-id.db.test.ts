@@ -4,7 +4,13 @@ import { normalizeTcIdPrefix } from "@wetestcase/dto";
 import { prisma } from "@/lib/prisma";
 import { createProject, createTestCase, resetDatabase } from "@/test/db";
 
-import { listPendingDrafts, reviewDrafts, setDraftsPrefix, updateDraft } from "./test-case-draft.service";
+import {
+  listPendingDrafts,
+  reviewDrafts,
+  setDraftsModule,
+  setDraftsPrefix,
+  updateDraft,
+} from "./test-case-draft.service";
 
 beforeEach(resetDatabase);
 
@@ -86,5 +92,36 @@ describe("normalizeTcIdPrefix", () => {
     expect(normalizeTcIdPrefix("customer create")).toBe("CUSTOMER-CREATE");
     expect(normalizeTcIdPrefix("  ")).toBeNull();
     expect(normalizeTcIdPrefix(null)).toBeNull();
+  });
+});
+
+describe("renaming a module's drafts", () => {
+  it("moves only those drafts, and accepting files them under the new module", async () => {
+    const { project, owner } = await createProject();
+    const other = await createProject("Other");
+    const [a, b] = await drafts(project.id, "Login", ["Wrong OTP", "Expired OTP"]);
+    const [c] = await drafts(project.id, "Login", ["Not in the group"]);
+    const [elsewhere] = await drafts(other.project.id, "Login", ["Other project"]);
+
+    expect(await setDraftsModule(project.id, [a!.id, b!.id, elsewhere!.id], "  Login & Security ")).toEqual({ updated: 2 });
+
+    const byId = new Map((await prisma.testCaseDraft.findMany()).map((d) => [d.id, d.moduleName]));
+    expect([byId.get(a!.id), byId.get(b!.id), byId.get(c!.id), byId.get(elsewhere!.id)]).toEqual([
+      "Login & Security",
+      "Login & Security",
+      "Login",
+      "Login",
+    ]);
+
+    await reviewDrafts(project.id, owner.id, { action: "accept", ids: [a!.id] });
+    const accepted = await prisma.testCase.findFirstOrThrow({ where: { title: "Wrong OTP" }, include: { module: true } });
+    expect(accepted.module.name).toBe("Login & Security");
+  });
+
+  it("leaves reviewed drafts alone", async () => {
+    const { project, owner } = await createProject();
+    const [a] = await drafts(project.id, "Login", ["Accepted already"]);
+    await reviewDrafts(project.id, owner.id, { action: "accept", ids: [a!.id] });
+    expect(await setDraftsModule(project.id, [a!.id], "Auth")).toEqual({ updated: 0 });
   });
 });
