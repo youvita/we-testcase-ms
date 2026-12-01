@@ -54,7 +54,7 @@ export async function createRequirementDoc(
 export async function listRequirementDocs(
   projectId: string,
 ): Promise<RequirementDocDto[]> {
-  const [docs, specs] = await Promise.all([
+  const [docs, specs, storyboards] = await Promise.all([
     prisma.requirementDoc.findMany({
       where: { projectId },
       orderBy: { createdAt: "asc" },
@@ -82,11 +82,21 @@ export async function listRequirementDocs(
       where: { projectId, content: { startsWith: API_SPEC_MARKER } },
       select: { id: true },
     }),
+    // Read from the IA template: its rows name a Navigation Path and Next Screen.
+    prisma.requirementDoc.findMany({
+      where: {
+        projectId,
+        AND: [{ content: { contains: "\n- Navigation Path" } }, { content: { contains: "\n- Next Screen" } }],
+      },
+      select: { id: true },
+    }),
   ]);
   const specIds = new Set(specs.map((spec) => spec.id));
+  const storyboardIds = new Set(storyboards.map((doc) => doc.id));
   return docs.map(({ _count, createdAt, versions: [latest], ...doc }) => ({
     ...doc,
     isApiSpec: specIds.has(doc.id),
+    hasStoryboard: storyboardIds.has(doc.id),
     createdAt: createdAt.toISOString(),
     versionAt: (latest?.replacedAt ?? createdAt).toISOString(),
     versionBy: latest?.replacedBy ?? doc.createdBy,

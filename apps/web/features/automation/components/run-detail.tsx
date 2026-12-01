@@ -2,18 +2,18 @@
 
 import { PaginationControls } from "@/components/shared/pagination-controls";
 import { useClientPagination } from "@/hooks/use-client-pagination";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Bug, ChevronDown, ChevronRight, Download, Loader2, Sparkles, Square } from "lucide-react";
+import { AlertTriangle, Bug, ChevronDown, ChevronLeft, ChevronRight, Download, Expand, Loader2, PlayCircle, Sparkles, Square, XCircle } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Card, CardContent } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { PlatformBadge } from "@/components/shared/priority-badge";
 import { withBasePath } from "@/lib/base-path";
-import { SCROLL_BOX } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { ClaudeConnectionDialog } from "@/features/ai/components/claude-connection-dialog";
 import type { AiJobDto, ApiCall, TestRunDetailDto, TestRunItemDto } from "@wetestcase/dto";
@@ -26,6 +26,7 @@ import { LiveView } from "./live-view";
 import { TriageCard } from "./triage-card";
 import { CodeView } from "@/components/shared/code-view";
 import { errorHeadline, findErrorLine } from "@/utils/error-line";
+import { summariseFailure } from "@/utils/playwright-failure";
 
 const POLL_MS = 2500;
 
@@ -234,8 +235,11 @@ export function RunDetail({
         </CardContent>
       </Card>
 
+      {/* No height cap: an opened result (screenshots, the script) is tall,
+          and a box scrolling inside a scrolling list cut its bottom off.
+          The page scrolls; paging keeps the list short. */}
       <Card data-tour="run-results" className="overflow-hidden">
-        <CardContent className={cn("divide-y overflow-y-auto p-0", SCROLL_BOX)}>
+        <CardContent className="divide-y p-0">
           {paging.pageItems.map((item) => (
             <RunItemRow
               key={item.id}
@@ -331,6 +335,24 @@ function RunItemRow({
   const video = item.artifacts.find((a) => a.kind === "video");
   const trace = item.artifacts.find((a) => a.kind === "trace");
   const apiCalls = item.artifacts.find((a) => a.kind === "requests");
+  const plainFailure = useMemo(
+    () => (item.status === "FAILED" && item.error ? summariseFailure(item.error, item.code ?? "").actualResult : null),
+    [item.status, item.error, item.code],
+  );
+  // The screenshot of the failure: the runner's marked one ("Where it
+  // failed", the element boxed in red), or else the last ("End of test").
+  const failed = item.status === "FAILED" || item.status === "ERROR";
+  const markedShot = screenshots.find((shot) => screenshotLabel(shot.fileName) === MARKED_SHOT) ?? null;
+  const failureShot = failed ? (markedShot ?? screenshots.at(-1) ?? null) : null;
+  const otherShots = screenshots.filter((shot) => shot !== failureShot);
+  // Every screenshot, the failure's first, for the viewer.
+  const gallery = [
+    ...(failureShot
+      ? [{ url: artifactUrl(failureShot.index), label: markedShot ? "Where it failed" : "Screen when it failed" }]
+      : []),
+    ...otherShots.map((shot) => ({ url: artifactUrl(shot.index), label: screenshotLabel(shot.fileName) })),
+  ];
+  const [viewing, setViewing] = useState<number | null>(null);
   const hasDetail = Boolean(item.error || item.log || item.artifacts.length || item.code);
 
   return (
@@ -367,32 +389,34 @@ function RunItemRow({
 
       {open && (
         <div className="mt-3 space-y-3 pl-6 text-sm">
-          {item.error && (
-            <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3 font-mono text-xs">
-              {item.error}
-            </pre>
+          {(item.status === "FAILED" || item.status === "ERROR") && (
+            <OutcomeCard
+              failed={item.status === "FAILED"}
+              summary={plainFailure ?? (item.error ? errorHeadline(item.error) : null)}
+              shot={failureShot ? gallery[0]! : null}
+              onOpenShot={() => setViewing(0)}
+              caseLabel={caseLabel}
+              recorded={Boolean(item.executionId)}
+              awaitingDecision={item.status === "FAILED" && item.draft && !item.executionId}
+              canRecord={canRecord && Boolean(testCase)}
+              recording={recording}
+              onRecord={() => void recordFailure()}
+              canExplain={canManage && Boolean(testCase) && !item.triage}
+              triaging={triaging}
+              onExplain={onExplain}
+            />
           )}
-          {item.status === "ERROR" && (
-            <p className="text-xs text-muted-foreground">
-              The script itself failed to run, so no result was recorded on the test case. Fix the script and run it again.
-            </p>
-          )}
-          {item.status === "FAILED" && item.draft && !item.executionId && (
-            // A script that catches a real bug never passes, so it would stay a
-            // draft for good: QA says which it is.
-            <div className="space-y-2 rounded-md border border-dashed p-3 text-xs text-muted-foreground">
-              <p>
-                Draft script — this failure was not recorded on the test case, because a script that
-                has never passed may be what is wrong. If the script is wrong, fix it. If the script is
-                right and the product is wrong, record the failure so the developers see it.
-              </p>
-              {canRecord && testCase && (
-                <Button size="sm" variant="outline" disabled={recording} onClick={() => void recordFailure()}>
-                  {recording ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Bug className="mr-2 size-4" />}
-                  The script is right — record this failure
-                </Button>
-              )}
-            </div>
+
+          {item.triage && testCase && (
+            <TriageCard
+              triage={item.triage}
+              projectId={projectId}
+              testCase={testCase}
+              ranCode={item.code}
+              currentCode={item.currentCode}
+              environment={environment}
+              canManage={canManage}
+            />
           )}
 
           {item.failedRequests.length > 0 && (
@@ -420,70 +444,49 @@ function RunItemRow({
             </div>
           )}
 
-          {item.triage && testCase ? (
-            <TriageCard
-              triage={item.triage}
-              projectId={projectId}
-              testCase={testCase}
-              ranCode={item.code}
-              currentCode={item.currentCode}
-              environment={environment}
-              canManage={canManage}
-            />
-          ) : (
-            canManage &&
-            testCase &&
-            (item.status === "FAILED" || item.status === "ERROR") && (
-              <Button size="sm" variant="outline" disabled={triaging} onClick={onExplain}>
-                {triaging ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Sparkles className="mr-2 size-4" />}
-                {triaging ? "The AI is looking…" : "Ask AI why"}
-              </Button>
-            )
-          )}
-
           {apiCalls && <ApiCallsList url={artifactUrl(apiCalls.index)} />}
 
-          {screenshots.length > 0 && (
-            <div className="flex flex-wrap gap-3">
-              {screenshots.map((shot) => {
-                const label = screenshotLabel(shot.fileName);
-                return (
-                  <a
-                    key={shot.index}
-                    href={artifactUrl(shot.index)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="space-y-1"
-                  >
-                    {/* eslint-disable-next-line @next/next/no-img-element -- authenticated API file, not a static asset */}
-                    <img
-                      src={artifactUrl(shot.index)}
-                      alt={`${label} — ${caseLabel}`}
-                      className="h-40 rounded-md border object-cover object-top"
+          {/* The failure's own screenshot is in the card above; the rest here. */}
+          <ScreenshotViewer
+            shots={gallery}
+            index={viewing}
+            caseLabel={caseLabel}
+            onIndexChange={setViewing}
+          />
+          {(otherShots.length > 0 || video) && (
+            <div className="space-y-2">
+              {otherShots.length > 0 && (
+                <div className="flex flex-wrap gap-3">
+                  {otherShots.map((shot, index) => (
+                    <Screenshot
+                      key={shot.index}
+                      url={artifactUrl(shot.index)}
+                      label={screenshotLabel(shot.fileName)}
+                      caseLabel={caseLabel}
+                      onOpen={() => setViewing(index + (failureShot ? 1 : 0))}
                     />
-                    <span className="block max-w-72 truncate text-xs text-muted-foreground" title={label}>
-                      {label}
-                    </span>
-                  </a>
-                );
-              })}
+                  ))}
+                </div>
+              )}
+              {video && (
+                <Recording
+                  url={artifactUrl(video.index)}
+                  poster={screenshots.length ? artifactUrl(screenshots.at(-1)!.index) : undefined}
+                />
+              )}
             </div>
           )}
 
-          {video && (
-            <video
-              src={artifactUrl(video.index)}
-              controls
-              // Playwright's WebM does not state its length up front: with
-              // only the metadata loaded the player shows 0:00 on black and
-              // looks broken. The files are small, so load them whole — and
-              // show where the test ended until it plays.
-              preload="auto"
-              poster={screenshots.length ? artifactUrl(screenshots.at(-1)!.index) : undefined}
-              className="max-h-80 rounded-md border bg-muted"
-            />
-          )}
-
+          <div className="space-y-2 border-t pt-3">
+            <p className="text-xs font-medium text-muted-foreground">Technical details</p>
+            {item.error && (
+              <details>
+                <summary className="cursor-pointer text-xs text-muted-foreground">Error log</summary>
+                <pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3 font-mono text-xs">
+                  {item.error}
+                </pre>
+              </details>
+            )}
           <div className="flex flex-wrap items-center gap-2">
             {trace && (
               <Button size="sm" variant="outline" asChild>
@@ -512,9 +515,6 @@ function RunItemRow({
               </pre>
             </details>
           )}
-          {item.artifacts.some((a) => a.kind === "snapshot") && (
-            <SnapshotDetails url={artifactUrl(item.artifacts.find((a) => a.kind === "snapshot")!.index)} />
-          )}
           <details open={Boolean(failingLine)}>
             <summary className="cursor-pointer text-xs text-muted-foreground">
               Script as it ran
@@ -527,33 +527,10 @@ function RunItemRow({
               errorText={failingLine ? errorHeadline(item.error) : undefined}
             />
           </details>
+          </div>
         </div>
       )}
     </div>
-  );
-}
-
-/** The page outline at the end of the test, fetched only when opened. */
-function SnapshotDetails({ url }: { url: string }) {
-  const [text, setText] = useState<string | null>(null);
-  return (
-    <details
-      onToggle={(event) => {
-        if ((event.currentTarget as HTMLDetailsElement).open && text === null) {
-          fetch(url)
-            .then((response) => response.text())
-            .then(setText)
-            .catch(() => setText("Could not load the page outline."));
-        }
-      }}
-    >
-      <summary className="cursor-pointer text-xs text-muted-foreground">
-        Page outline at the end (what the AI reads)
-      </summary>
-      <pre className="mt-1 max-h-80 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3 font-mono text-xs">
-        {text ?? "Loading…"}
-      </pre>
-    </details>
   );
 }
 
@@ -645,3 +622,247 @@ function screenshotLabel(fileName: string): string {
   const captured = /^\d{2} (.+)\.png$/i.exec(fileName);
   return captured ? captured[1]! : "End of test";
 }
+
+/**
+ * A run's video, loaded only once someone opens it. A run page has a video
+ * for every failure; loading them all up front held the browser's few
+ * connections to the app, so the later ones never loaded and sat at 0:00.
+ */
+function Recording({ url, poster }: { url: string; poster?: string }) {
+  const [opened, setOpened] = useState(false);
+  return (
+    <details onToggle={(event) => setOpened((event.currentTarget as HTMLDetailsElement).open)}>
+      <summary className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+        <PlayCircle className="size-3.5" /> Watch the recording
+      </summary>
+      {opened && (
+        <video
+          src={url}
+          controls
+          // Plays as soon as it is opened; a run's video has no sound, and a
+          // muted video is never blocked from playing by itself.
+          autoPlay
+          muted
+          playsInline
+          // Loaded whole when opened: an older Playwright WebM does not state
+          // its length up front, and with only its start the player shows 0:00.
+          preload="auto"
+          poster={poster}
+          className="mt-2 max-h-96 rounded-md border bg-muted"
+        />
+      )}
+    </details>
+  );
+}
+
+/** The runner's screenshot of a failure with the element marked on it. */
+const MARKED_SHOT = "Where it failed";
+
+function Screenshot({
+  url,
+  label,
+  caseLabel,
+  className,
+  onOpen,
+}: {
+  url: string;
+  label: string;
+  caseLabel: string;
+  className?: string;
+  onOpen: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className={cn("group block space-y-1 text-left", className)}
+      title="View larger"
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element -- authenticated API file, not a static asset */}
+      <img
+        src={url}
+        alt={`${label} — ${caseLabel}`}
+        className="h-32 rounded-md border object-cover object-top transition-shadow group-hover:shadow-md"
+      />
+      <span className="flex max-w-56 items-center gap-1 truncate text-xs text-muted-foreground" title={label}>
+        <span className="truncate">{label}</span>
+        <Expand className="size-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />
+      </span>
+    </button>
+  );
+}
+
+/** A run's screenshots, large, one at a time: ← and → move between them. */
+function ScreenshotViewer({
+  shots,
+  index,
+  caseLabel,
+  onIndexChange,
+}: {
+  shots: { url: string; label: string }[];
+  index: number | null;
+  caseLabel: string;
+  onIndexChange: (index: number | null) => void;
+}) {
+  const shot = index === null ? null : shots[index];
+  const go = (step: number) => index !== null && onIndexChange((index + step + shots.length) % shots.length);
+  return (
+    <Dialog open={Boolean(shot)} onOpenChange={(open) => !open && onIndexChange(null)}>
+      <DialogContent
+        className="max-w-[min(96vw,1400px)] gap-3 p-4 sm:max-w-[min(96vw,1400px)]"
+        onKeyDown={(event) => {
+          if (shots.length < 2) return;
+          if (event.key === "ArrowRight") go(1);
+          else if (event.key === "ArrowLeft") go(-1);
+        }}
+      >
+        {shot && (
+          <>
+            <div className="flex items-center gap-3 pr-8">
+              <DialogTitle className="min-w-0 flex-1 truncate text-base">
+                {shot.label}
+                <span className="ml-2 font-normal text-muted-foreground">· {caseLabel}</span>
+              </DialogTitle>
+              {shots.length > 1 && (
+                <span className="text-xs tabular-nums text-muted-foreground">
+                  {index! + 1} / {shots.length}
+                </span>
+              )}
+              <a
+                href={shot.url}
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs text-muted-foreground underline-offset-2 hover:underline"
+              >
+                Open in new tab
+              </a>
+            </div>
+            <DialogDescription className="sr-only">Screenshot from the run</DialogDescription>
+            <div className="relative flex items-center justify-center rounded-md border bg-muted/40">
+              {/* eslint-disable-next-line @next/next/no-img-element -- authenticated API file, not a static asset */}
+              <img src={shot.url} alt={`${shot.label} — ${caseLabel}`} className="max-h-[78vh] w-auto object-contain" />
+              {shots.length > 1 && (
+                <>
+                  <Button
+                    size="icon"
+                    variant="secondary"
+                    className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full shadow"
+                    aria-label="Previous screenshot"
+                    onClick={() => go(-1)}
+                  >
+                    <ChevronLeft className="size-5" />
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="secondary"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full shadow"
+                    aria-label="Next screenshot"
+                    onClick={() => go(1)}
+                  >
+                    <ChevronRight className="size-5" />
+                  </Button>
+                </>
+              )}
+            </div>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * What happened, at the top of a failed item: the failure in plain words,
+ * the screen as it failed, and what to do about it — for a draft script, the
+ * call only QA can make (the product is wrong, or the script is).
+ */
+function OutcomeCard({
+  failed,
+  summary,
+  shot,
+  caseLabel,
+  recorded,
+  awaitingDecision,
+  canRecord,
+  recording,
+  onRecord,
+  canExplain,
+  triaging,
+  onExplain,
+  onOpenShot,
+}: {
+  onOpenShot: () => void;
+  failed: boolean;
+  summary: string | null;
+  shot: { url: string; label: string } | null;
+  caseLabel: string;
+  recorded: boolean;
+  awaitingDecision: boolean;
+  canRecord: boolean;
+  recording: boolean;
+  onRecord: () => void;
+  canExplain: boolean;
+  triaging: boolean;
+  onExplain: () => void;
+}) {
+  const explainButton = canExplain && (
+    <Button size="sm" variant="outline" disabled={triaging} onClick={onExplain}>
+      {triaging ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Sparkles className="mr-2 size-4" />}
+      {triaging ? "The AI is looking…" : "Ask AI why"}
+    </Button>
+  );
+  return (
+    <div
+      className={cn(
+        "overflow-hidden rounded-lg border",
+        failed ? "border-status-failed/30" : "border-status-blocked/30",
+      )}
+    >
+      <div className={cn("flex flex-col gap-4 p-4 sm:flex-row", failed ? "bg-status-failed/5" : "bg-status-blocked/5")}>
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <p
+            className={cn(
+              "flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide",
+              failed ? "text-status-failed" : "text-status-blocked",
+            )}
+          >
+            {failed ? <XCircle className="size-4" /> : <AlertTriangle className="size-4" />}
+            {failed ? "What went wrong" : "The script could not run"}
+          </p>
+          {summary && <p className="whitespace-pre-wrap text-[15px] leading-relaxed">{summary}</p>}
+          <p className="text-xs text-muted-foreground">
+            {!failed
+              ? "Nothing was recorded on the test case. Fix the script and run it again."
+              : recorded
+                ? "Recorded on the test case as its actual result."
+                : awaitingDecision
+                  ? "Not recorded yet: this draft script has never passed, so the script itself may be what is wrong."
+                  : "Not recorded on the test case."}
+          </p>
+        </div>
+        {shot && (
+          <Screenshot url={shot.url} label={shot.label} caseLabel={caseLabel} className="shrink-0 self-start" onOpen={onOpenShot} />
+        )}
+      </div>
+
+      {(awaitingDecision && canRecord) || explainButton ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t bg-background px-4 py-3">
+          {awaitingDecision && canRecord && (
+            <>
+              <span className="text-sm font-medium">Is the product wrong, or the script?</span>
+              <Button size="sm" variant="destructive" disabled={recording} onClick={onRecord}>
+                {recording ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Bug className="mr-2 size-4" />}
+                Product is wrong — record as failed
+              </Button>
+            </>
+          )}
+          {explainButton}
+          {awaitingDecision && canRecord && (
+            <span className="text-xs text-muted-foreground">Script is wrong? Fix it and run again.</span>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+

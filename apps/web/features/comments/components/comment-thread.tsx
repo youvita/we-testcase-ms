@@ -2,7 +2,7 @@
 
 import { Fragment, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CornerDownRight, HelpCircle, Loader2, MessageCircleQuestion, MessageSquare, Pencil, Send, Trash2, X } from "lucide-react";
+import { CornerDownRight, HelpCircle, Loader2, MessageCircleQuestion, MessageSquare, Pencil, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -15,8 +15,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
-import { ImproveWritingButton } from "@/features/ai/components/improve-writing-button";
-import { ReplyBox } from "./reply-box";
+import { MessageBox, ReplyBox } from "./reply-box";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { EmptyState } from "@/components/shared/empty-state";
 import { ROLE_LABELS, toRole } from "@/lib/constants";
@@ -33,7 +32,7 @@ import { CaseUpdatePrompt } from "./case-update-prompt";
 import { OpenQuestionsPanel } from "./open-questions-panel";
 import { RequirementQuestionItem, type RequirementQuestionGroup } from "./requirement-questions";
 import { AttachmentGallery } from "@/features/executions/components/attachment-gallery";
-import { AttachButton, PendingFiles, addFiles, commentPayload, pastedFiles } from "./comment-files";
+import { commentPayload } from "./comment-files";
 import { MentionText, useMentions, type MentionablePerson } from "./mentions";
 
 /**
@@ -89,12 +88,10 @@ export function CommentThread({
 }) {
   const router = useRouter();
   const [body, setBody] = useState("");
-  const [improving, setImproving] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const composer = useRef<HTMLTextAreaElement>(null);
   // Nobody needs to mention themselves.
   const others = people.filter((person) => person.id !== currentUserId);
-  const composerMentions = useMentions({ people: others, value: body, onChange: setBody, textareaRef: composer });
 
   // Asking the PO, not commenting: on this requirement, or (null) on the case.
   const [asking, setAsking] = useState<{ requirementId: string | null } | null>(null);
@@ -385,7 +382,7 @@ export function CommentThread({
                               if (event.key === "Escape") {
                                 event.preventDefault();
                                 setEditing(null);
-                              } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                              } else if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                                 event.preventDefault();
                                 void handleEdit(comment);
                               }
@@ -402,7 +399,7 @@ export function CommentThread({
                             size="sm"
                             disabled={savingEdit || (!editing.body.trim() && !comment.attachments?.length)}
                             onClick={() => void handleEdit(comment)}
-                            title="Save (⌘/Ctrl+Enter) · Esc cancels"
+                            title="Save (Enter) · Shift+Enter for a new line · Esc cancels"
                           >
                             {savingEdit && <Loader2 className="mr-2 size-4 animate-spin" />}
                             Save
@@ -588,60 +585,23 @@ export function CommentThread({
                 </button>
               </div>
             )}
-            <div className="relative">
-              <Textarea
-                ref={composer}
-                rows={3}
-                value={body}
-                onChange={(event) => {
-                  setBody(event.target.value);
-                  composerMentions.track(event.target);
-                }}
-                onClick={(event) => composerMentions.track(event.currentTarget)}
-                onKeyUp={composerMentions.onKeyUp}
-                onKeyDown={(event) => void composerMentions.onKeyDown(event)}
-                onBlur={composerMentions.close}
-                disabled={improving}
-                onPaste={(event) => {
-                  const pasted = pastedFiles(event);
-                  if (pasted.length) setFiles(addFiles(files, pasted));
-                }}
-                placeholder={asking ? "Write your question for the PO…" : "Write a comment… Type @ to mention someone"}
-                aria-label={asking ? "Write your question for the PO" : "Write a comment"}
-                // Room at the bottom for the icons inside the box.
-                className="pb-10"
-              />
-              {/* Inside the box, bottom-left — clear of the resize handle. */}
-              <div className="absolute bottom-1.5 left-1.5 flex items-center">
-                {/* A requirement's questions are text only. */}
-                {!askingOn && (
-                  <AttachButton compact files={files} onChange={setFiles} disabled={posting || improving} />
-                )}
-                <ImproveWritingButton
-                  compact
-                  text={body}
-                  onChange={setBody}
-                  disabled={posting}
-                  onBusyChange={setImproving}
-                />
-              </div>
-              {composerMentions.menu}
-            </div>
-            <PendingFiles files={files} onChange={setFiles} disabled={posting} />
-            <div className="flex justify-end">
-              <Button
-                size="sm"
-                onClick={handlePost}
-                disabled={posting || improving || (!body.trim() && files.length === 0)}
-              >
-                {posting ? (
-                  <Loader2 className="mr-2 size-4 animate-spin" />
-                ) : (
-                  <Send className="mr-2 size-4" />
-                )}
-                {asking ? "Ask the PO" : "Post comment"}
-              </Button>
-            </div>
+            <MessageBox
+              textareaRef={composer}
+              value={body}
+              onChange={setBody}
+              onSend={() => void handlePost()}
+              sending={posting}
+              people={others}
+              // A requirement's questions are text only.
+              files={askingOn ? undefined : files}
+              onFilesChange={askingOn ? undefined : setFiles}
+              placeholder={
+                asking
+                  ? "Your question for the PO · Enter to send · Shift+Enter new line"
+                  : "Write a comment · @ to mention · Enter to send · Shift+Enter new line"
+              }
+              ariaLabel={asking ? "Write your question for the PO" : "Write a comment"}
+            />
           </div>
         )}
       </CardContent>
