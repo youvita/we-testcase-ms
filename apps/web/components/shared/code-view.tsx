@@ -43,7 +43,7 @@ export function CodeView({
         const number = index + 1;
         const failing = number === errorLine;
         return (
-          <div key={index} ref={failing ? markRef : undefined}>
+          <div key={index} ref={failing ? markRef : undefined} data-line={number}>
             <div
               className={cn(
                 "flex whitespace-pre-wrap pr-3",

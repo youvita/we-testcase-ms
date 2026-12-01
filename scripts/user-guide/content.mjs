@@ -54,8 +54,21 @@ export const SECTIONS = [
       { target: "user-guide", label: "User guide", text: "This guide: read it in the app, or download the PDF." },
       { target: "notifications", label: "Notifications", text: "Answers to your questions, replies to your comments, and fixes ready to retest. A number shows how many are unread." },
       { target: "account", label: "Your account", text: "Profile, password, Claude subscription and the on-screen guide." },
+      { target: "ask-ai", label: "Ask AI", text: "The robot at the bottom right, on every page: ask about what you are looking at, or have it do things — a test case, a result, a comment, a user." },
+    ],
+    tasks: [
+      {
+        title: "Ask AI",
+        steps: [
+          "Click the robot at the bottom right. Ask AI knows the page you are on: the test case, the run, the project, or all your projects.",
+          "Ask a question, or tell it what to do — \"Write a negative test case for this one\", \"Create a new user\". It fills in sensible defaults, does it, and lists what changed.",
+          "On a failed automation run, point at the failure, a screenshot or the script and click it to ask about just that; select lines of the script to ask about those lines.",
+          "To check each change before it is made, tick **Confirm changes first** under the chat.",
+        ],
+      },
     ],
     tips: [
+      "Ask AI works with your permissions: what your role cannot do in the app, it cannot do for you. A new user's password is made by the app and shown only to you, never to the AI.",
       "The first time you open each page, a short on-screen guide points out its parts. **Show the guide** in the account menu plays it again.",
     ],
   },
@@ -198,7 +211,6 @@ export const SECTIONS = [
     callouts: [
       { target: "req-stats", label: "Coverage", text: "Requirements, how many are verified and covered by cases, and drafts waiting for review." },
       { target: "req-tabs", label: "Requirements, Review drafts, Documents", text: "The three steps of the work, one tab each." },
-      { target: "req-ask-ai", label: "Ask AI", text: "Ask about the requirements and drafts — what is not covered yet, what changed, what to check next." },
     ],
     tasks: [
       {

@@ -15,6 +15,14 @@ export type ChatTurn = {
   interrupted?: boolean;
   /** Names of what went with a question: attached files, mentioned documents. */
   files?: string[];
+  /** Ask AI: what became of each action the answer proposed, by its order. */
+  actions?: Record<number, "done" | "dismissed" | "failed">;
+  /** Ask AI: what was done ("Changed Tester Boom — Name: Boom"), or why it failed. */
+  actionNotes?: Record<number, string>;
+  /** Ask AI: where the codes in the answer lead ([TC-12] → its page). */
+  links?: Record<string, string>;
+  /** Ask AI: people its cards may name by id. */
+  people?: { id: string; name: string; role: string }[];
 };
 
 export type PastChat = {
@@ -25,9 +33,15 @@ export type PastChat = {
   turns: ChatTurn[];
 };
 
-export type ChatSettings = { model: AiModel; effort: AiChatEffort; thinking: boolean };
+export type ChatSettings = {
+  model: AiModel;
+  effort: AiChatEffort;
+  thinking: boolean;
+  /** Ask AI: show each change as a card to confirm, instead of doing it at once. */
+  askFirst?: boolean;
+};
 
-export const DEFAULT_SETTINGS: ChatSettings = { model: "sonnet", effort: "medium", thinking: false };
+export const DEFAULT_SETTINGS: ChatSettings = { model: "sonnet", effort: "medium", thinking: false, askFirst: false };
 
 const MAX_CHATS = 20;
 const MAX_TURNS = 40;
@@ -116,6 +130,12 @@ export function toHistory(turns: ChatTurn[]): AiChatMessage[] {
     if (turn.error || !turn.text.trim()) continue;
     let content = turn.text;
     if (turn.role === "user" && turn.files?.length) content += `\n(attached then: ${turn.files.join(", ")})`;
+    // What the app did with the answer's actions, so the next answer knows.
+    const notes = Object.entries(turn.actionNotes ?? {}).map(([index, note]) => {
+      const state = turn.actions?.[Number(index)];
+      return state === "done" ? `done: ${note}` : state === "failed" ? `not done (${note})` : null;
+    });
+    if (notes.some(Boolean)) content += `\n\n(In the app since: ${notes.filter(Boolean).join("; ")}.)`;
     if (content.length > MAX_PAST_TURN_CHARS) content = `${content.slice(0, MAX_PAST_TURN_CHARS - 8)}\n…(cut)`;
     const previous = out[out.length - 1];
     if (previous?.role === turn.role) {
