@@ -311,4 +311,27 @@ describe("summariseFailure — several failures", () => {
       ].join("\n"),
     );
   });
+
+  it("reads past the runner's timeout note to the action it stopped", () => {
+    const script = [
+      "// Step 1: Cancel the prompt and confirm the customer is still listed",
+      "const search = page.getByRole('searchbox', { name: /search customer/i });",
+      "await search.fill(customerName);",
+    ].join("\n");
+    const error = [
+      "Timed out after 60 s.",
+      "",
+      "Test timeout of 60000ms exceeded.",
+      "",
+      "Error: locator.fill: Test timeout of 60000ms exceeded.",
+      "Call log:",
+      "  - waiting for getByRole('searchbox', { name: /search customer/i })",
+      "",
+      "> 3 | await search.fill(customerName);",
+      "    at script:3:14",
+    ].join("\n");
+    expect(summariseFailure(error, script).actualResult).toBe(
+      "At step 1 (Cancel the prompt and confirm the customer is still listed): could not fill in the “search customer” search field: it was not found within 60 s.",
+    );
+  });
 });

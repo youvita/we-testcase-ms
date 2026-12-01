@@ -81,7 +81,10 @@ export function describeLocator(source: string): string | null {
   );
   if (role) {
     const kind = ROLE_NAMES[role[2]!] ?? role[2]!;
-    return role[4] ? `the ${quoted(role[4])} ${kind}` : `the ${kind}`;
+    if (role[4]) return `the ${quoted(role[4])} ${kind}`;
+    // A name given as a pattern: { name: /search customer/i }.
+    const pattern = source.match(/getByRole\(\s*(['"`])\w+\1\s*,\s*\{[^}]*?name\s*:\s*\/((?:\\.|[^/])+)\/[a-z]*/)?.[2];
+    return pattern ? `the ${readablePattern(pattern)} ${kind}` : `the ${kind}`;
   }
   const label = text(`getByLabel\\(\\s*${str}`);
   if (label) return `the ${quoted(label)} field`;
@@ -194,13 +197,29 @@ function previousAction(lines: string[], failing: number | null): string | null 
   return null;
 }
 
+/**
+ * The line that says what went wrong. The runner puts its own note first
+ * ("Timed out after 60 s."), and a test timeout repeats itself above the
+ * action it stopped ("Error: locator.fill: Test timeout of 60000ms
+ * exceeded."): the "Error:" line names the action, so it is the one to read.
+ */
+function errorHeader(error: string): string {
+  const lines = error.split("\n").filter((l) => l.trim());
+  return (
+    lines.find((l) => /^\s*(?:[A-Z]\w*)?Error: /.test(l)) ??
+    lines.find((l) => !/^\s*Timed out after \d+/.test(l)) ??
+    lines[0] ??
+    ""
+  );
+}
+
 /** The plain sentence for one failure, with no "where". */
 function sentence(error: string, lines: string[], line: number | null): string {
   const code = failingCode(error);
-  const header = error.split("\n").find((l) => l.trim()) ?? "";
+  const header = errorHeader(error);
   const negated = /\.not\.to/.test(header);
   // "Timeout: 5000ms" under an assertion, or "Timeout 30000ms exceeded" in an action's line.
-  const timeout = field(error, "Timeout") ?? header.match(/Timeout (\d+)ms exceeded/)?.[1] ?? null;
+  const timeout = field(error, "Timeout") ?? header.match(/timeout (?:of )?(\d+)ms exceeded/i)?.[1] ?? null;
   const wait = timeout ? seconds(timeout.replace(/ms$/, "")) : null;
   const within = wait ? ` within ${wait}` : "";
   const what = locatorOf(error, code);
@@ -403,7 +422,8 @@ export function summariseFailure(error: string, code: string): FailureSummary {
 function summariseOne(error: string, code: string): PlacedFailure {
   const lines = code.split("\n");
   const failing = locateFailure(error, lines);
-  const plain = sentence(error, lines, failing);
+  // Its own full stop off: the result adds one.
+  const plain = sentence(error, lines, failing).replace(/[.\s]+$/, "");
 
   // Where the case's own script starts, and its first step.
   const ownStart = Math.max(0, lines.findIndex((l) => CASE_SEPARATOR.test(l.trim())) + 1);

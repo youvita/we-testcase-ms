@@ -415,6 +415,80 @@ test.afterEach(async ({ page }, testInfo) => {
     // A page that is gone or never opened has nothing to describe.
   }
 });
+
+// Where it failed, marked on the page: the element the failing step was
+// about, boxed in red — or, when it is not on the page at all, a note saying
+// so. Read from Playwright's own message ("waiting for getByRole(…)",
+// "Locator: …"); a failure that names no element gets no extra screenshot.
+test.afterEach(async ({ page }, testInfo) => {
+  if (testInfo.status === testInfo.expectedStatus) return;
+  const text = testInfo.errors
+    .map((error) => String(error.message ?? ""))
+    .join("\\n")
+    .replace(/\\u001b\\[[0-9;]*m/g, "");
+  const named = text.match(/(?:waiting for|Locator:)\\s+((?:getBy\\w+|locator|frameLocator)\\(.*)$/m);
+  if (!named) return;
+  const expression = named[1].trim();
+  let locator;
+  try {
+    locator = new Function("page", "return page." + expression)(page);
+    if (!locator || typeof locator.count !== "function") return;
+  } catch {
+    return;
+  }
+  const quotedName = expression.match(/name:\\s*(?:'([^']*)'|"([^"]*)"|\\/([^/]*)\\/)/) ??
+    expression.match(/^\\w+\\(\\s*(?:'([^']*)'|"([^"]*)"|\\/([^/]*)\\/)/);
+  const name = quotedName ? quotedName.slice(1).find(Boolean) : null;
+  const ROLES = { searchbox: "search field", textbox: "field", combobox: "dropdown", listbox: "list", checkbox: "checkbox", radio: "option", menuitem: "menu item", img: "image", alert: "message" };
+  const rawRole = expression.match(/^getByRole\\(\\s*['"](\\w+)/)?.[1];
+  const role = rawRole ? (ROLES[rawRole] ?? rawRole) : null;
+  const what = [name ? "“" + name + "”" : null, role].filter(Boolean).join(" ") || expression.slice(0, 80);
+  try {
+    const count = await locator.count();
+    if (count) await locator.first().scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => {});
+    const box = count ? await locator.first().boundingBox() : null;
+    await page.evaluate(
+      ({ box, label }) => {
+        const mark = document.createElement("div");
+        mark.id = "__wtc_mark";
+        mark.style.cssText =
+          "position:fixed;inset:0;pointer-events:none;z-index:2147483647;font:600 13px/1.35 system-ui,sans-serif";
+        if (box) {
+          const ring = document.createElement("div");
+          ring.style.cssText =
+            "position:absolute;border:3px solid #dc2626;border-radius:6px;box-shadow:0 0 0 4px rgba(220,38,38,.25)";
+          ring.style.left = box.x - 5 + "px";
+          ring.style.top = box.y - 5 + "px";
+          ring.style.width = box.width + 10 + "px";
+          ring.style.height = box.height + 10 + "px";
+          mark.appendChild(ring);
+        }
+        const note = document.createElement("div");
+        note.textContent = label;
+        note.style.cssText =
+          "position:absolute;max-width:60%;padding:6px 10px;border-radius:6px;background:#dc2626;color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.25)";
+        if (box) {
+          note.style.left = Math.max(4, box.x - 5) + "px";
+          note.style.top = (box.y > 44 ? box.y - 40 : box.y + box.height + 10) + "px";
+        } else {
+          note.style.left = "50%";
+          note.style.top = "16px";
+          note.style.transform = "translateX(-50%)";
+        }
+        mark.appendChild(note);
+        document.documentElement.appendChild(mark);
+      },
+      { box, label: (box ? "Failed here: " : "Not on this page: ") + what },
+    );
+    await testInfo.attach("capture 99 Where it failed", {
+      body: await page.screenshot({ timeout: 5000 }),
+      contentType: "image/png",
+    });
+    await page.evaluate(() => document.getElementById("__wtc_mark")?.remove());
+  } catch {
+    // A page that is gone has nothing to mark.
+  }
+});
 `
 }
 test(${JSON.stringify(`${item.tcId} ${item.title}`)}, async (${fixtures}) => {

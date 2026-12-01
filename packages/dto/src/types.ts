@@ -171,6 +171,8 @@ export type RequirementDocDto = {
   version: number;
   /** An uploaded Swagger / OpenAPI spec or Postman collection. */
   isApiSpec: boolean;
+  /** Filled in from the IA template: its screens can be shown as a storyboard. */
+  hasStoryboard: boolean;
   /** The feature folder it is kept in; null for none. */
   folder: string | null;
   createdAt: string;
@@ -679,4 +681,35 @@ export type RunPromptDto = {
   question: string;
   askedAt: string;
   expiresAt: string;
+};
+
+/** An IA item on the storyboard, with the test cases of its requirement. */
+export type StoryboardItemDto = {
+  id: string;
+  parentId: string | null;
+  level: string;
+  name: string;
+  change: string;
+  module: string | null;
+  navigationPath: string;
+  nextScreen: string;
+  steps: string;
+  rules: string;
+  role: string;
+  priority: string;
+  questions: string;
+  /** The requirement read from this row; null before it is read. */
+  requirementId: string | null;
+  testCases: { id: string; tcId: string; title: string; status: ExecutionStatus }[];
+};
+
+/** An IA document's screens and how the user moves between them. */
+export type StoryboardDto = {
+  docId: string;
+  title: string;
+  version: number;
+  screens: { key: string; name: string; overlay: boolean; itemIds: string[] }[];
+  edges: { from: string; to: string; kind: "nav" | "flow"; labels: string[] }[];
+  items: StoryboardItemDto[];
+  unplaced: string[];
 };

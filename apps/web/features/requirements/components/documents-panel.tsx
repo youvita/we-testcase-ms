@@ -13,6 +13,7 @@ import {
   Folder,
   FolderInput,
   History,
+  Workflow,
   Info,
   Loader2,
   MoreHorizontal,
@@ -73,6 +74,7 @@ import { formatRelative } from "@/utils/format";
 import { kindNamedIn } from "@/utils/document-kind";
 
 import type { StartAi } from "./requirements-workspace";
+import { StoryboardDialog } from "./storyboard-dialog";
 
 const ACCEPT = ".pdf,.docx,.md,.markdown,.txt,.html,.htm,.json,.yaml,.yml,.xlsx,.xls,.csv";
 /** An Excel sheet a PM fills in instead of writing a PRD and FRD; read as an FRD. */
@@ -105,6 +107,7 @@ export function DocumentsPanel({
   const [moving, setMoving] = useState<RequirementDocDto | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [history, setHistory] = useState<RequirementDocDto | null>(null);
+  const [storyboardOf, setStoryboardOf] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState<RequirementDocDto | null>(null);
   const [search, setSearch] = useState("");
@@ -209,6 +212,13 @@ export function DocumentsPanel({
               : `added by ${doc.createdBy.name} ${formatRelative(doc.createdAt)}`}
           </p>
         </div>
+
+        {doc.hasStoryboard && (
+          <Button size="sm" variant="outline" onClick={() => setStoryboardOf(doc.id)}>
+            <Workflow className="mr-2 size-4" />
+            Storyboard
+          </Button>
+        )}
 
         {canManage && doc.kind !== "PRD" && (
           <Button
@@ -448,6 +458,7 @@ export function DocumentsPanel({
         onClose={() => setRenaming(null)}
       />
 
+      <StoryboardDialog projectId={projectId} docId={storyboardOf} onClose={() => setStoryboardOf(null)} />
       <VersionHistoryDialog
         doc={history}
         canManage={canManage}
