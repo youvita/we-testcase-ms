@@ -18,6 +18,7 @@ import {
 } from "@wetestcase/dto";
 import { splitDocument } from "@/utils/document-text";
 
+import { cleanGenerated } from "./clean-case-text.service";
 import { telegramRequirementsToVerify } from "./telegram.service";
 import { defineJob, enqueueJob } from "./ai-job.service";
 import { resolveProjectPlatform } from "./project.service";
@@ -643,7 +644,7 @@ defineJob("GENERATE_TEST_CASES", async (job) => {
 
       const idByCode = new Map(requirements.map((req) => [req.code, req.id]));
       const moduleById = new Map(requirements.map((req) => [req.id, moduleFromSection(req.section)]));
-      const cases = parseItems(reply, "testCases", draftReplySchema);
+      const cases = parseItems(reply, "testCases", draftReplySchema).map(cleanGenerated);
 
       // Cancelled: earlier batches' drafts stay for review; this one is not saved.
       throwIfCancelled();

@@ -610,6 +610,7 @@ export function ProjectFormDialog({
         environment={addingEnvironment ? "new" : null}
         onClose={() => setAddingEnvironment(false)}
         suggestedName={environmentOptions.length === 0 ? "UAT" : "PRO"}
+        platforms={platforms}
         // A new project has nowhere to save one yet: it is created with it.
         onDraft={isEdit ? undefined : addDraft}
         onCreated={(env) => {

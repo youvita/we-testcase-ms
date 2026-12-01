@@ -55,6 +55,7 @@ export const GET = route<Ctx>({}, async (request, { params, user }) => {
     environment,
     filter: listFilter?.filter,
     filterLabels: listFilter?.labels,
+    preparedBy: user.name,
   });
   const filename = `${reportFileSlug(project.name)}${environment ? `-${reportFileSlug(environment)}` : ""}-${excelReportFilenameSuffix(scope)}.xlsx`;
 

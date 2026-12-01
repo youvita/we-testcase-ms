@@ -2,7 +2,22 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Copy, Globe, KeyRound, Loader2, LogIn, Pencil, Plus, Server, ShieldCheck, Star, Trash2, X } from "lucide-react";
+import {
+  ArrowRightLeft,
+  Copy,
+  Globe,
+  KeyRound,
+  Loader2,
+  LogIn,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  Server,
+  ShieldCheck,
+  Star,
+  Trash2,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -17,12 +32,25 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { EmptyState } from "@/components/shared/empty-state";
-import { runEnvironmentSchema, type RunEnvironmentDto, type RunEnvironmentOutput } from "@wetestcase/dto";
+import {
+  runEnvironmentSchema,
+  type Platform,
+  type RunEnvironmentDto,
+  type RunEnvironmentOutput,
+  type RunVariableGroup,
+} from "@wetestcase/dto";
 import { api, errorMessage } from "@/utils/api-client";
+import { missingVariables } from "@/utils/environment-variables";
 
 /**
  * Where runs point. Each environment has a base URL per platform and named
@@ -35,10 +63,12 @@ export function EnvironmentsPanel({
   projectId,
   environments,
   canManage,
+  platforms,
 }: {
   projectId: string;
   environments: RunEnvironmentDto[];
   canManage: boolean;
+  platforms?: Platform[];
 }) {
   const router = useRouter();
   const [editing, setEditing] = useState<RunEnvironmentDto | "new" | null>(null);
@@ -165,7 +195,10 @@ export function EnvironmentsPanel({
                   <p className="flex items-center gap-2">
                     <LogIn className="size-4 text-muted-foreground" />
                     <span className="text-muted-foreground">Start</span>
-                    <span className="truncate font-mono text-xs">{env.startPath ?? "/"}</span>
+                    <span className="truncate font-mono text-xs">
+                      {env.startPath ?? "/"}
+                      {env.adminBaseUrl && ` · Admin ${env.adminStartPath ?? "/"}`}
+                    </span>
                   </p>
                   {env.variables.length > 0 && (
                     <div className="flex flex-wrap gap-1 pt-1">
@@ -187,6 +220,15 @@ export function EnvironmentsPanel({
                       ))}
                     </div>
                   )}
+                  {(() => {
+                    const missing = missingVariables(env.variables, environments.filter((other) => other.id !== env.id));
+                    return missing.length > 0 ? (
+                      <p className="text-xs text-status-blocked">
+                        Missing compared with other environments:{" "}
+                        <span className="font-mono">{missing.map((m) => m.key).join(", ")}</span>
+                      </p>
+                    ) : null;
+                  })()}
                 </CardContent>
               </Card>
             ))}
@@ -198,6 +240,8 @@ export function EnvironmentsPanel({
         projectId={projectId}
         environment={editing}
         onClose={() => setEditing(null)}
+        platforms={platforms}
+        otherEnvironments={environments}
       />
 
       <ConfirmDialog
@@ -211,12 +255,24 @@ export function EnvironmentsPanel({
   );
 }
 
-type VariableRow = { key: string; value: string; secret: boolean; stored: boolean };
+type VariableRow = { key: string; value: string; secret: boolean; stored: boolean; group: RunVariableGroup | null };
+
+type SectionKey = RunVariableGroup | "SHARED";
+const SECTIONS: { key: SectionKey; title: string; icon: typeof Globe; hint: string }[] = [
+  { key: "WEB", title: "Web site", icon: Globe, hint: "Web cases open this site." },
+  { key: "ADMIN", title: "Admin site", icon: ShieldCheck, hint: "Only if the project has one: Web cases whose Site is Admin open it." },
+  { key: "API", title: "API", icon: Server, hint: "API cases send their requests here." },
+  { key: "SHARED", title: "Shared variables", icon: KeyRound, hint: "Used by more than one site, e.g. a customer ID." },
+];
+const groupOf = (key: SectionKey): RunVariableGroup | null => (key === "SHARED" ? null : key);
 
 /**
  * Add or edit one environment. Also used by the project form, which may not
  * have a project yet: given `onDraft`, a new environment is handed back
  * instead of saved, for the project to create along with itself.
+ *
+ * Laid out by site: each has its base URL, start page and the variables its
+ * scripts use. Scripts read every variable as `vars.NAME` whatever its site.
  */
 export function EnvironmentDialog({
   projectId,
@@ -225,6 +281,8 @@ export function EnvironmentDialog({
   onCreated,
   onDraft,
   suggestedName = "SIT",
+  platforms,
+  otherEnvironments = [],
 }: {
   projectId?: string;
   environment: RunEnvironmentDto | "new" | null;
@@ -234,6 +292,10 @@ export function EnvironmentDialog({
   /** Called instead of saving a new environment. */
   onDraft?: (input: RunEnvironmentOutput) => void;
   suggestedName?: string;
+  /** The project's platforms: a site's section shows when it is tested, or already filled in. */
+  platforms?: Platform[];
+  /** The project's other environments, to point out variables this one lacks. */
+  otherEnvironments?: RunEnvironmentDto[];
 }) {
   const router = useRouter();
   const [openFor, setOpenFor] = useState<RunEnvironmentDto | "new" | null>(null);
@@ -242,6 +304,7 @@ export function EnvironmentDialog({
   const [apiBaseUrl, setApiBaseUrl] = useState("");
   const [adminBaseUrl, setAdminBaseUrl] = useState("");
   const [startPath, setStartPath] = useState("");
+  const [adminStartPath, setAdminStartPath] = useState("");
   const [variables, setVariables] = useState<VariableRow[]>([]);
   const [saving, setSaving] = useState(false);
 
@@ -254,11 +317,13 @@ export function EnvironmentDialog({
     setApiBaseUrl(existing?.apiBaseUrl ?? "");
     setAdminBaseUrl(existing?.adminBaseUrl ?? "");
     setStartPath(existing?.startPath ?? "");
+    setAdminStartPath(existing?.adminStartPath ?? "");
     setVariables(
       existing?.variables.map((v) => ({
         key: v.key,
         value: v.value ?? "",
         secret: v.secret,
+        group: v.group,
         // A blank secret (e.g. from a copied environment) has nothing to
         // keep: it must be typed in, not left "unchanged".
         stored: !(v.secret && v.empty),
@@ -269,6 +334,21 @@ export function EnvironmentDialog({
   function update(index: number, patch: Partial<VariableRow>) {
     setVariables((rows) => rows.map((row, i) => (i === index ? { ...row, ...patch } : row)));
   }
+  function add(row: Partial<VariableRow>) {
+    setVariables((rows) => [...rows, { key: "", value: "", secret: false, stored: false, group: null, ...row }]);
+  }
+
+  const others = otherEnvironments.filter((env) => environment === "new" || env.id !== environment?.id);
+  const missing = missingVariables(variables.filter((v) => v.key.trim()), others);
+
+  const tested = (platform: Platform) => !platforms || platforms.includes(platform);
+  const shown: Record<SectionKey, boolean> = {
+    WEB: tested("WEB") || !!webBaseUrl || variables.some((v) => v.group === "WEB"),
+    ADMIN: tested("WEB") || !!adminBaseUrl || variables.some((v) => v.group === "ADMIN"),
+    API: tested("API") || !!apiBaseUrl || variables.some((v) => v.group === "API"),
+    SHARED: true,
+  };
+  const visibleSections = SECTIONS.filter((section) => shown[section.key]);
 
   async function handleSave() {
     const blankSecret = variables.find((v) => v.key.trim() && v.secret && !v.stored && v.value === "");
@@ -284,6 +364,7 @@ export function EnvironmentDialog({
         apiBaseUrl: apiBaseUrl || null,
         adminBaseUrl: adminBaseUrl || null,
         startPath: startPath || null,
+        adminStartPath: adminStartPath || null,
         variables: variables
           .filter((v) => v.key.trim())
           .map((v) => ({
@@ -291,6 +372,7 @@ export function EnvironmentDialog({
             // A stored secret left blank keeps its value.
             value: v.secret && v.stored && v.value === "" ? null : v.value,
             secret: v.secret,
+            group: v.group,
           })),
       };
       if (environment === "new" && onDraft) {
@@ -322,16 +404,28 @@ export function EnvironmentDialog({
     }
   }
 
+  const site = (key: SectionKey) => {
+    switch (key) {
+      case "WEB":
+        return { url: webBaseUrl, setUrl: setWebBaseUrl, start: startPath, setStart: setStartPath, placeholder: "https://sit.example.com", startPlaceholder: "/kh/login" };
+      case "ADMIN":
+        return { url: adminBaseUrl, setUrl: setAdminBaseUrl, start: adminStartPath, setStart: setAdminStartPath, placeholder: "https://sit-admin.example.com", startPlaceholder: "/login" };
+      case "API":
+        return { url: apiBaseUrl, setUrl: setApiBaseUrl, start: null, setStart: null, placeholder: "https://sit-api.example.com/v1", startPlaceholder: "" };
+      default:
+        return null;
+    }
+  };
+
   return (
     <Dialog open={environment !== null} onOpenChange={(open) => !open && !saving && onClose()}>
       <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{environment === "new" ? "Add environment" : "Edit environment"}</DialogTitle>
           <DialogDescription>
-            Scripts use the base URL for their platform, so{" "}
-            <code className="font-mono">page.goto(&quot;/login&quot;)</code> and{" "}
-            <code className="font-mono">request.get(&quot;/users&quot;)</code> work in every
-            environment.
+            One stage of the product (SIT, UAT, PRO) with its sites and test accounts. Scripts read the
+            same names in every environment, so <code className="font-mono">page.goto(&quot;/login&quot;)</code>{" "}
+            and <code className="font-mono">vars.LOGIN_ID</code> work in each.
           </DialogDescription>
         </DialogHeader>
 
@@ -340,124 +434,102 @@ export function EnvironmentDialog({
             <Label htmlFor="env-name">Name</Label>
             <Input id="env-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="SIT" />
           </div>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-2">
-              <Label htmlFor="env-web">Web base URL</Label>
-              <Input
-                id="env-web"
-                value={webBaseUrl}
-                onChange={(e) => setWebBaseUrl(e.target.value)}
-                placeholder="https://sit.example.com"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="env-admin">Admin base URL</Label>
-              <Input
-                id="env-admin"
-                value={adminBaseUrl}
-                onChange={(e) => setAdminBaseUrl(e.target.value)}
-                placeholder="https://sit-admin.example.com"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="env-api">API base URL</Label>
-              <Input
-                id="env-api"
-                value={apiBaseUrl}
-                onChange={(e) => setApiBaseUrl(e.target.value)}
-                placeholder="https://sit-api.example.com/v1"
-              />
-            </div>
-            <p className="text-xs text-muted-foreground sm:col-span-2">
-              Web cases open the Web base URL, or the Admin base URL when their Site is Admin.
-            </p>
-          </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="env-start">Start page</Label>
-            <Input
-              id="env-start"
-              value={startPath}
-              onChange={(e) => setStartPath(e.target.value)}
-              placeholder="/kh/login"
-              className="font-mono"
-            />
-            <p className="text-xs text-muted-foreground">
-              Where Web tests usually begin, after the Web base URL — often the login page.
-              The AI opens it first when writing scripts or exploring; blank means /.
-            </p>
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <Label>Variables</Label>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() =>
-                  setVariables((rows) => [...rows, { key: "", value: "", secret: false, stored: false }])
-                }
-              >
-                <Plus className="mr-1.5 size-3.5" />
-                Add variable
-              </Button>
-            </div>
-            {variables.length === 0 ? (
-              <p className="text-xs text-muted-foreground">
-                Test accounts, IDs, tokens — scripts read them as <code className="font-mono">vars.USER_EMAIL</code>.
-              </p>
-            ) : (
-              <div className="space-y-2">
-                {variables.map((row, index) => (
-                  <div key={index} className="grid grid-cols-[1fr_1.4fr_auto_auto] items-center gap-2">
-                    <Input
-                      aria-label="Variable name"
-                      className="font-mono text-xs"
-                      placeholder="USER_EMAIL"
-                      value={row.key}
-                      onChange={(e) => update(index, { key: e.target.value.toUpperCase() })}
-                    />
-                    <Input
-                      aria-label="Value"
-                      type={row.secret ? "password" : "text"}
-                      autoComplete="off"
-                      placeholder={
-                        row.secret && row.stored
-                          ? "•••••• (unchanged)"
-                          : row.secret && row.key.trim()
-                            ? "No value — enter one"
-                            : "value"
-                      }
-                      className={row.secret && !row.stored && row.value === "" && row.key.trim() ? "border-destructive" : undefined}
-                      value={row.value}
-                      onChange={(e) => update(index, { value: e.target.value })}
-                    />
-                    <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <Checkbox
-                        checked={row.secret}
-                        onCheckedChange={(checked) => update(index, { secret: checked === true })}
-                      />
-                      Secret
-                    </label>
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="ghost"
-                      aria-label="Remove variable"
-                      onClick={() => setVariables((rows) => rows.filter((_, i) => i !== index))}
-                    >
-                      <X className="size-4" />
-                    </Button>
+          {visibleSections.map((section) => {
+            const fields = site(section.key);
+            const Icon = section.icon;
+            const rows = variables
+              .map((row, index) => ({ row, index }))
+              .filter(({ row }) => row.group === groupOf(section.key));
+            const missingHere = missing.filter((m) => m.group === groupOf(section.key));
+            return (
+              <section key={section.key} className="space-y-3 rounded-lg border p-3">
+                <div className="flex items-start gap-2">
+                  <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-sm font-medium">{section.title}</h3>
+                    <p className="text-xs text-muted-foreground">{section.hint}</p>
                   </div>
-                ))}
-                <p className="text-xs text-muted-foreground">
-                  Secret values are encrypted and never shown again; leave one blank to keep it.
-                  Scripts can still read them, so use test accounts, not real ones.
-                </p>
-              </div>
-            )}
-          </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 shrink-0 px-2 text-xs"
+                    onClick={() => add({ group: groupOf(section.key) })}
+                  >
+                    <Plus className="mr-1 size-3.5" />
+                    Variable
+                  </Button>
+                </div>
+
+                {fields && (
+                  <div className={fields.setStart ? "grid gap-3 sm:grid-cols-[1.6fr_1fr]" : "grid gap-3"}>
+                    <div className="space-y-1.5">
+                      <Label htmlFor={`env-${section.key}-url`} className="text-xs text-muted-foreground">Base URL</Label>
+                      <Input
+                        id={`env-${section.key}-url`}
+                        value={fields.url}
+                        onChange={(e) => fields.setUrl(e.target.value)}
+                        placeholder={fields.placeholder}
+                      />
+                    </div>
+                    {fields.setStart && (
+                      <div className="space-y-1.5">
+                        <Label htmlFor={`env-${section.key}-start`} className="text-xs text-muted-foreground">
+                          Start page
+                        </Label>
+                        <Input
+                          id={`env-${section.key}-start`}
+                          value={fields.start ?? ""}
+                          onChange={(e) => fields.setStart?.(e.target.value)}
+                          placeholder={fields.startPlaceholder}
+                          title="Where tests usually begin, often the login page. The AI opens it first when writing scripts or exploring; blank means /."
+                          className="font-mono"
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {rows.length > 0 && (
+                  <div className="space-y-2">
+                    {rows.map(({ row, index }) => (
+                      <VariableField
+                        key={index}
+                        row={row}
+                        onChange={(patch) => update(index, patch)}
+                        onRemove={() => setVariables((list) => list.filter((_, i) => i !== index))}
+                        sections={visibleSections}
+                      />
+                    ))}
+                  </div>
+                )}
+
+                {missingHere.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 rounded-md bg-status-blocked/10 px-2 py-1.5 text-xs">
+                    <span className="text-status-blocked">Missing here, set in {missingHere[0]!.from}:</span>
+                    {missingHere.map((m) => (
+                      <button
+                        key={m.key}
+                        type="button"
+                        className="rounded border border-status-blocked/30 bg-background px-1.5 py-0.5 font-mono hover:bg-muted"
+                        title={`Add ${m.key} to this environment`}
+                        onClick={() => add({ key: m.key, secret: m.secret, group: m.group })}
+                      >
+                        + {m.key}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </section>
+            );
+          })}
+
+          <p className="text-xs text-muted-foreground">
+            Scripts read every variable as <code className="font-mono">vars.NAME</code>, whichever site it is under.
+            Secret values are encrypted and never shown again; leave one blank to keep it. Use test accounts, not real
+            ones.
+          </p>
         </div>
 
         <DialogFooter>
@@ -471,5 +543,67 @@ export function EnvironmentDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** One variable: name, value, secret, and a menu to move it to another site or remove it. */
+function VariableField({
+  row,
+  onChange,
+  onRemove,
+  sections,
+}: {
+  row: VariableRow;
+  onChange: (patch: Partial<VariableRow>) => void;
+  onRemove: () => void;
+  sections: typeof SECTIONS;
+}) {
+  const here = row.group ?? "SHARED";
+  return (
+    <div className="grid grid-cols-[1fr_1.3fr_auto_auto] items-center gap-2">
+      <Input
+        aria-label="Variable name"
+        className="font-mono text-xs"
+        placeholder="USER_EMAIL"
+        value={row.key}
+        onChange={(e) => onChange({ key: e.target.value.toUpperCase() })}
+      />
+      <Input
+        aria-label="Value"
+        type={row.secret ? "password" : "text"}
+        autoComplete="off"
+        placeholder={
+          row.secret && row.stored ? "•••••• (unchanged)" : row.secret && row.key.trim() ? "No value — enter one" : "value"
+        }
+        className={row.secret && !row.stored && row.value === "" && row.key.trim() ? "border-destructive" : undefined}
+        value={row.value}
+        onChange={(e) => onChange({ value: e.target.value })}
+      />
+      <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <Checkbox checked={row.secret} onCheckedChange={(checked) => onChange({ secret: checked === true })} />
+        Secret
+      </label>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button type="button" size="icon" variant="ghost" className="size-8" aria-label={`More for ${row.key || "variable"}`}>
+            <MoreHorizontal className="size-4" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {sections
+            .filter((section) => section.key !== here)
+            .map((section) => (
+              <DropdownMenuItem key={section.key} onSelect={() => onChange({ group: groupOf(section.key) })}>
+                <ArrowRightLeft className="mr-2 size-4" />
+                Move to {section.title}
+              </DropdownMenuItem>
+            ))}
+          <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={onRemove}>
+            <X className="mr-2 size-4" />
+            Remove
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
   );
 }

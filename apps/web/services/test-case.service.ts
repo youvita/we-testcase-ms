@@ -14,6 +14,7 @@ import type { CaseTextInput, TestCaseSource, TrashedTestCase } from "@wetestcase
 
 import { saveCaseQuestions } from "./case-questions.service";
 import { resolveProjectPlatform } from "./project.service";
+import { clientTestedOn } from "@/utils/client-results";
 
 const testerSelect = {
   select: { id: true, name: true, email: true, image: true },
@@ -45,6 +46,11 @@ export function buildWhere(
     ...(query.requirementChanged === "yes"
       ? { requirements: { some: { requirementChangedAt: { not: null } } } }
       : {}),
+    // After `status`, which it narrows to Not Run: a recorded result says more.
+    ...(query.readyToTest === "yes" ? { status: "NOT_RUN", signedOffAt: { not: null } } : {}),
+    // Also after `status`: "failed" narrows it to what the client failed.
+    ...(query.clientFeedback ? { latestFromClient: true } : {}),
+    ...(query.clientFeedback === "failed" ? { status: { in: ["FAILED", "BLOCKED"] } } : {}),
     ...(search
       ? {
           OR: [
@@ -145,6 +151,15 @@ export async function listTestCases(
         updatedAt: true,
         moduleId: true,
         subModule: true,
+        signedOffAt: true,
+        latestFromClient: true,
+        // The client's latest result, for the "Client" marker's details.
+        executions: {
+          where: { clientTester: { not: null } },
+          orderBy: { executedAt: "desc" },
+          take: 1,
+          select: { clientTester: true, actualResult: true, comment: true },
+        },
         module: { select: { id: true, name: true } },
         script: { select: { updatedAt: true } },
         drafts: {
@@ -178,8 +193,16 @@ export async function listTestCases(
   }
 
   return {
-    items: items.map(({ drafts, requirements, ...item }) => ({
+    items: items.map(({ drafts, requirements, executions, latestFromClient, ...item }) => ({
       ...item,
+      clientResult:
+        latestFromClient && executions[0]
+          ? {
+              tester: executions[0].clientTester!,
+              remarks: executions[0].actualResult,
+              testedOn: clientTestedOn(executions[0].comment) || null,
+            }
+          : null,
       aiScriptStarted: started.has(item.id),
       source: sourceOf(drafts),
       requirementChanged: requirements.length > 0,
@@ -198,6 +221,7 @@ export async function getTestCase(
     where: { id: testCaseId },
     include: {
       module: { select: { id: true, name: true } },
+      signedOffBy: { select: { id: true, name: true } },
       project: {
         select: { id: true, name: true, version: true, environment: true },
       },
@@ -435,6 +459,7 @@ export async function updateTestCase(
     where: { testCaseId, requirementChangedAt: { not: null } },
     data: { requirementChangedAt: null },
   });
+
 
   // Its open questions are not edited here: QA and the PO keep them in the
   // Discussion panel (setCaseQuestions), where they are asked and answered.

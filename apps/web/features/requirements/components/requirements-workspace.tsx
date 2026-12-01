@@ -291,6 +291,7 @@ export function RequirementsWorkspace({
             po={po}
             focusId={shownFocus?.tab === "drafts" ? shownFocus.id : undefined}
             moduleNames={moduleNames}
+            canAccept={canVerify}
           />
         </TabsContent>
 

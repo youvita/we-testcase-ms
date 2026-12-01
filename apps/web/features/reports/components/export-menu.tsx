@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { ChevronDown, Download, FileSpreadsheet, FileUp, Loader2 } from "lucide-react";
+import { ChevronDown, ClipboardCheck, Download, FileArchive, FileSpreadsheet, FileUp, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -36,6 +36,10 @@ const LIST_FILTER_KEYS = [
   "fixStatus",
   "platform",
   "automated",
+  "source",
+  "requirementChanged",
+  "readyToTest",
+  "clientFeedback",
 ] as const;
 
 const EXPORT_HINTS: Record<ExportFormat, Partial<Record<ExcelReportScope, string>> & { default: string }> = {
@@ -70,6 +74,7 @@ export function ExportMenu({
   platforms = [...PLATFORMS],
   environments = [],
   onImport,
+  onImportClientResults,
   withListFilters = false,
 }: {
   projectId: string;
@@ -81,6 +86,8 @@ export function ExportMenu({
   environments?: string[];
   /** Adds "Import" and turns the button into an Excel menu. */
   onImport?: () => void;
+  /** Adds "Import client results" under "For the client". */
+  onImportClientResults?: () => void;
   /**
    * Export what the test case list shows: its filters, read from the page's
    * URL, decide the rows, and there is nothing else to choose.
@@ -128,6 +135,30 @@ export function ExportMenu({
       await downloadFile(url);
       toast.success(
         format === "pdf" ? "PDF report downloaded" : "Excel report downloaded",
+      );
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  /**
+   * The client's papers, for what the list shows: the UAT checklist they
+   * verify with, and at the end the package to sign.
+   */
+  async function handleClientDocument(kind: "uat-checklist" | "client-package") {
+    setPending(true);
+    try {
+      const query = new URLSearchParams(listFilters.map(([key, value]) => [key, value]));
+      await downloadFile(
+        `/api/projects/${projectId}/reports/${kind}${query.size ? `?${query}` : ""}`,
+      );
+      toast.success(
+        {
+          "client-package": "Client package downloaded",
+          "uat-checklist": "UAT checklist downloaded",
+        }[kind],
       );
     } catch (error) {
       toast.error(errorMessage(error));
@@ -237,6 +268,38 @@ export function ExportMenu({
             <FileUp />
             Import
           </DropdownMenuItem>
+          {withListFilters && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>For the client</DropdownMenuLabel>
+              {/* The three steps, in order: send, bring back, sign. */}
+              <DropdownMenuItem
+                disabled={pending}
+                onSelect={() => void handleClientDocument("uat-checklist")}
+                title="Before testing: Excel for the client to verify the listed cases with, Pass / Fail per case"
+              >
+                <ClipboardCheck />
+                UAT checklist (Excel)
+              </DropdownMenuItem>
+              {onImportClientResults && (
+                <DropdownMenuItem
+                  onSelect={onImportClientResults}
+                  title="When it comes back: record the results on the checklist the client returned"
+                >
+                  <FileUp />
+                  Import client results
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem
+                disabled={pending}
+                onSelect={() => void handleClientDocument("client-package")}
+                title="To sign: zip of the completed UAT checklist and the client acceptance PDF, with the client's results"
+              >
+                <FileArchive />
+                Client package (zip)
+              </DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
     );

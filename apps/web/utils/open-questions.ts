@@ -30,6 +30,17 @@ const MENTION = /\bconfirm\w*(?:\s+\w+)?\s+with\s+(?:the\s+)?(?:po|dev|developer
 const GAP =
   /\b(not specified|not stated|unspecified|not defined|undefined|unclear|unknown|not documented|tbd|to be confirmed|not given|not said)\b/i;
 
+/**
+ * A note in brackets that says what to confirm, inside a step or check:
+ * "Use the delete action (confirm with PO where it is, for example a row
+ * action)". The note is the question; the step stays, without it. (A bare
+ * "(confirm with PO)" is MARKER, which means the sentence it follows.)
+ */
+const ASIDE = /\s*\((confirm\w*(?:\s+\w+)?\s+with\s+(?:the\s+)?(po|dev|developers?|product owner))\b[,:;]?\s+([^()]*?\w[^()]*?)\s*\)/gi;
+
+/** Between sentences — not after "e.g.", "i.e.", "etc." or "vs.". */
+const SENTENCE_END = /(?<!\b(?:e\.g|i\.e|etc|vs)\.)(?<=[.!?])\s+/i;
+
 const hasMarker = (text: string) => new RegExp(MARKER.source, "i").test(text) || MENTION.test(text);
 const stripMarker = (text: string) => text.replace(MARKER, "").replace(/\s+([.,;:])/g, "$1").trim();
 
@@ -41,7 +52,13 @@ export function splitOpenQuestions<T extends CaseText>(
     if (!text || !hasMarker(text)) return text;
     return text
       .split("\n")
-      .map((line) => {
+      .map((full) => {
+        // Notes saying what to confirm leave the line first; what they
+        // were attached to stays.
+        const line = full.replace(ASIDE, (_match, _confirm: string, who: string, what: string) => {
+          questions.push(`Confirm with ${whoConfirms(`with ${who}`)} ${withStop(what.trim())}`);
+          return "";
+        });
         if (!hasMarker(line)) return line;
         // "3. Click Delete. The rule is unclear (confirm with PO)": the
         // number stays with what is left of the line.
@@ -56,7 +73,7 @@ export function splitOpenQuestions<T extends CaseText>(
             questions.push(`Confirm with ${whoConfirms(marker)}: ${withStop(sentence)}`);
           }
         };
-        for (const sentence of line.slice(number.length).split(/(?<=[.!?])\s+/)) {
+        for (const sentence of line.slice(number.length).split(SENTENCE_END)) {
           const clean = stripMarker(sentence);
           if (!hasMarker(sentence)) {
             if (clean) kept.push(clean);

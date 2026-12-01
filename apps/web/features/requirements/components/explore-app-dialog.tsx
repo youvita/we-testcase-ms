@@ -88,11 +88,9 @@ export function ExploreAppDialog({
   const selectedEnv = webEnvironments.some((e) => e.id === environmentId)
     ? environmentId
     : (webEnvironments[0]?.id ?? "");
-  // The environment's start page is on its Web site.
-  const paths =
-    pathsEdited ??
-    (site === "WEB" ? webEnvironments.find((e) => e.id === selectedEnv)?.startPath : null) ??
-    "/";
+  // Each site has its own start page.
+  const chosenEnv = webEnvironments.find((e) => e.id === selectedEnv);
+  const paths = pathsEdited ?? (site === "WEB" ? chosenEnv?.startPath : chosenEnv?.adminStartPath) ?? "/";
   const pathList = paths
     .split("\n")
     .map((line) => line.trim())

@@ -118,6 +118,7 @@ export type TestCaseListItem = Pick<
   | "updatedAt"
   | "moduleId"
   | "subModule"
+  | "signedOffAt"
 > & {
   module: Pick<Module, "id" | "name">;
   /** Present when the case has an automation script. */
@@ -128,6 +129,8 @@ export type TestCaseListItem = Pick<
   source: TestCaseSource;
   /** A requirement it verifies changed since; it may need updating. */
   requirementChanged: boolean;
+  /** Its latest result is the client's, from an imported UAT checklist. */
+  clientResult: { tester: string; remarks: string | null; testedOn: string | null } | null;
 };
 
 /**
@@ -155,6 +158,8 @@ export type { FixStatusEvent as FixStatusEventRow };
 
 export type TestCaseWithDetails = TestCase & {
   module: Pick<Module, "id" | "name">;
+  /** Who signed it off for PMs; null while waiting, or for a case signed off before sign-off was recorded. */
+  signedOffBy: Pick<User, "id" | "name"> | null;
   project: Pick<Project, "id" | "name" | "version" | "environment">;
   executions: ExecutionWithDetails[];
   fixStatusBy: Pick<User, "id" | "name"> | null;
@@ -172,3 +177,21 @@ export type TestCaseWithDetails = TestCase & {
     };
   }[];
 };
+
+/** Importing a UAT checklist the client returned — see client-results.service.ts. */
+export type ClientResultsPreview = {
+  /** The checklist's document number, from its Cover sheet. */
+  checklistNo: string | null;
+  /** The environment the client tested on, when it is one of the project's. */
+  environmentName: string | null;
+  /** Rows with a result, matched to a case: what importing would record. */
+  results: { passed: number; failed: number; blocked: number };
+  /** Who tested, as written in "Tested By". */
+  testers: string[];
+  /** Rows the client left without a result: not tested, nothing recorded. */
+  blank: number;
+  /** Rows that cannot be recorded, and why. */
+  problems: { row: number; tcId: string; reason: string }[];
+};
+
+export type ClientResultsSummary = ClientResultsPreview & { recorded: number };

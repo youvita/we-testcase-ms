@@ -61,6 +61,7 @@ import {
 import { formatDateTime } from "@/utils/format";
 import { caseQuestions, keptOnNote, questionLines, splitOpenQuestions } from "@/utils/open-questions";
 import { answersToApply } from "@/utils/po-answers";
+import { readableVars } from "@/utils/readable-vars";
 
 export async function generateMetadata({
   params,
@@ -177,9 +178,10 @@ export default async function TestCaseDetailPage({
   const openCount = questionLines(questions.text).length;
   const unappliedAnswers = canEditCase ? answersToApply(comments).size : 0;
   const details: { label: string; value: string | null }[] = [
-    { label: "Preconditions", value: text.preconditions },
-    { label: "Steps", value: text.steps },
-    { label: "Expected result", value: text.expectedResult },
+    // Read out plainly: "vars.LOGIN_ID" is how scripts say it, not people.
+    { label: "Preconditions", value: readableVars(text.preconditions) },
+    { label: "Steps", value: readableVars(text.steps) },
+    { label: "Expected result", value: readableVars(text.expectedResult) },
   ];
 
   return (

@@ -15,6 +15,8 @@ import * as XLSX from "xlsx";
 
 const HEADER_XF = 1;
 const DATA_XF = 2;
+/** A date, shown in the reader's own short-date format (built-in format 14). */
+const DATE_XF = 3;
 
 /** How far down a column a dropdown is offered. */
 export const VALIDATION_ROWS = 500;
@@ -24,8 +26,10 @@ export type ListValidation = {
   errorTitle: string;
   error: string;
 } & (
-  | { values: readonly string[]; range?: never }
-  | { range: string; values?: never }
+  | { values: readonly string[]; range?: never; date?: never }
+  | { range: string; values?: never; date?: never }
+  /** Any date — Excel warns on anything else, and says so as the cell is chosen. */
+  | { date: { promptTitle: string; prompt: string }; values?: never; range?: never }
 );
 
 function sheetPath(sheetIndex: number) {
@@ -69,7 +73,12 @@ function replaceEntry(
  * The style table is workbook-wide, so it is written once and every styled
  * sheet reuses the same two formats.
  */
-export function withSheetStyles(xlsx: Buffer, sheetIndexes = [1]): Buffer {
+export function withSheetStyles(
+  xlsx: Buffer,
+  sheetIndexes = [1],
+  /** Columns (e.g. "K") holding dates: date-formatted, empty cells included. */
+  { dateColumns = [] }: { dateColumns?: string[] } = {},
+): Buffer {
   return rewrite(xlsx, (container) => {
     const styled = replaceEntry(container, "/xl/styles.xml", (stylesXml) => {
       // Replace fonts + cellXfs together so headers can use a bold fontId.
@@ -83,13 +92,16 @@ export function withSheetStyles(xlsx: Buffer, sheetIndexes = [1]): Buffer {
         )
         .replace(
           /<cellXfs count="\d+">[\s\S]*?<\/cellXfs>/,
-          `<cellXfs count="3">` +
+          `<cellXfs count="4">` +
             `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` +
             `<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1">` +
             `<alignment horizontal="center" vertical="top" wrapText="1"/>` +
             `</xf>` +
             `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1">` +
             `<alignment horizontal="left" vertical="top" wrapText="1"/>` +
+            `</xf>` +
+            `<xf numFmtId="14" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1">` +
+            `<alignment horizontal="left" vertical="top"/>` +
             `</xf>` +
             `</cellXfs>`,
         );
@@ -101,14 +113,22 @@ export function withSheetStyles(xlsx: Buffer, sheetIndexes = [1]): Buffer {
     for (const index of sheetIndexes) {
       touched =
         replaceEntry(container, sheetPath(index), (sheetXml) =>
-          sheetXml.replace(
-            /<c r="([A-Z]+)(\d+)"([^>]*)>/g,
-            (_match, col: string, row: string, rest: string) => {
-              const style = row === "1" ? HEADER_XF : DATA_XF;
-              const cleaned = rest.replace(/\s*s="\d+"/g, "");
-              return `<c r="${col}${row}" s="${style}"${cleaned}>`;
-            },
-          ),
+          sheetXml
+            .replace(
+              /<c r="([A-Z]+)(\d+)"([^>]*)>/g,
+              (_match, col: string, row: string, rest: string) => {
+                const style = row === "1" ? HEADER_XF : dateColumns.includes(col) ? DATE_XF : DATA_XF;
+                const cleaned = rest.replace(/\s*s="\d+"/g, "");
+                return `<c r="${col}${row}" s="${style}"${cleaned}>`;
+              },
+            )
+            // The column's own style, so a cell typed into later is a date too.
+            .replace(/<col min="(\d+)" max="(\d+)"([^>]*?)\/>/g, (match, min: string, max: string, rest: string) => {
+              const letter = XLSX.utils.encode_col(Number(min) - 1);
+              return min === max && dateColumns.includes(letter)
+                ? `<col min="${min}" max="${max}"${rest.replace(/\s*style="\d+"/, "")} style="${DATE_XF}"/>`
+                : match;
+            }),
         ) || touched;
     }
     return touched;
@@ -164,6 +184,18 @@ export function withListValidations(
 
   const validations = lists
     .map((list) => {
+      if (list.date) {
+        return (
+          `<dataValidation type="date" operator="greaterThan" errorStyle="warning" allowBlank="1"` +
+          ` showInputMessage="1" showErrorMessage="1"` +
+          ` sqref="${list.column}2:${list.column}${VALIDATION_ROWS + 1}"` +
+          ` errorTitle="${list.errorTitle}" error="${list.error}"` +
+          ` promptTitle="${list.date.promptTitle}" prompt="${list.date.prompt}">` +
+          // Any date after 1 Jan 1900.
+          `<formula1>1</formula1>` +
+          `</dataValidation>`
+        );
+      }
       const formula = list.range
         ? list.range
         : `&quot;${(list.values ?? []).join(",")}&quot;`;

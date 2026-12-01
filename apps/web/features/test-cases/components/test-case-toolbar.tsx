@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { ExportMenu } from "@/features/reports/components/export-menu";
 import type { Platform, SubModuleOption } from "@/types";
 
+import { ClientResultsDialog } from "./client-results-dialog";
 import { CopyToProjectDialog } from "./copy-to-project-dialog";
 import { ImportDialog } from "./import-dialog";
 import {
@@ -33,6 +34,7 @@ export function TestCaseToolbar({
   platforms: Platform[];
 }) {
   const [importOpen, setImportOpen] = useState(false);
+  const [clientResultsOpen, setClientResultsOpen] = useState(false);
   const [copyOpen, setCopyOpen] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
 
@@ -45,6 +47,7 @@ export function TestCaseToolbar({
           platforms={platforms}
           withListFilters
           onImport={() => setImportOpen(true)}
+          onImportClientResults={() => setClientResultsOpen(true)}
         />
       </span>
 
@@ -64,6 +67,12 @@ export function TestCaseToolbar({
         projectId={projectId}
         open={importOpen}
         onOpenChange={setImportOpen}
+      />
+
+      <ClientResultsDialog
+        projectId={projectId}
+        open={clientResultsOpen}
+        onOpenChange={setClientResultsOpen}
       />
 
       <CopyToProjectDialog

@@ -5,6 +5,7 @@ import type {
   RunEnvironmentDto,
   RunEnvironmentInput,
   RunVariableDto,
+  RunVariableGroup,
 } from "@wetestcase/dto";
 
 import { assertProjectExists } from "./project.service";
@@ -17,7 +18,7 @@ import { assertProjectExists } from "./project.service";
  * it, decrypted for the run it is executing.
  */
 
-type StoredVariable = { key: string; value: string; secret: boolean };
+type StoredVariable = { key: string; value: string; secret: boolean; group?: RunVariableGroup | null };
 
 function readVariables(sealed: string | null): StoredVariable[] {
   if (!sealed) return [];
@@ -42,6 +43,7 @@ function toDto(
     apiBaseUrl: string | null;
     adminBaseUrl: string | null;
     startPath: string | null;
+    adminStartPath: string | null;
     variablesSealed: string | null;
   },
   defaultId: string | null,
@@ -54,9 +56,11 @@ function toDto(
     apiBaseUrl: row.apiBaseUrl,
     adminBaseUrl: row.adminBaseUrl,
     startPath: row.startPath,
+    adminStartPath: row.adminStartPath,
     variables: readVariables(row.variablesSealed).map(
       (v): RunVariableDto => ({
         key: v.key,
+        group: v.group ?? null,
         value: v.secret ? null : v.value,
         secret: v.secret,
         empty: v.value === "",
@@ -124,13 +128,13 @@ function mergeVariables(
   return (submitted ?? []).map((v) => {
     if (v.value !== null) {
       if (v.secret && v.value === "") throw badRequest(`Give ${v.key} a value`);
-      return { key: v.key, value: v.value, secret: v.secret ?? false };
+      return { key: v.key, value: v.value, secret: v.secret ?? false, group: v.group ?? null };
     }
     const kept = previous.get(v.key);
     if (!kept || ((v.secret ?? kept.secret) && kept.value === "")) {
       throw badRequest(`Give ${v.key} a value`);
     }
-    return { key: v.key, value: kept.value, secret: v.secret ?? kept.secret };
+    return { key: v.key, value: kept.value, secret: v.secret ?? kept.secret, group: v.group ?? null };
   });
 }
 
@@ -148,6 +152,7 @@ type ParsedInput = {
   apiBaseUrl?: string;
   adminBaseUrl?: string;
   startPath?: string;
+  adminStartPath?: string;
   variables: RunEnvironmentInput["variables"];
 };
 
@@ -171,6 +176,7 @@ export async function addEnvironmentsToNewProject(
         apiBaseUrl: input.apiBaseUrl ?? null,
         adminBaseUrl: input.adminBaseUrl ?? null,
         startPath: input.startPath ?? null,
+        adminStartPath: input.adminStartPath ?? null,
         variablesSealed: variables.length ? seal(JSON.stringify(variables)) : null,
       },
       select: { id: true },
@@ -193,6 +199,7 @@ export async function createRunEnvironment(projectId: string, input: ParsedInput
         apiBaseUrl: input.apiBaseUrl ?? null,
         adminBaseUrl: input.adminBaseUrl ?? null,
         startPath: input.startPath ?? null,
+        adminStartPath: input.adminStartPath ?? null,
         variablesSealed: variables.length ? seal(JSON.stringify(variables)) : null,
       },
     });
@@ -224,6 +231,7 @@ export async function updateRunEnvironment(environmentId: string, input: ParsedI
       apiBaseUrl: input.apiBaseUrl ?? null,
       adminBaseUrl: input.adminBaseUrl ?? null,
       startPath: input.startPath ?? null,
+      adminStartPath: input.adminStartPath ?? null,
       variablesSealed: variables.length ? seal(JSON.stringify(variables)) : null,
     },
   });
@@ -265,6 +273,7 @@ export async function duplicateRunEnvironment(environmentId: string) {
       apiBaseUrl: source.apiBaseUrl,
       adminBaseUrl: source.adminBaseUrl,
       startPath: source.startPath,
+      adminStartPath: source.adminStartPath,
       variablesSealed: source.variablesSealed,
     },
   });
@@ -304,8 +313,10 @@ export async function getEnvironmentOutline(environmentId: string, projectId: st
     apiBaseUrl: row.apiBaseUrl,
     adminBaseUrl: row.adminBaseUrl,
     startPath: row.startPath ?? "/",
+    adminStartPath: row.adminStartPath ?? "/",
     variables: readVariables(row.variablesSealed).map((v) => ({
       key: v.key,
+      group: v.group ?? null,
       secret: v.secret,
       empty: v.value === "",
     })),

@@ -94,8 +94,8 @@ export function WriteWithClaudeDialog({
     : (environments[0]?.id ?? "");
   const selectedEnvironment = environments.find((e) => e.id === selected);
   const envName = selectedEnvironment?.name ?? "the environment";
-  // The environment's start page is on its Web site; an Admin case starts at /.
-  const envStart = site === "ADMIN" ? "/" : (selectedEnvironment?.startPath ?? "/");
+  // Each site has its own start page.
+  const envStart = (site === "ADMIN" ? selectedEnvironment?.adminStartPath : selectedEnvironment?.startPath) ?? "/";
 
   async function start() {
     setBusy(true);

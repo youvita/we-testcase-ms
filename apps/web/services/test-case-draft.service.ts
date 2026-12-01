@@ -290,6 +290,9 @@ export async function reviewDrafts(
             priority: draft.priority,
             platform: draft.platform,
             site: draft.site,
+            // Accepting is the QA Lead's sign-off.
+            signedOffAt: new Date(),
+            signedOffById: reviewerId,
             requirements: {
               create: linkedIds.map((requirementId) => ({ requirementId })),
             },

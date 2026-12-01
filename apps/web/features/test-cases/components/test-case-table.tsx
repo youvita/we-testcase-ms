@@ -20,6 +20,7 @@ import {
   Sparkles,
   Trash2,
   TriangleAlert,
+  UserCheck,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { FixStatus } from "@prisma/client";
@@ -54,6 +55,7 @@ import { StatusBadge } from "@/components/shared/status-badge";
 import { FIX_STATUS_SHORT_LABELS } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { useQueryParams } from "@/hooks/use-query-params";
+import { LIST_QUERY_COOKIE } from "@/features/test-cases/list-query";
 import { api, errorMessage } from "@/utils/api-client";
 import { formatRelative } from "@/utils/format";
 import { copyBugReportFor } from "@/utils/copy-bug-report";
@@ -127,7 +129,7 @@ export function TestCaseTable({
   const [bulkWriteOpen, setBulkWriteOpen] = useState(false);
   const [bulkRunOpen, setBulkRunOpen] = useState(false);
   const [copyOpen, setCopyOpen] = useState(false);
-  const { get, setParams, isPending } = useQueryParams();
+  const { get, setParams, isPending } = useQueryParams({ rememberAs: LIST_QUERY_COOKIE });
   const [editing, setEditing] = useState<TestCaseListItem | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [deleting, setDeleting] = useState<TestCaseListItem | null>(null);
@@ -512,6 +514,23 @@ export function TestCaseTable({
                       one pill. */}
                   <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
                     <StatusBadge status={testCase.status} />
+                    {/* The result above is the client's, from their UAT checklist. */}
+                    {testCase.clientResult && (
+                      <span
+                        className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-muted-foreground"
+                        title={[
+                          `${testCase.clientResult.tester} (client)`,
+                          testCase.clientResult.testedOn && `tested ${testCase.clientResult.testedOn}`,
+                          testCase.clientResult.remarks,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      >
+                        <span aria-hidden>•</span>
+                        <UserCheck className="size-3.5" aria-hidden />
+                        Client
+                      </span>
+                    )}
                     {testCase.fixStatus !== "NONE" && (
                       <>
                         <span className="text-muted-foreground" aria-hidden>

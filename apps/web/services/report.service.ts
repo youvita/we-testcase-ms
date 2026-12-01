@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
+import JSZip from "jszip";
 import * as XLSX from "xlsx";
 
 import { prisma } from "@/lib/prisma";
@@ -8,6 +9,7 @@ import {
   EXECUTION_STATUS_LABELS,
   FIX_STATUS_SHORT_LABELS,
   PLATFORM_LABELS,
+  isClosingFixStatus,
   PRIORITIES,
   PRIORITY_LABELS,
   TEST_TYPES,
@@ -44,6 +46,7 @@ const CASE_SHEET_HEADER = [
   "Priority",
   "Status",
 ];
+import { clientTestedOn } from "@/utils/client-results";
 import { formatDate, formatDateTime } from "@/utils/format";
 
 import { TEST_CASE_SOURCE_LABELS, testCaseQuerySchema, type ModuleProgress } from "@wetestcase/dto";
@@ -51,6 +54,7 @@ import { TEST_CASE_SOURCE_LABELS, testCaseQuerySchema, type ModuleProgress } fro
 import { getProject } from "./project.service";
 import { listRunEnvironments } from "./run-environment.service";
 import { buildWhere, NO_SUB_MODULE } from "./test-case.service";
+import { readableVars } from "@/utils/readable-vars";
 
 /**
  * Environment names a report can be narrowed to: the project's run
@@ -169,6 +173,8 @@ const listFilterSchema = testCaseQuerySchema.pick({
   automated: true,
   source: true,
   requirementChanged: true,
+  readyToTest: true,
+  clientFeedback: true,
 });
 
 /**
@@ -199,6 +205,9 @@ export async function listFilterFromQuery(projectId: string, params: URLSearchPa
       `Dev update: ${query.fixStatus === "NONE" ? "none" : FIX_STATUS_SHORT_LABELS[query.fixStatus]}`,
     query.source && `Source: ${TEST_CASE_SOURCE_LABELS[query.source]}`,
     query.requirementChanged && "Requirement changed",
+    query.readyToTest && "Ready to test (not run yet)",
+    query.clientFeedback &&
+      (query.clientFeedback === "failed" ? "Client feedback: failed or blocked" : "Client feedback: from the client"),
   ].filter((label): label is string => Boolean(label));
 
   return { filter: buildWhere(projectId, query), labels };
@@ -227,6 +236,193 @@ export function excelReportFilenameSuffix(scope: ExcelReportScope) {
 // Excel
 // ---------------------------------------------------------------------------
 
+type ReportData = Awaited<ReturnType<typeof loadReportData>>;
+
+const percent = (part: number, whole: number) =>
+  `${whole > 0 ? Math.round((part / whole) * 100) : 0}%`;
+
+/** An environment by name with its URL, e.g. "UAT (https://uat.example.com)". */
+async function describeEnvironment(projectId: string, name: string | null | undefined) {
+  if (!name) return "—";
+  const env = await prisma.runEnvironment.findFirst({
+    where: { projectId, name },
+    select: { webBaseUrl: true, adminBaseUrl: true, apiBaseUrl: true },
+  });
+  const url = env?.webBaseUrl ?? env?.adminBaseUrl ?? env?.apiBaseUrl;
+  return url ? `${name} (${url})` : name;
+}
+
+/**
+ * Document numbers for the sign-off papers, e.g. WEBILL365-TSR-20261201: the
+ * test sign-off report (TSR), the UAT checklist the client fills in (UAT), and
+ * the client acceptance (CAS) that cites both.
+ */
+function signOffDocumentNo(projectName: string, kind: "TSR" | "UAT" | "CAS", date: Date) {
+  return `${reportFileSlug(projectName).toUpperCase()}-${kind}-${date.toISOString().slice(0, 10).replace(/-/g, "")}`;
+}
+
+/**
+ * Whether testing can be signed off: the exit criteria, each met or not, and
+ * the conclusion they lead to. A defect is open until it passes, or is closed
+ * as Won't fix / Not a bug — those are accepted, and listed as such.
+ */
+function assessSignOff(testCases: ReportData["testCases"], stats: ReportData["stats"]) {
+  const open = testCases.filter(
+    (tc) => (tc.status === "FAILED" || tc.status === "BLOCKED") && !isClosingFixStatus(tc.fixStatus),
+  );
+  const openSevere = open.filter((tc) => tc.priority === "CRITICAL" || tc.priority === "HIGH");
+  const accepted = testCases.filter(
+    (tc) => (tc.status === "FAILED" || tc.status === "BLOCKED") && isClosingFixStatus(tc.fixStatus),
+  );
+  const criteria = [
+    {
+      name: "All test cases executed",
+      met: stats.notRun === 0,
+      detail: stats.notRun === 0 ? `${stats.total} of ${stats.total} executed` : `${stats.notRun} not run`,
+    },
+    {
+      name: "No open Critical or High priority defects",
+      met: openSevere.length === 0,
+      detail: openSevere.length === 0 ? "None open" : `${openSevere.length} open`,
+    },
+    {
+      name: "No other open defects",
+      met: open.length === openSevere.length,
+      detail:
+        open.length === openSevere.length
+          ? accepted.length > 0
+            ? `None open · ${accepted.length} accepted (Won't fix / Not a bug)`
+            : "None open"
+          : `${open.length - openSevere.length} open (Medium / Low)`,
+    },
+  ];
+  const conclusion =
+    criteria[0]!.met && criteria[1]!.met
+      ? criteria[2]!.met
+        ? "Ready for sign-off"
+        : "Ready for sign-off with conditions: open Medium / Low priority defects remain"
+      : "Not ready for sign-off: exit criteria not met";
+
+  return { criteria, conclusion, open, accepted };
+}
+
+/**
+ * The Summary sheet: a test sign-off report a client keeps as the record of
+ * what was tested and how it went. Labels sit in column A and values in B, so
+ * each line reads on its own (and tests can look a value up by its label).
+ */
+async function signOffSummaryRows({
+  project,
+  testCases,
+  moduleProgress,
+  stats,
+  environment,
+  projectEnvironment,
+  scopeLabels,
+  preparedBy,
+}: Pick<ReportData, "project" | "testCases" | "moduleProgress" | "stats" | "projectEnvironment"> & {
+  environment?: string;
+  /** The list's filter in words; empty for the whole project. */
+  scopeLabels: string[];
+  preparedBy?: string;
+}): Promise<(string | number)[][]> {
+  const now = new Date();
+
+  const { criteria, conclusion } = assessSignOff(testCases, stats);
+
+  const byPriority = PRIORITIES.map((priority) => {
+    const cases = testCases.filter((tc) => tc.priority === priority);
+    const count = (status: string) => cases.filter((tc) => tc.status === status).length;
+    const passed = count("PASSED");
+    const executed = cases.length - count("NOT_RUN");
+    return [
+      PRIORITY_LABELS[priority],
+      cases.length,
+      passed,
+      count("FAILED"),
+      count("BLOCKED"),
+      count("NOT_RUN"),
+      percent(passed, executed),
+    ];
+  }).filter((row) => row[1] !== 0);
+
+  const totals = moduleProgress.reduce(
+    (acc, m) => ({
+      total: acc.total + m.total,
+      passed: acc.passed + m.passed,
+      failed: acc.failed + m.failed,
+      blocked: acc.blocked + m.blocked,
+      notRun: acc.notRun + m.notRun,
+    }),
+    { total: 0, passed: 0, failed: 0, blocked: 0, notRun: 0 },
+  );
+
+  return [
+    ["Test Sign-off Report"],
+    [],
+    ["Document Information"],
+    ["Document No.", signOffDocumentNo(project.name, "TSR", now)],
+    ["Project", project.name],
+    ["Description", project.description ?? "—"],
+    ["Version Tested", project.version ?? "—"],
+    ["Prepared By", preparedBy ?? "—"],
+    ["Generated", formatDateTime(now)],
+    [],
+    ["Test Scope"],
+    ["Scope", scopeLabels.length > 0 ? scopeLabels.join(", ") : "All test cases"],
+    ["Modules", moduleProgress.map((m) => m.moduleName).join(", ") || "—"],
+    ["Platforms", project.platforms.map((platform) => PLATFORM_LABELS[platform]).join(", ") || "—"],
+    ["Test Environment", await describeEnvironment(project.id, environment ?? projectEnvironment)],
+    ["Results From", environment ?? "All environments (latest result per case)"],
+    ["Test Period", `${formatDate(project.startDate)} – ${formatDate(project.endDate)}`],
+    [],
+    ["Execution Summary"],
+    ["Total Test Cases", stats.total],
+    ["Passed", stats.passed],
+    ["Failed", stats.failed],
+    ["Blocked", stats.blocked],
+    ["Not Run", stats.notRun],
+    ["Executed", stats.executed],
+    ["Execution %", `${stats.executionRate}%`],
+    ["Pass Rate %", `${stats.passRate}%`],
+    [],
+    ["Results by Priority"],
+    ["Priority", "Test Cases", "Passed", "Failed", "Blocked", "Not Run", "Pass Rate %"],
+    ...byPriority,
+    [],
+    ["Module Progress"],
+    ["Module", "Test Cases", "Passed", "Failed", "Blocked", "Not Run", "Execution %"],
+    ...moduleProgress.map((m) => [
+      m.moduleName,
+      m.total,
+      m.passed,
+      m.failed,
+      m.blocked,
+      m.notRun,
+      `${m.executionRate}%`,
+    ]),
+    [
+      "Total",
+      totals.total,
+      totals.passed,
+      totals.failed,
+      totals.blocked,
+      totals.notRun,
+      percent(totals.total - totals.notRun, totals.total),
+    ],
+    [],
+    ["Exit Criteria", "Result", "Detail"],
+    ...criteria.map((c) => [c.name, c.met ? "Met" : "Not met", c.detail]),
+    [],
+    ["Conclusion", conclusion],
+    [],
+    ["Sign-off"],
+    ["Role", "Name", "Signature", "Date"],
+    ["QA Lead", "", "", ""],
+    ["Product Owner", project.productOwner?.name ?? "", "", ""],
+  ];
+}
+
 /**
  * Excel report scoped to the page that asked for it:
  * - `summary` — Summary only (project overview)
@@ -243,9 +439,11 @@ export async function buildExcelReport(
     filter?: Prisma.TestCaseWhereInput;
     /** The same filter in words, for the Summary sheet. */
     filterLabels?: string[];
+    /** Who exported it: the report's "Prepared by". */
+    preparedBy?: string;
   } = {},
 ): Promise<Buffer> {
-  const { platforms, environment, filter, filterLabels = [] } = options;
+  const { platforms, environment, filter, filterLabels = [], preparedBy } = options;
   const { project, testCases, moduleProgress, stats, projectEnvironment } =
     await loadReportData(projectId, { environment, filter });
 
@@ -262,82 +460,25 @@ export async function buildExcelReport(
   const caseSheetIndexes: number[] = [];
 
   // --- Summary -------------------------------------------------------------
-  const summaryRows: (string | number)[][] = [
-    ["Test Execution Report"],
-    [],
-    ["Project", project.name],
-    ["Description", project.description ?? "—"],
-    ["Version", project.version ?? "—"],
-    ["Default Environment", projectEnvironment ?? "—"],
-    ["Results From", environment ?? "All environments (latest result per case)"],
-    ...(filter ? [["Filters", filterLabels.join(", ") || "—"]] : []),
-    ["Status", PROJECT_STATUS_LABELS[project.status]],
-    ["Product owner", project.productOwner?.name ?? "Unassigned"],
-    ["Start Date", formatDate(project.startDate)],
-    ["End Date", formatDate(project.endDate)],
-    ["Generated", formatDateTime(new Date())],
-    [],
-    ["Execution Summary"],
-    ["Total Test Cases", stats.total],
-    ["Passed", stats.passed],
-    ["Failed", stats.failed],
-    ["Blocked", stats.blocked],
-    ["Not Run", stats.notRun],
-    ["Executed", stats.executed],
-    ["Execution %", `${stats.executionRate}%`],
-    ["Pass Rate %", `${stats.passRate}%`],
-    [],
-    ["Module Progress"],
-    [
-      "Module",
-      "Test Case",
-      "Passed",
-      "Failed",
-      "Blocked",
-      "Not Run",
-      "Execution %",
-    ],
-    ...moduleProgress.map((m) => [
-      m.moduleName,
-      m.total,
-      m.passed,
-      m.failed,
-      m.blocked,
-      m.notRun,
-      `${m.executionRate}%`,
-    ]),
-    (() => {
-      const totals = moduleProgress.reduce(
-        (acc, m) => ({
-          total: acc.total + m.total,
-          passed: acc.passed + m.passed,
-          failed: acc.failed + m.failed,
-          blocked: acc.blocked + m.blocked,
-          notRun: acc.notRun + m.notRun,
-        }),
-        { total: 0, passed: 0, failed: 0, blocked: 0, notRun: 0 },
-      );
-      const executed = totals.total - totals.notRun;
-      const executionRate =
-        totals.total > 0 ? Math.round((executed / totals.total) * 100) : 0;
-      return [
-        "Total",
-        totals.total,
-        totals.passed,
-        totals.failed,
-        totals.blocked,
-        totals.notRun,
-        `${executionRate}%`,
-      ];
-    })(),
-  ];
+  // The document handed to the client as the record of testing: who and what,
+  // the results, whether the exit criteria are met, and room to sign.
+  const summaryRows = await signOffSummaryRows({
+    project,
+    testCases,
+    moduleProgress,
+    stats,
+    environment,
+    projectEnvironment,
+    scopeLabels: filter ? filterLabels : [],
+    preparedBy,
+  });
 
   const summarySheet = XLSX.utils.aoa_to_sheet(summaryRows);
   summarySheet["!cols"] = [
-    { wch: 26 },
+    { wch: 34 },
     { wch: 44 },
-    { wch: 10 },
-    { wch: 10 },
+    { wch: 18 },
+    { wch: 14 },
     { wch: 10 },
     { wch: 10 },
     { wch: 12 },
@@ -620,10 +761,25 @@ class PdfWriter {
     this.y -= height;
   }
 
+  private charset?: Set<number>;
+
+  /**
+   * The standard PDF fonts draw only Latin text, and pdf-lib throws on any
+   * other character (Khmer, emoji…). Those become "?" rather than failing the
+   * whole export.
+   */
+  private drawable(text: string) {
+    this.charset ??= new Set([...this.font.getCharacterSet(), ...this.bold.getCharacterSet()]);
+    const charset = this.charset;
+    return [...text.replace(/\t/g, " ")]
+      .map((char) => (charset.has(char.codePointAt(0)!) ? char : "?"))
+      .join("");
+  }
+
   /** Wrap `text` to `width` and return the lines. */
   wrap(text: string, size: number, width: number, bold = false): string[] {
     const font = bold ? this.bold : this.font;
-    const paragraphs = text.split("\n");
+    const paragraphs = text.split("\n").map((paragraph) => this.drawable(paragraph));
     const lines: string[] = [];
 
     for (const paragraph of paragraphs) {
@@ -1009,6 +1165,103 @@ class PdfWriter {
     return this.y;
   }
 
+  /** "Label   value" lines, the labels in one muted column. */
+  labelValues(rows: [string, string][], labelWidth = 130) {
+    for (const [label, value] of rows) {
+      const lines = this.wrap(value, 10, this.contentWidth - labelWidth);
+      this.ensure(lines.length * 14);
+      this.cell(label, MARGIN, { size: 9, bold: true, color: COLORS.muted, width: labelWidth - 8 });
+      this.text(value, { size: 10, x: MARGIN + labelWidth, width: this.contentWidth - labelWidth });
+    }
+  }
+
+  /**
+   * A bordered table. Cells wrap; `blankRows` adds empty ruled rows for people
+   * to write in by hand.
+   */
+  table(headers: string[], widths: number[], rows: string[][], blankRows = 0) {
+    const pad = 4;
+    const size = 9;
+    const drawRow = (cells: string[], header: boolean, minHeight = 0) => {
+      const wrapped = cells.map((cell, i) => this.wrap(cell, size, widths[i]! - pad * 2, header));
+      const height = Math.max(minHeight, Math.max(1, ...wrapped.map((lines) => lines.length)) * 12 + pad * 2);
+      this.ensure(height);
+      let x = MARGIN;
+      wrapped.forEach((lines, i) => {
+        this.page.drawRectangle({
+          x,
+          y: this.y - height,
+          width: widths[i]!,
+          height,
+          borderColor: COLORS.rule,
+          borderWidth: 0.75,
+          ...(header ? { color: rgb(0.95, 0.96, 0.97) } : {}),
+        });
+        lines.forEach((line, n) => {
+          this.page.drawText(line, {
+            x: x + pad,
+            y: this.y - pad - size - n * 12,
+            size,
+            font: header ? this.bold : this.font,
+            color: header ? COLORS.muted : COLORS.text,
+          });
+        });
+        x += widths[i]!;
+      });
+      this.y -= height;
+    };
+    drawRow(headers, true);
+    for (const row of rows) drawRow(row, false);
+    for (let n = 0; n < blankRows; n += 1) drawRow(headers.map(() => ""), false, 24);
+    this.y -= 8;
+  }
+
+  /** Empty boxes to tick by hand, one per option, on one line. */
+  checkboxes(labels: string[]) {
+    const box = 10;
+    this.ensure(box + 10);
+    let x = MARGIN;
+    for (const label of labels) {
+      this.page.drawRectangle({
+        x,
+        y: this.y - box,
+        width: box,
+        height: box,
+        borderColor: COLORS.text,
+        borderWidth: 0.75,
+      });
+      const shown = this.drawable(label);
+      this.page.drawText(shown, { x: x + box + 5, y: this.y - box + 1, size: 10, font: this.font, color: COLORS.text });
+      x += box + 5 + this.font.widthOfTextAtSize(shown, 10) + 24;
+    }
+    this.y -= box + 10;
+  }
+
+  /** Side-by-side signature blocks: a title, then lines to fill in by hand. */
+  signatureBlocks(titles: string[]) {
+    const gap = 24;
+    const width = (this.contentWidth - gap * (titles.length - 1)) / titles.length;
+    const fields = ["Name", "Position", "Signature", "Date"];
+    const rowHeight = 30;
+    this.ensure(20 + fields.length * rowHeight);
+    const top = this.y;
+    titles.forEach((title, i) => {
+      const x = MARGIN + i * (width + gap);
+      this.page.drawText(this.drawable(title), { x, y: top - 11, size: 11, font: this.bold, color: COLORS.text });
+      fields.forEach((field, n) => {
+        const lineY = top - 20 - (n + 1) * rowHeight + 8;
+        this.page.drawText(field, { x, y: lineY + 3, size: 9, font: this.font, color: COLORS.muted });
+        this.page.drawLine({
+          start: { x: x + 58, y: lineY },
+          end: { x: x + width, y: lineY },
+          thickness: 0.75,
+          color: COLORS.text,
+        });
+      });
+    });
+    this.y = top - 20 - fields.length * rowHeight - 4;
+  }
+
   /** Stamp "Page n of m" on every page once the total is known. */
   paginate() {
     this.pages.forEach((page, index) => {
@@ -1259,4 +1512,370 @@ export async function buildPdfReport(projectId: string, environment?: string): P
 
   const bytes = await doc.save();
   return Buffer.from(bytes);
+}
+
+/**
+ * Each case's latest result from the client — recorded when QA imports the
+ * UAT checklist the client returned (client-results.service.ts).
+ */
+async function latestClientResults(testCaseIds: string[]) {
+  const results = await prisma.testExecution.findMany({
+    where: { testCaseId: { in: testCaseIds }, clientTester: { not: null } },
+    orderBy: { executedAt: "desc" },
+    distinct: ["testCaseId"],
+    select: {
+      testCaseId: true,
+      status: true,
+      actualResult: true,
+      comment: true,
+      clientTester: true,
+      clientChecklistNo: true,
+    },
+  });
+  return results.map((result) => ({
+    ...result,
+    clientTester: result.clientTester!,
+    testedOn: clientTestedOn(result.comment),
+  }));
+}
+
+/**
+ * Client acceptance: the paper the company and the client sign when the
+ * client has verified the delivery. The client tests outside the app with the
+ * UAT checklist (buildUatChecklist), which is attached to this; the document
+ * carries our test evidence and the open items, then both sides sign.
+ */
+export async function buildClientAcceptancePdf(
+  projectId: string,
+  options: {
+    environment?: string;
+    /** The test case list's filter: the delivery is what the list shows. */
+    filter?: Prisma.TestCaseWhereInput;
+    filterLabels?: string[];
+    /** When it is issued — shared with the checklist in a client package. */
+    issuedAt?: Date;
+  } = {},
+): Promise<Buffer> {
+  const { environment, filter, filterLabels = [], issuedAt = new Date() } = options;
+  const { project, testCases, moduleProgress, stats, projectEnvironment } = await loadReportData(projectId, {
+    environment,
+    filter,
+  });
+  const { conclusion, open, accepted } = assessSignOff(testCases, stats);
+  const now = issuedAt;
+  const blank = "_______________________________";
+
+  const doc = await PDFDocument.create();
+  doc.setTitle(`${project.name} — Client Acceptance`);
+  doc.setSubject("Client acceptance sign-off");
+  doc.setCreator("WeTestCase");
+  const w = new PdfWriter(
+    doc,
+    await doc.embedFont(StandardFonts.Helvetica),
+    await doc.embedFont(StandardFonts.HelveticaBold),
+  );
+
+  w.text("Client Acceptance Sign-off", { size: 20, bold: true });
+  w.text(project.name, { size: 12, color: COLORS.muted });
+  w.space(6);
+  w.rule();
+  w.labelValues([
+    ["Document No.", signOffDocumentNo(project.name, "CAS", now)],
+    ["Project", project.name],
+    ["Version Delivered", project.version ?? "—"],
+    ["Company", blank],
+    ["Client", blank],
+    ["Date Issued", formatDate(now)],
+  ]);
+
+  w.heading("Scope of Delivery");
+  w.labelValues([
+    ["Scope", filter && filterLabels.length > 0 ? filterLabels.join(", ") : "All test cases"],
+    ["Modules", moduleProgress.map((m) => m.moduleName).join(", ") || "—"],
+    ["Platforms", project.platforms.map((platform) => PLATFORM_LABELS[platform]).join(", ") || "—"],
+    ["Test Environment", await describeEnvironment(project.id, environment ?? projectEnvironment)],
+    [
+      "Test Period",
+      project.startDate || project.endDate
+        ? `${formatDate(project.startDate)} – ${formatDate(project.endDate)}`
+        : "—",
+    ],
+  ]);
+
+  w.heading("Testing Evidence");
+  w.statCards([
+    { label: "Test cases", value: String(stats.total) },
+    { label: "Passed", value: String(stats.passed), color: COLORS.passed },
+    { label: "Failed", value: String(stats.failed), color: COLORS.failed },
+    { label: "Blocked", value: String(stats.blocked), color: COLORS.blocked },
+    { label: "Not run", value: String(stats.notRun), color: COLORS.notRun },
+    { label: "Pass rate", value: `${stats.passRate}%` },
+  ]);
+  w.labelValues([
+    ["Internal conclusion", conclusion],
+    ["Reference", `Test Sign-off Report ${signOffDocumentNo(project.name, "TSR", now)}, signed by the QA Lead and the Product Owner`],
+  ]);
+
+  w.heading("Open Items");
+  const items = [...open, ...accepted];
+  if (items.length === 0) {
+    w.text("None: no failed or blocked test cases.", { size: 10 });
+  } else {
+    w.text("Failed or blocked test cases the client accepts by signing, with where each stands.", {
+      size: 9,
+      color: COLORS.muted,
+    });
+    w.space(4);
+    w.table(
+      ["TC ID", "Test case", "Priority", "Status", "Developer update"],
+      [70, 205, 60, 60, 104],
+      items.map((tc) => [
+        tc.tcId,
+        tc.title,
+        PRIORITY_LABELS[tc.priority],
+        EXECUTION_STATUS_LABELS[tc.status],
+        tc.fixStatus === "NONE" ? "Open" : FIX_STATUS_SHORT_LABELS[tc.fixStatus],
+      ]),
+    );
+  }
+
+  w.heading("Client Verification");
+  // Each case's latest result from the client, once their checklist is back.
+  const clientResults = await latestClientResults(testCases.map((tc) => tc.id));
+  if (clientResults.length === 0) {
+    w.labelValues([
+      [
+        "UAT Checklist",
+        `${signOffDocumentNo(project.name, "UAT", now)}: ${stats.total} test case${stats.total === 1 ? "" : "s"}, completed by the client and attached to this document`,
+      ],
+    ]);
+  } else {
+    const count = (status: string) => clientResults.filter((result) => result.status === status).length;
+    const checklists = [...new Set(clientResults.map((result) => result.clientChecklistNo).filter(Boolean))];
+    const testers = [...new Set(clientResults.map((result) => result.clientTester))];
+    w.labelValues([
+      ["UAT Checklist", `${checklists.join(", ") || "—"}, completed by the client and attached to this document`],
+      ["Verified by", testers.join(", ")],
+      [
+        "Client results",
+        `${clientResults.length} of ${stats.total} test case${stats.total === 1 ? "" : "s"} verified: ${count("PASSED")} Pass, ${count("FAILED")} Fail, ${count("BLOCKED")} Blocked`,
+      ],
+    ]);
+    const byId = new Map(testCases.map((tc) => [tc.id, tc]));
+    const notPassed = clientResults.filter((result) => result.status !== "PASSED");
+    if (notPassed.length > 0) {
+      w.space(4);
+      w.text("What the client found, and where each case stands now:", { size: 9, color: COLORS.muted });
+      w.space(4);
+      w.table(
+        ["TC ID", "Test case", "Client result", "Client remarks", "Now"],
+        [64, 160, 66, 145, 64],
+        notPassed.map((result) => {
+          const tc = byId.get(result.testCaseId)!;
+          return [
+            tc.tcId,
+            tc.title,
+            EXECUTION_STATUS_LABELS[result.status],
+            result.actualResult ?? "",
+            EXECUTION_STATUS_LABELS[tc.status],
+          ];
+        }),
+      );
+    }
+  }
+
+  w.heading("Acceptance");
+  w.text(
+    "By signing below, the client confirms that they have verified the delivered system within the scope above and accepts it as meeting the agreed requirements, subject to the open items listed in this document.",
+    { size: 10 },
+  );
+  w.space(8);
+  w.checkboxes(["Accepted", "Accepted with conditions", "Not accepted"]);
+  w.text(`Conditions / comments: ${blank}${blank}`, { size: 10 });
+  w.space(16);
+  w.signatureBlocks(["For the Company", "For the Client"]);
+
+  w.paginate();
+  return Buffer.from(await doc.save());
+}
+
+/**
+ * "2026-12-05" as an Excel date cell (days since 30 Dec 1899) — worked out in
+ * UTC, so no time zone moves it a day. Other text stays as written.
+ */
+function excelDate(text: string | undefined): XLSX.CellObject | string | undefined {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text ?? "");
+  if (!match) return text || undefined;
+  const [, year, month, day] = match.map(Number) as [number, number, number, number];
+  return { t: "n", v: (Date.UTC(year, month - 1, day) - Date.UTC(1899, 11, 30)) / 86_400_000 };
+}
+
+/** The UAT checklist's columns: the case, then what the client fills in. */
+const UAT_CHECKLIST_HEADER = [
+  "No.",
+  "TC ID",
+  "Module",
+  "Test Case",
+  "Preconditions",
+  "Steps",
+  "Expected Result",
+  "Result",
+  "Remarks",
+  "Tested By",
+  "Date",
+];
+const UAT_RESULTS = ["Pass", "Fail", "Blocked"];
+
+/**
+ * The UAT checklist: the cases the client verifies themselves, outside the
+ * app, before signing the client acceptance. Excel, so they can type or pick a
+ * result per case and send it back. A Cover sheet says what it is and how to
+ * fill it in; the checklist follows. Covers what the test case list shows.
+ */
+export async function buildUatChecklist(
+  projectId: string,
+  options: {
+    environment?: string;
+    filter?: Prisma.TestCaseWhereInput;
+    filterLabels?: string[];
+    preparedBy?: string;
+    issuedAt?: Date;
+    /**
+     * The completed checklist, for the client package: the client's imported
+     * results filled in, under the number of the checklist they returned.
+     */
+    filledIn?: boolean;
+  } = {},
+): Promise<Buffer> {
+  const { environment, filter, filterLabels = [], preparedBy, issuedAt = new Date(), filledIn = false } = options;
+  const { project, testCases, moduleProgress, projectEnvironment } = await loadReportData(projectId, {
+    environment,
+    filter,
+  });
+  const now = issuedAt;
+  const clientResults = filledIn ? await latestClientResults(testCases.map((tc) => tc.id)) : [];
+  const clientResult = new Map(clientResults.map((result) => [result.testCaseId, result]));
+  const returnedNo = clientResults.find((result) => result.clientChecklistNo)?.clientChecklistNo;
+  const resultLabel = { PASSED: "Pass", FAILED: "Fail", BLOCKED: "Blocked", NOT_RUN: "" } as const;
+
+  const cover = XLSX.utils.aoa_to_sheet([
+    ["UAT Checklist"],
+    [],
+    ["Document No.", returnedNo ?? signOffDocumentNo(project.name, "UAT", now)],
+    ...(filledIn
+      ? [["Status", `Completed by the client: ${clientResults.length} of ${testCases.length} test cases verified`]]
+      : []),
+    ["Project", project.name],
+    ["Version Delivered", project.version ?? "—"],
+    ["Test Environment", await describeEnvironment(project.id, environment ?? projectEnvironment)],
+    ["Scope", filter && filterLabels.length > 0 ? filterLabels.join(", ") : "All test cases"],
+    ["Modules", moduleProgress.map((m) => m.moduleName).join(", ") || "—"],
+    ["Test Cases", testCases.length],
+    ["Prepared By", preparedBy ?? "—"],
+    ["Issued", formatDate(now)],
+    [],
+    ["How to fill it in"],
+    ["1.", "On the test environment above, follow each case's Steps."],
+    ["2.", "Compare what happens with the Expected Result."],
+    ["3.", "Set Result to Pass, Fail or Blocked. For Fail or Blocked, say what happened in Remarks."],
+    ["4.", "Fill in Tested By and Date, then send this file back with the client acceptance."],
+  ]);
+  cover["!cols"] = [{ wch: 20 }, { wch: 90 }];
+
+  const checklist = XLSX.utils.aoa_to_sheet([
+    UAT_CHECKLIST_HEADER,
+    ...testCases.map((tc, index) => [
+      index + 1,
+      tc.tcId,
+      tc.subModule ? `${tc.module.name} › ${tc.subModule}` : tc.module.name,
+      // For the client: plain words, not "vars.LOGIN_ID".
+      readableVars(tc.title),
+      readableVars(tc.preconditions) ?? "",
+      readableVars(tc.steps) ?? "",
+      readableVars(tc.expectedResult) ?? "",
+      resultLabel[clientResult.get(tc.id)?.status ?? "NOT_RUN"],
+      clientResult.get(tc.id)?.actualResult ?? "",
+      clientResult.get(tc.id)?.clientTester ?? "",
+      // A real date where the client gave one (see excelDate), left empty —
+      // date-formatted — for them to fill in.
+      excelDate(clientResult.get(tc.id)?.testedOn) ?? null,
+    ]),
+  ]);
+  checklist["!cols"] = [
+    { wch: 6 },
+    { wch: 14 },
+    { wch: 18 },
+    { wch: 36 },
+    { wch: 28 },
+    { wch: 44 },
+    { wch: 36 },
+    { wch: 12 },
+    { wch: 30 },
+    { wch: 16 },
+    { wch: 12 },
+  ];
+  checklist["!autofilter"] = {
+    ref: XLSX.utils.encode_range({
+      s: { c: 0, r: 0 },
+      e: { c: UAT_CHECKLIST_HEADER.length - 1, r: testCases.length },
+    }),
+  };
+
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, cover, "Cover");
+  XLSX.utils.book_append_sheet(workbook, checklist, "UAT Checklist");
+  const buffer = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" }) as Buffer;
+
+  // Sheet 2 is the checklist: bold header, wrapped cells, a Result dropdown,
+  // and a Date column that takes dates.
+  const dateColumn = XLSX.utils.encode_col(UAT_CHECKLIST_HEADER.indexOf("Date"));
+  return withListValidations(
+    withSheetStyles(buffer, [2], { dateColumns: [dateColumn] }),
+    [
+      {
+        column: XLSX.utils.encode_col(UAT_CHECKLIST_HEADER.indexOf("Result")),
+        values: UAT_RESULTS,
+        errorTitle: "Unknown result",
+        error: "Pick Pass, Fail or Blocked.",
+      },
+      {
+        column: dateColumn,
+        date: { promptTitle: "Date tested", prompt: "The date you tested this case." },
+        errorTitle: "Not a date",
+        error: "Enter the date you tested this case, e.g. 05/12/2026.",
+      },
+    ],
+    2,
+  );
+}
+
+/**
+ * The client package, the final bundle once the client's results are
+ * imported: the completed UAT checklist and the client acceptance to sign,
+ * built together so they cover the same cases and cite the same checklist.
+ */
+export async function buildClientPackage(
+  projectId: string,
+  options: {
+    environment?: string;
+    filter?: Prisma.TestCaseWhereInput;
+    filterLabels?: string[];
+    preparedBy?: string;
+  } = {},
+): Promise<{ zip: Buffer; stem: string }> {
+  const issuedAt = new Date();
+  const project = await getProject(projectId);
+  const [checklist, acceptance] = await Promise.all([
+    buildUatChecklist(projectId, { ...options, issuedAt, filledIn: true }),
+    buildClientAcceptancePdf(projectId, { ...options, issuedAt }),
+  ]);
+  const stem = `${reportFileSlug(project.name)}${options.environment ? `-${reportFileSlug(options.environment)}` : ""}`;
+
+  const zip = new JSZip();
+  zip.file(`${stem}-uat-checklist-completed.xlsx`, checklist);
+  zip.file(`${stem}-client-acceptance.pdf`, acceptance);
+  return {
+    zip: Buffer.from(await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" })),
+    stem,
+  };
 }

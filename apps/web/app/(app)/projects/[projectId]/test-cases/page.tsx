@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 
 import { PageTour } from "@/components/coach-marks/tours";
 import { Breadcrumbs } from "@/components/layout/breadcrumbs";
@@ -8,6 +10,7 @@ import { ExportMenu } from "@/features/reports/components/export-menu";
 import { TestCaseFilters } from "@/features/test-cases/components/test-case-filters";
 import { TestCaseTable } from "@/features/test-cases/components/test-case-table";
 import { TestCaseToolbar } from "@/features/test-cases/components/test-case-toolbar";
+import { LIST_QUERY_COOKIE } from "@/features/test-cases/list-query";
 import { canManageTestCases } from "@/lib/permissions";
 import { requireProjectAccess } from "@/lib/project-access";
 import { requireUser } from "@/lib/session";
@@ -32,6 +35,12 @@ export default async function TestCasesPage({
   const { projectId } = await params;
   await requireProjectAccess(projectId, user);
   const rawSearchParams = await searchParams;
+
+  // Back to the bare list: reopen it with the filters last used here.
+  if (Object.keys(rawSearchParams).length === 0) {
+    const remembered = (await cookies()).get(LIST_QUERY_COOKIE)?.value;
+    if (remembered) redirect(`/projects/${projectId}/test-cases?${remembered}`);
+  }
 
   // Drop blank and "ALL" sentinels so the schema's defaults apply.
   const normalized = Object.fromEntries(

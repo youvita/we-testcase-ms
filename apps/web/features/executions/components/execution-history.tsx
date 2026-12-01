@@ -192,19 +192,33 @@ function ExecutionEntry({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
           <Avatar className="size-7">
-            {execution.tester.image && (
+            {execution.tester.image && !execution.clientTester && (
               <AvatarImage src={execution.tester.image} alt="" />
             )}
             <AvatarFallback className="text-xs">
-              {initials(execution.tester.name)}
+              {initials(execution.clientTester ?? execution.tester.name)}
             </AvatarFallback>
           </Avatar>
           <div className="min-w-0">
+            {/* A client's result from a UAT checklist: the client tested it,
+                the tester only imported it — and both are said. */}
             <p className="truncate text-sm font-medium">
-              {execution.tester.name}
+              {execution.clientTester ? (
+                <>
+                  {execution.clientTester}{" "}
+                  <span className="font-normal text-muted-foreground">(client)</span>
+                </>
+              ) : (
+                execution.tester.name
+              )}
             </p>
             <p className="text-xs text-muted-foreground">
               {formatDateTime(execution.executedAt)}
+              {execution.clientTester && (
+                <span title={execution.clientChecklistNo ?? undefined}>
+                  {` \u00b7 imported by ${execution.tester.name}`}
+                </span>
+              )}
               {execution.environmentName && (
                 <span title="Tested on">{` \u00b7 ${execution.environmentName}`}</span>
               )}
