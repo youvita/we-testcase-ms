@@ -1,20 +1,10 @@
 import { prisma } from "@/lib/prisma";
 import { notFound } from "@/lib/api";
-import { streamClaude, type ClaudeImage, type StreamMessage } from "@/lib/claude";
-import type { SessionUser } from "@/lib/session";
-import type { AiChatEvent, AiChatInput } from "@wetestcase/dto";
-
-import { requireClaudeToken } from "./claude-connection.service";
 
 /**
- * The requirements chat: PO and QA ask about a project's requirements and
- * drafts in plain words — "which F2 requirements have no test case?",
- * "what is still blocking verification?" — and get an answer back.
- *
- * Read-only. The AI sees a snapshot of the project, built fresh for every
- * question, plus any document mentioned or file attached to it; nothing it
- * says changes anything, it points people to the buttons that do. The
- * conversation is kept in the browser, not stored.
+ * A project's requirements, drafts and PO questions as text, for Ask AI on
+ * the Requirements page (services/assistant.service.ts): "which F2
+ * requirements have no test case?", "what is still blocking verification?".
  */
 
 /** Past this, the snapshot leaves out descriptions, steps and replies. */
@@ -206,122 +196,4 @@ export async function buildChatContext(projectId: string): Promise<string> {
   const snapshot = await loadSnapshot(projectId);
   const full = render(snapshot, true);
   return full.length <= FULL_CONTEXT_CHARS ? full : render(snapshot, false);
-}
-
-const SYSTEM = `You are the assistant on the Requirements page of a test-case management app. The people asking are the PO (product owner, who verifies requirements) and QA (who write and review test cases). Help them find things and understand the state of the work.
-
-How the app works — use this to explain what someone can do next:
-- Requirements are read by AI from uploaded PRD/FRD documents, grouped by document and section. Each has a code, title, description, acceptance criteria and possibly "open questions" (things the document leaves unclear).
-- "Verify": the PO confirms a requirement's text is right (Verify button for selected rows, or "Verify section"). Any change to the text clears verification.
-- A requirement is "covered" when at least one test case is linked to it.
-- "Draft test cases" asks the AI to write drafts for selected requirements. Drafts wait in "Review drafts", where QA accepts, edits or rejects them. A draft can only be accepted once every requirement it is for is verified.
-- Anyone can "Ask the PO" a question on a requirement or a draft; the PO replies there. Open questions are best settled with the PO before verifying.
-
-Rules:
-- Answer only from the project data below. If it does not hold the answer, say so plainly. Never invent requirements, codes, test cases or answers from the PO.
-- Always cite requirement codes in [brackets] exactly as written, e.g. [F1-03], and drafts as Draft #n, so people can find them.
-- When asked whether something can be verified or is ready, weigh: open questions still unanswered, PO questions waiting, vague or untestable wording, contradictions with other requirements. Say what is blocking and what to do about it.
-- A question may carry a <document> (the full text of a project document the person mentioned) or an <attached-file>; use them for that question.
-- You cannot change anything. When something should change, say which button or step does it.
-- Be brief. Lead with the answer. Format with short paragraphs, "- " bullet lists (indent two spaces to nest) and **bold** only — no tables, no code blocks. Reply in the language the question is asked in.`;
-
-/** Characters of one mentioned document sent with a question. */
-const DOC_CHARS = 80_000;
-
-/**
- * The question as sent: what the person typed, then the documents they
- * mentioned and the text files they attached. Images go alongside.
- */
-async function questionWithContext(projectId: string, input: AiChatInput, question: string) {
-  const parts = [question];
-  if (input.docIds?.length) {
-    const docs = await prisma.requirementDoc.findMany({
-      where: { projectId, id: { in: input.docIds } },
-      select: { title: true, kind: true, version: true, content: true },
-    });
-    for (const doc of docs) {
-      parts.push(
-        `<document title="${doc.title.replace(/"/g, "'")}" kind="${doc.kind}" version="${doc.version}">\n${clip(doc.content, DOC_CHARS)}\n</document>`,
-      );
-    }
-  }
-  const images: ClaudeImage[] = [];
-  for (const file of input.attachments ?? []) {
-    if (file.kind === "text") {
-      parts.push(`<attached-file name="${file.name.replace(/"/g, "'")}">\n${file.text}\n</attached-file>`);
-    } else {
-      images.push({ mediaType: file.mediaType, data: file.data });
-    }
-  }
-  return { text: parts.join("\n\n"), images };
-}
-
-/**
- * Ask a question and stream the answer as newline-delimited JSON events
- * (see `AiChatEvent`).
- *
- * The token and the snapshot are loaded before the response starts, so a
- * missing subscription is still a 412 the panel can act on.
- */
-export async function startChat(projectId: string, input: AiChatInput, user: SessionUser): Promise<Response> {
-  const token = await requireClaudeToken(user.id);
-  const context = await buildChatContext(projectId);
-  const where =
-    input.tab === "drafts"
-      ? "They are looking at the Review drafts tab."
-      : "They are looking at the Requirements tab.";
-  const system = `${SYSTEM}\n\nToday is ${day(new Date())}. The person asking is ${user.name} (${user.role === "ADMIN" ? "PO" : user.role}). ${where}\n\n<project-data>\n${context}\n</project-data>`;
-
-  const last = input.messages[input.messages.length - 1]!;
-  const messages: StreamMessage[] = [
-    ...input.messages.slice(0, -1),
-    { role: "user", content: await questionWithContext(projectId, input, last.content) },
-  ];
-
-  const abort = new AbortController();
-  const encoder = new TextEncoder();
-  const send = (controller: ReadableStreamDefaultController<Uint8Array>, event: AiChatEvent) =>
-    controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
-
-  const body = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      try {
-        for await (const event of streamClaude({
-          token,
-          system,
-          messages,
-          model: input.model,
-          effort: input.effort,
-          thinking: input.thinking,
-          signal: abort.signal,
-        })) {
-          send(controller, event);
-        }
-      } catch (error) {
-        if (!abort.signal.aborted) {
-          send(controller, {
-            type: "error",
-            message: error instanceof Error ? error.message : "The AI stopped with an error.",
-          });
-        }
-      } finally {
-        try {
-          controller.close();
-        } catch {
-          // Already closed by a cancelled reader.
-        }
-      }
-    },
-    cancel() {
-      abort.abort();
-    },
-  });
-
-  return new Response(body, {
-    headers: {
-      "Content-Type": "application/x-ndjson; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
-      "X-Accel-Buffering": "no",
-    },
-  });
 }

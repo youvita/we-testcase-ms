@@ -51,3 +51,21 @@ describe("toHistory", () => {
     expect(history.at(-1)!.role).toBe("assistant");
   });
 });
+
+describe("Ask AI's history as sent with the next question", () => {
+  it("tells the AI what its actions did, so it does not think the app is stale", () => {
+    const history = toHistory([
+      { role: "user", text: "Disable Tester Boom and fail TC-12." },
+      {
+        role: "assistant",
+        text: "Done.",
+        actions: { 0: "done", 1: "failed" },
+        actionNotes: { 0: "Changed Tester Boom — Account: Disabled", 1: "You do not have permission" },
+      },
+    ]);
+    expect(history[1]!.content).toBe(
+      "Done.\n\n(In the app since: done: Changed Tester Boom — Account: Disabled; not done (You do not have permission).)",
+    );
+  });
+});
+

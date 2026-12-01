@@ -123,7 +123,7 @@ Variables available (values are hidden from you):
 ${vars}`;
 }
 
-function describeFailedRequests(requests: FailedRequest[] | undefined) {
+export function describeFailedRequests(requests: FailedRequest[] | undefined) {
   if (!requests?.length) return "";
   return `
 Requests that went wrong during the test (the application's own answers — often the real reason):
@@ -134,7 +134,7 @@ ${requests
 `;
 }
 
-function describePage(snapshot: string | null, where: string) {
+export function describePage(snapshot: string | null, where: string) {
   if (!snapshot) return `No page outline is available ${where}.`;
   const trimmed =
     snapshot.length > SNAPSHOT_CHARS

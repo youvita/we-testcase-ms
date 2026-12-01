@@ -16,7 +16,7 @@ import { PlatformBadge } from "@/components/shared/priority-badge";
 import { withBasePath } from "@/lib/base-path";
 import { cn } from "@/lib/utils";
 import { ClaudeConnectionDialog } from "@/features/ai/components/claude-connection-dialog";
-import type { AiJobDto, ApiCall, TestRunDetailDto, TestRunItemDto } from "@wetestcase/dto";
+import type { AiJobDto, ApiCall, AssistantRef, TestRunDetailDto, TestRunItemDto } from "@wetestcase/dto";
 import { ApiError, api, errorMessage } from "@/utils/api-client";
 import { formatBytes, formatDateTime } from "@/utils/format";
 
@@ -27,6 +27,8 @@ import { TriageCard } from "./triage-card";
 import { CodeView } from "@/components/shared/code-view";
 import { errorHeadline, findErrorLine } from "@/utils/error-line";
 import { summariseFailure } from "@/utils/playwright-failure";
+import { useAssistant } from "@/features/assistant/assistant-provider";
+import { pickable } from "@/features/assistant/page-picker";
 
 const POLL_MS = 2500;
 
@@ -248,7 +250,6 @@ export function RunDetail({
               item={item}
               canManage={canManage}
               triaging={Boolean(triaging[item.id])}
-              onExplain={() => void explain([item.id])}
               canRecord={canManage && run.recordResults && run.purpose === "RUN"}
               onRecorded={async () => {
                 await refetch().catch(() => undefined);
@@ -293,7 +294,6 @@ function RunItemRow({
   item,
   canManage,
   triaging,
-  onExplain,
   canRecord,
   onRecorded,
   focused = false,
@@ -303,7 +303,6 @@ function RunItemRow({
   item: TestRunItemDto;
   canManage: boolean;
   triaging: boolean;
-  onExplain: () => void;
   /** Whether QA may record a draft's failure on the case: a run that records. */
   canRecord: boolean;
   onRecorded: () => Promise<void>;
@@ -311,6 +310,19 @@ function RunItemRow({
   focused?: boolean;
 }) {
   const [recording, setRecording] = useState(false);
+  const { ask } = useAssistant();
+  /**
+   * Something of this result to ask AI about: picked on the page while the
+   * panel is open (as in WePlanner), or sent by a button.
+   */
+  const refFor = (what: Omit<AssistantRef, "kind" | "itemId" | "label"> & { label: string }): AssistantRef | null =>
+    item.testCase
+      ? { kind: "run-item", itemId: item.id, ...what, label: `${item.testCase.tcId} · ${what.label}` }
+      : null;
+  const askAbout = (what: Parameters<typeof refFor>[0]) => {
+    const ref = refFor(what);
+    if (ref) ask(ref);
+  };
   async function recordFailure() {
     setRecording(true);
     try {
@@ -401,9 +413,13 @@ function RunItemRow({
               canRecord={canRecord && Boolean(testCase)}
               recording={recording}
               onRecord={() => void recordFailure()}
-              canExplain={canManage && Boolean(testCase) && !item.triage}
               triaging={triaging}
-              onExplain={onExplain}
+              pickResult={refFor({ label: "failed result", focus: "result" })}
+              pickShot={
+                failureShot
+                  ? refFor({ label: gallery[0]!.label.toLowerCase(), focus: "screenshot", shot: failureShot.index })
+                  : null
+              }
             />
           )}
 
@@ -464,6 +480,7 @@ function RunItemRow({
                       label={screenshotLabel(shot.fileName)}
                       caseLabel={caseLabel}
                       onOpen={() => setViewing(index + (failureShot ? 1 : 0))}
+                      pick={refFor({ label: `screenshot “${screenshotLabel(shot.fileName)}”`, focus: "screenshot", shot: shot.index })}
                     />
                   ))}
                 </div>
@@ -520,12 +537,26 @@ function RunItemRow({
               Script as it ran
               {failingLine && <span className="text-status-failed"> — failed at line {failingLine}</span>}
             </summary>
-            <CodeView
-              className="mt-1"
-              code={item.code}
-              errorLine={failingLine}
-              errorText={failingLine ? errorHeadline(item.error) : undefined}
-            />
+            <PickableScript
+              pick={refFor({ label: "script", focus: "script" })}
+              onAskLines={
+                testCase
+                  ? (lines) =>
+                      askAbout({
+                        label: lines.from === lines.to ? `line ${lines.from}` : `lines ${lines.from}–${lines.to}`,
+                        focus: "script",
+                        lines,
+                      })
+                  : null
+              }
+            >
+              <CodeView
+                className="mt-1"
+                code={item.code}
+                errorLine={failingLine}
+                errorText={failingLine ? errorHeadline(item.error) : undefined}
+              />
+            </PickableScript>
           </details>
           </div>
         </div>
@@ -658,24 +689,98 @@ function Recording({ url, poster }: { url: string; poster?: string }) {
 /** The runner's screenshot of a failure with the element marked on it. */
 const MARKED_SHOT = "Where it failed";
 
+/** A chip that appears on a box when it is pointed at: ask AI about this. */
+function AskChip({ onClick, label = "Ask AI", className }: { onClick: () => void; label?: string; className?: string }) {
+  return (
+    <button
+      type="button"
+      data-ai-pick-ignore
+      onClick={(event) => {
+        event.stopPropagation();
+        onClick();
+      }}
+      className={cn(
+        "flex items-center gap-1 rounded-full border bg-background px-2 py-0.5 text-[11px] font-medium shadow-sm transition-opacity hover:bg-muted",
+        className,
+      )}
+    >
+      <Sparkles className="size-3" /> {label}
+    </button>
+  );
+}
+
+/**
+ * The script: picked whole as a box while Ask AI is open, or by lines —
+ * select them and an "Ask AI about lines …" chip appears.
+ */
+function PickableScript({
+  pick,
+  onAskLines,
+  children,
+}: {
+  pick: AssistantRef | null;
+  onAskLines: ((lines: { from: number; to: number }) => void) | null;
+  children: React.ReactNode;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const [picked, setPicked] = useState<{ from: number; to: number } | null>(null);
+  if (!onAskLines) return <>{children}</>;
+
+  const readSelection = () => {
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || !box.current) return setPicked(null);
+    const lineOf = (node: Node | null) => {
+      const element = node instanceof Element ? node : node?.parentElement;
+      const row = element?.closest<HTMLElement>("[data-line]");
+      return row && box.current?.contains(row) ? Number(row.dataset.line) : null;
+    };
+    const a = lineOf(selection.anchorNode);
+    const b = lineOf(selection.focusNode);
+    setPicked(a && b ? { from: Math.min(a, b), to: Math.max(a, b) } : null);
+  };
+
+  return (
+    <div ref={box} className="relative" onMouseUp={readSelection} onKeyUp={readSelection} {...pickable(pick)}>
+      {children}
+      {picked && (
+        <div className="absolute right-2 top-3 z-10">
+          <AskChip
+            label={`Ask AI about line${picked.from === picked.to ? ` ${picked.from}` : `s ${picked.from}–${picked.to}`}`}
+            className="border-primary/40"
+            onClick={() => {
+              onAskLines(picked);
+              setPicked(null);
+              window.getSelection()?.removeAllRanges();
+            }}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Screenshot({
   url,
   label,
   caseLabel,
   className,
   onOpen,
+  pick,
 }: {
   url: string;
   label: string;
   caseLabel: string;
   className?: string;
   onOpen: () => void;
+  /** Pickable for Ask AI while its panel is open. */
+  pick?: AssistantRef | null;
 }) {
   return (
+    <div className={cn("relative", className)} {...pickable(pick)}>
     <button
       type="button"
       onClick={onOpen}
-      className={cn("group block space-y-1 text-left", className)}
+      className="group block space-y-1 text-left"
       title="View larger"
     >
       {/* eslint-disable-next-line @next/next/no-img-element -- authenticated API file, not a static asset */}
@@ -689,6 +794,7 @@ function Screenshot({
         <Expand className="size-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />
       </span>
     </button>
+    </div>
   );
 }
 
@@ -786,12 +892,15 @@ function OutcomeCard({
   canRecord,
   recording,
   onRecord,
-  canExplain,
   triaging,
-  onExplain,
+  pickResult,
+  pickShot,
   onOpenShot,
 }: {
   onOpenShot: () => void;
+  /** The card and its screenshot, pickable while Ask AI is open. */
+  pickResult: AssistantRef | null;
+  pickShot: AssistantRef | null;
   failed: boolean;
   summary: string | null;
   shot: { url: string; label: string } | null;
@@ -801,18 +910,18 @@ function OutcomeCard({
   canRecord: boolean;
   recording: boolean;
   onRecord: () => void;
-  canExplain: boolean;
+  /** "Explain failures with AI" for the whole run is on this one now. */
   triaging: boolean;
-  onExplain: () => void;
 }) {
-  const explainButton = canExplain && (
-    <Button size="sm" variant="outline" disabled={triaging} onClick={onExplain}>
-      {triaging ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Sparkles className="mr-2 size-4" />}
-      {triaging ? "The AI is looking…" : "Ask AI why"}
-    </Button>
-  );
+  // Asking AI about it: open Ask AI (the floating robot) and click this card.
+  const explainButton = triaging ? (
+    <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+      <Loader2 className="size-3.5 animate-spin" /> The AI is explaining this failure…
+    </span>
+  ) : null;
   return (
     <div
+      {...pickable(pickResult)}
       className={cn(
         "overflow-hidden rounded-lg border",
         failed ? "border-status-failed/30" : "border-status-blocked/30",
@@ -841,7 +950,14 @@ function OutcomeCard({
           </p>
         </div>
         {shot && (
-          <Screenshot url={shot.url} label={shot.label} caseLabel={caseLabel} className="shrink-0 self-start" onOpen={onOpenShot} />
+          <Screenshot
+            url={shot.url}
+            label={shot.label}
+            caseLabel={caseLabel}
+            className="shrink-0 self-start"
+            onOpen={onOpenShot}
+            pick={pickShot}
+          />
         )}
       </div>
 

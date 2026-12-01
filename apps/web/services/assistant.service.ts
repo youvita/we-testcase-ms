@@ -1,0 +1,582 @@
+import { prisma } from "@/lib/prisma";
+import { streamClaude, type ClaudeImage, type StreamMessage } from "@/lib/claude";
+import { hasProjectAccess, hasTestCaseAccess, projectAccessWhere } from "@/lib/project-access";
+import type { SessionUser } from "@/lib/session";
+import type { AssistantEvent, AssistantInput, AssistantRef } from "@wetestcase/dto";
+import { summariseFailure } from "@/utils/playwright-failure";
+
+import { readFile } from "node:fs/promises";
+
+import { resolveStoredPath } from "./attachment.service";
+import { buildChatContext } from "./ai-chat.service";
+import { describeFailedRequests, describePage } from "./ai-scripts.service";
+import { requireClaudeToken } from "./claude-connection.service";
+import { getRunArtifact, getTestRun, readItemEvidence } from "./test-run.service";
+
+/**
+ * Ask AI, on every page: one assistant that knows where the person is — the
+ * test case they have open, the run they are looking at, the project, or all
+ * their projects on the dashboard — and can propose changes.
+ *
+ * It never changes anything itself. The Claude bridge runs without tools, so
+ * the model proposes an action as an ```action block in its answer; the panel
+ * shows it as a card, and only the person's Confirm sends it — to the same API
+ * route the app's own button uses, with the same permission checks.
+ */
+
+const clip = (text: string | null | undefined, max: number) => {
+  const value = (text ?? "").trim();
+  if (!value) return "";
+  return value.length > max ? `${value.slice(0, max)}…` : value;
+};
+const indent = (text: string, pad = "    ") => text.replace(/\n/g, `\n${pad}`);
+const day = (date: Date | null | undefined) => (date ? date.toISOString().slice(0, 10) : "");
+
+/** Test cases listed in a project's context; past this, a count. */
+const CASE_INDEX_LIMIT = 800;
+/** Requirements listed when not on the Requirements page. */
+const REQUIREMENT_INDEX_LIMIT = 400;
+
+/** Where the person is, read from the page's path. */
+export type AssistantPage = {
+  path: string;
+  projectId: string | null;
+  testCaseId: string | null;
+  runId: string | null;
+  section: "dashboard" | "projects" | "users" | "project" | "test-cases" | "test-case" | "requirements" | "automation" | "run" | "environments" | "failed" | "other";
+};
+
+export function readPage(path: string): AssistantPage {
+  const clean = path.split(/[?#]/)[0] ?? "";
+  const project = /\/projects\/([^/]+)(?:\/(.*))?$/.exec(clean);
+  const base = { path: clean, projectId: null, testCaseId: null, runId: null };
+  if (!project) {
+    if (/\/dashboard\/?$/.test(clean)) return { ...base, section: "dashboard" };
+    if (/\/projects\/?$/.test(clean)) return { ...base, section: "projects" };
+    if (/\/admin\/users\/?$/.test(clean)) return { ...base, section: "users" };
+    return { ...base, section: "other" };
+  }
+  const projectId = project[1]!;
+  const rest = project[2] ?? "";
+  const testCase = /^test-cases\/(?!trash)([^/]+)/.exec(rest);
+  if (testCase) return { ...base, projectId, testCaseId: testCase[1]!, section: "test-case" };
+  const run = /^automation\/runs\/([^/]+)/.exec(rest);
+  if (run) return { ...base, projectId, runId: run[1]!, section: "run" };
+  const section = rest.split("/")[0] ?? "";
+  const known = ["test-cases", "requirements", "automation", "environments", "failed"] as const;
+  return {
+    ...base,
+    projectId,
+    section: (known as readonly string[]).includes(section) ? (section as AssistantPage["section"]) : "project",
+  };
+}
+
+/** Links for codes the answer may cite: [TC-12] opens the case, [F1-03] the requirement. */
+type Links = Record<string, string>;
+
+// ---------------------------------------------------------------------------
+// Context
+// ---------------------------------------------------------------------------
+
+async function projectsContext(user: SessionUser): Promise<string> {
+  const projects = await prisma.project.findMany({
+    where: projectAccessWhere(user),
+    orderBy: { name: "asc" },
+    select: { id: true, name: true, status: true },
+  });
+  if (!projects.length) return "They have no projects yet.";
+  const ids = projects.map((project) => project.id);
+  const [statuses, runs] = await Promise.all([
+    prisma.testCase.groupBy({
+      by: ["projectId", "status"],
+      where: { projectId: { in: ids }, deletedAt: null },
+      _count: { _all: true },
+    }),
+    prisma.testRun.findMany({
+      where: { projectId: { in: ids } },
+      orderBy: { createdAt: "desc" },
+      distinct: ["projectId"],
+      select: { projectId: true, createdAt: true, status: true },
+    }),
+  ]);
+  const lines = ["Projects they can open:"];
+  for (const project of projects) {
+    const counts = statuses.filter((row) => row.projectId === project.id);
+    const total = counts.reduce((sum, row) => sum + row._count._all, 0);
+    const of = (status: string) => counts.find((row) => row.status === status)?._count._all ?? 0;
+    const lastRun = runs.find((run) => run.projectId === project.id);
+    lines.push(
+      `- ${project.name} (id ${project.id}, ${project.status.toLowerCase()}): ${total} test cases — ${of("PASSED")} passed, ${of("FAILED")} failed, ${of("BLOCKED")} blocked, ${of("NOT_RUN")} not run` +
+        (lastRun ? `; last automation run ${day(lastRun.createdAt)} (${lastRun.status.toLowerCase()})` : ""),
+    );
+  }
+  return lines.join("\n");
+}
+
+async function projectContext(projectId: string, page: AssistantPage, links: Links): Promise<string> {
+  const project = await prisma.project.findUnique({
+    where: { id: projectId },
+    select: { name: true, description: true, platforms: true },
+  });
+  if (!project) return "";
+  const [modules, cases, environments, runs] = await Promise.all([
+    prisma.module.findMany({ where: { projectId }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    prisma.testCase.findMany({
+      where: { projectId },
+      orderBy: { tcId: "asc" },
+      select: {
+        id: true,
+        tcId: true,
+        title: true,
+        status: true,
+        priority: true,
+        signedOffAt: true,
+        latestFromClient: true,
+        module: { select: { name: true } },
+      },
+    }),
+    prisma.runEnvironment.findMany({ where: { projectId }, select: { name: true } }),
+    prisma.testRun.findMany({
+      where: { projectId },
+      orderBy: { createdAt: "desc" },
+      take: 5,
+      select: { id: true, createdAt: true, status: true, environmentName: true, items: { select: { status: true } } },
+    }),
+  ]);
+
+  // App paths; the panel opens them with the router, which adds any base path.
+  const base = `/projects/${projectId}`;
+  for (const tc of cases) links[tc.tcId] = `${base}/test-cases/${tc.id}`;
+
+  const out = [
+    `## Project: ${project.name} (id ${projectId})`,
+    project.description ? clip(project.description, 600) : "",
+    `Platforms: ${project.platforms.join(", ")}. Environments: ${environments.map((env) => env.name).join(", ") || "none"}.`,
+    "",
+    "Modules (name — id, for creating a test case):",
+    ...modules.map((mod) => `- ${mod.name} — ${mod.id}`),
+    "",
+    `Test cases (${cases.length}) — TC ID | id | module | title | status | priority${cases.length > CASE_INDEX_LIMIT ? ` (first ${CASE_INDEX_LIMIT})` : ""}:`,
+    ...cases
+      .slice(0, CASE_INDEX_LIMIT)
+      .map(
+        (tc) =>
+          `- ${tc.tcId} | ${tc.id} | ${tc.module.name} | ${clip(tc.title, 140)} | ${tc.status}${tc.latestFromClient ? " (client's result)" : ""}${tc.signedOffAt && tc.status === "NOT_RUN" ? " (ready to test)" : ""} | ${tc.priority}`,
+      ),
+  ];
+
+  if (runs.length) {
+    out.push("", "Recent automation runs:");
+    for (const run of runs) {
+      const count = (status: string) => run.items.filter((item) => item.status === status).length;
+      out.push(
+        `- ${day(run.createdAt)} run ${run.id} on ${run.environmentName ?? "—"}: ${run.status.toLowerCase()}, ${run.items.length} cases — ${count("PASSED")} passed, ${count("FAILED")} failed, ${count("ERROR")} errors`,
+      );
+    }
+  }
+
+  // The requirements: in full on their own page, as a list elsewhere.
+  const requirements = await prisma.requirement.findMany({
+    where: { projectId, status: "ACTIVE" },
+    orderBy: [{ docId: "asc" }, { position: "asc" }],
+    select: { id: true, code: true, title: true, verifiedAt: true, _count: { select: { testCases: true } } },
+  });
+  for (const requirement of requirements) {
+    links[requirement.code] ??= `${base}/requirements?tab=requirements&focus=${requirement.id}`;
+  }
+  if (page.section === "requirements") {
+    out.push("", await buildChatContext(projectId));
+  } else if (requirements.length) {
+    out.push(
+      "",
+      `Requirements (${requirements.length}) — code | id | title | verified | test cases${requirements.length > REQUIREMENT_INDEX_LIMIT ? ` (first ${REQUIREMENT_INDEX_LIMIT})` : ""}:`,
+      ...requirements
+        .slice(0, REQUIREMENT_INDEX_LIMIT)
+        .map(
+          (req) =>
+            `- ${req.code} | ${req.id} | ${clip(req.title, 120)} | ${req.verifiedAt ? "verified" : "not verified"} | ${req._count.testCases}`,
+        ),
+    );
+  }
+  return out.filter((line) => line !== "").join("\n").replace(/\n(?=## |Modules|Test cases|Recent|Requirements)/g, "\n\n");
+}
+
+async function testCaseContext(testCaseId: string): Promise<string> {
+  const tc = await prisma.testCase.findUnique({
+    where: { id: testCaseId },
+    select: {
+      id: true,
+      tcId: true,
+      title: true,
+      subModule: true,
+      preconditions: true,
+      steps: true,
+      expectedResult: true,
+      openQuestions: true,
+      status: true,
+      priority: true,
+      testType: true,
+      platform: true,
+      fixStatus: true,
+      signedOffAt: true,
+      module: { select: { id: true, name: true } },
+      requirements: { select: { requirement: { select: { code: true, title: true } } } },
+      script: { select: { testCaseId: true } },
+      executions: {
+        orderBy: { executedAt: "desc" },
+        take: 6,
+        select: {
+          status: true,
+          actualResult: true,
+          comment: true,
+          executedAt: true,
+          environmentName: true,
+          clientTester: true,
+          tester: { select: { name: true } },
+        },
+      },
+      comments: {
+        where: { deletedAt: null },
+        orderBy: { createdAt: "desc" },
+        take: 12,
+        select: { body: true, createdAt: true, author: { select: { name: true } } },
+      },
+    },
+  });
+  if (!tc) return "";
+  const out = [
+    `## The test case they have open: ${tc.tcId} — ${tc.title}`,
+    `id ${tc.id} · module ${tc.module.name} (id ${tc.module.id})${tc.subModule ? ` › ${tc.subModule}` : ""} · ${tc.testType} · ${tc.priority} priority · ${tc.platform} · status ${tc.status}${tc.fixStatus ? ` · developer: ${tc.fixStatus}` : ""}${tc.signedOffAt ? " · signed off" : ""}${tc.script ? " · has an automation script" : ""}`,
+  ];
+  if (tc.requirements.length) {
+    out.push(`Verifies: ${tc.requirements.map(({ requirement }) => `[${requirement.code}] ${requirement.title}`).join("; ")}`);
+  }
+  for (const [label, value] of [
+    ["Preconditions", tc.preconditions],
+    ["Steps", tc.steps],
+    ["Expected result", tc.expectedResult],
+    ["Open questions", tc.openQuestions],
+  ] as const) {
+    if (value) out.push(`${label}:\n    ${indent(clip(value, 4000))}`);
+  }
+  if (tc.executions.length) {
+    out.push("Results, newest first:");
+    for (const execution of tc.executions) {
+      const who = execution.clientTester ? `${execution.clientTester} (client)` : execution.tester.name;
+      out.push(
+        `- ${day(execution.executedAt)} ${execution.status} by ${who}${execution.environmentName ? ` on ${execution.environmentName}` : ""}` +
+          (execution.actualResult ? `\n    Actual: ${indent(clip(execution.actualResult, 1200))}` : "") +
+          (execution.comment ? `\n    Comment: ${indent(clip(execution.comment, 600))}` : ""),
+      );
+    }
+  }
+  if (tc.comments.length) {
+    out.push("Discussion, newest first:");
+    for (const comment of tc.comments) {
+      out.push(`- ${day(comment.createdAt)} ${comment.author.name}: ${indent(clip(comment.body, 600))}`);
+    }
+  }
+  return out.join("\n");
+}
+
+async function runContext(runId: string): Promise<string> {
+  const run = await getTestRun(runId);
+  const failed = run.items.filter((item) => item.status === "FAILED" || item.status === "ERROR");
+  const out = [
+    `## The automation run they have open (id ${run.id}): ${run.status.toLowerCase()}, ${run.items.length} cases, ${failed.length} failed or errored`,
+  ];
+  for (const item of failed.slice(0, 40)) {
+    const what = item.error ? summariseFailure(item.error, item.code ?? "").actualResult : "No error recorded.";
+    out.push(
+      `- ${item.testCase?.tcId ?? "Explore"}${item.testCase ? ` (id ${item.testCase.id}) ${item.testCase.title}` : ""}: ${item.status}${item.draft ? ", draft script" : ""}${item.executionId ? ", recorded on the case" : ", not recorded on the case"}\n    ${indent(clip(what, 800))}`,
+    );
+  }
+  return out.join("\n");
+}
+
+/**
+ * What the person picked on the page (a failed result, its screenshot, lines
+ * of its script), with everything "Ask AI why" used to read: the case, the
+ * script with line numbers, the error, the page outline, failed requests and
+ * the screenshot.
+ */
+export async function selectedContext(refs: AssistantRef[], user: SessionUser) {
+  const parts: string[] = [];
+  const images: ClaudeImage[] = [];
+  for (const ref of refs) {
+    const item = await prisma.testRunItem.findUnique({
+      where: { id: ref.itemId },
+      select: {
+        id: true,
+        status: true,
+        code: true,
+        error: true,
+        log: true,
+        draft: true,
+        run: { select: { projectId: true, environmentName: true } },
+        testCase: {
+          select: {
+            id: true,
+            tcId: true,
+            title: true,
+            preconditions: true,
+            steps: true,
+            expectedResult: true,
+            script: { select: { code: true } },
+          },
+        },
+      },
+    });
+    if (!item || !(await hasProjectAccess(item.run.projectId, user))) continue;
+    const evidence = await readItemEvidence(item.id);
+    const tc = item.testCase;
+    const code = item.code ?? "";
+    const numbered = code
+      .split("\n")
+      .map((line, index) => {
+        const number = index + 1;
+        const picked = ref.lines && number >= ref.lines.from && number <= ref.lines.to;
+        return `${picked ? ">" : " "}${String(number).padStart(4)} | ${line}`;
+      })
+      .join("\n");
+    const out = [
+      `## Selected: ${ref.label} — ${tc ? `${tc.tcId} (id ${tc.id}) ${tc.title}` : "an exploration"}, ${item.status} on ${item.run.environmentName ?? "—"}${item.draft ? " (a draft script, never passed yet)" : ""}`,
+    ];
+    if (ref.lines) out.push(`They picked lines ${ref.lines.from}–${ref.lines.to} of the script (marked ">").`);
+    if (ref.focus === "screenshot") out.push("They picked the screenshot (attached).");
+    if (tc) {
+      for (const [label, value] of [
+        ["Preconditions", tc.preconditions],
+        ["Steps", tc.steps],
+        ["Expected result", tc.expectedResult],
+      ] as const) {
+        if (value) out.push(`${label}:\n    ${indent(clip(value, 3000))}`);
+      }
+    }
+    // Cut, not trimmed: the first line keeps its padding.
+    const shown = numbered.length > 40_000 ? `${numbered.slice(0, 40_000)}\n… (cut)` : numbered;
+    out.push(`Script that ran (line | code):\n\`\`\`\n${shown}\n\`\`\``);
+    if (tc?.script && tc.script.code.trim() !== code.trim()) {
+      out.push("The case's saved script has changed since this run.");
+    }
+    if (item.error) {
+      out.push(`In plain words: ${summariseFailure(item.error, code).actualResult}`);
+      out.push(`Error:\n${clip(item.error, 6000)}`);
+    }
+    if (item.log) out.push(`Console output (end):\n${item.log.slice(-2000)}`);
+    const requests = describeFailedRequests(evidence.failedRequests);
+    if (requests) out.push(requests.trim());
+    out.push(describePage(evidence.snapshot, "at the end of the test"));
+
+    // The screenshot they picked, or the one of the failure.
+    let image = evidence.screenshot;
+    if (ref.focus === "screenshot" && ref.shot !== undefined) {
+      const artifact = await getRunArtifact(item.id, ref.shot).catch(() => null);
+      const bytes = artifact?.kind === "screenshot" ? await readFile(resolveStoredPath(artifact.path)).catch(() => null) : null;
+      if (artifact && bytes) image = { mediaType: artifact.mimeType, data: bytes.toString("base64") };
+    }
+    if (image && images.length < 3) {
+      images.push(image);
+      out.push("A screenshot of it is attached.");
+    }
+    parts.push(out.join("\n\n"));
+  }
+  return { text: parts.join("\n\n"), images };
+}
+
+const SYSTEM = `You are the AI assistant built into WeTestCase, a test-case management app. You are opened from any page, and you know which page the person is on. People asking are QA, the PO (product owner, shown as ADMIN), and developers.
+
+How the app works, to explain what someone can do:
+- A project has modules, test cases (TC ID, steps, expected result, priority, status Passed / Failed / Blocked / Not Run) and results recorded on them, with comments and questions for the PO.
+- Requirements are read by AI from uploaded PRD/FRD documents (or an IA sheet); the PO verifies them; drafts written from them wait in Review drafts for QA.
+- Automation: test cases can have Playwright scripts, run on an environment from the Automation page; failures show on the run page with "Ask AI why".
+- "Ready to test" lists Not Run cases that QA signed off. Excel → For the client gives the UAT checklist; the client's results are imported back.
+
+Answering:
+- Answer from the data below. If it does not hold the answer, say so plainly; never invent test cases, IDs, results or requirements.
+- Cite test cases by TC ID and requirements by code in [brackets], e.g. [TC-12], [F1-03]: they become links.
+- Be brief. Lead with the answer. Use short paragraphs, "- " lists and **bold** only — no tables or code blocks (except action blocks). Reply in the language the question is asked in.
+
+When they selected something on the page ("## Selected"), answer about that first. For a failed automated result, decide like a senior QA engineer: the product is wrong (propose record_result or a comment for the developers), the script is wrong — a locator, a step, timing (propose update_script with the corrected script), the environment is at fault, or it is unclear (say what would settle it). Check the screenshot, the page outline and any failed requests before calling it a product bug.
+
+Blocks — write them exactly like this, each fence on its own line: a line of three backticks and the word action or ask, then the JSON on one line, then a line of three backticks. Never put the JSON on the fence line, and never write it without the fences.
+
+Doing things — you do them through action blocks, which the app carries out for the person, with their permissions. Write an action only when they asked for it or clearly want it. Write one block per action, after a sentence saying what it does:
+
+\`\`\`action
+{"type": "...", ...}
+\`\`\`
+
+The actions (use the ids from the data below, never invented ones):
+- {"type":"open","label":"Failed cases","path":"/projects/<projectId>/test-cases?status=FAILED"} — open a page. Paths: /dashboard, /projects/<id>, /projects/<id>/test-cases (filters: status=PASSED|FAILED|BLOCKED|NOT_RUN, priority=CRITICAL|HIGH|MEDIUM|LOW, search=…, readyToTest=yes), /projects/<id>/test-cases/<testCaseId>, /projects/<id>/requirements, /projects/<id>/automation, /projects/<id>/environments.
+- {"type":"create_test_case","projectId":"…","moduleId":"…","tcId":"TC-…","title":"…","preconditions":"…","steps":"1. …\\n2. …","expectedResult":"…","priority":"CRITICAL|HIGH|MEDIUM|LOW","testType":"FUNCTIONAL|UI|NEGATIVE|INTEGRATION|REGRESSION|PERFORMANCE|SECURITY|USABILITY|COMPATIBILITY"} — pick a TC ID not already used, following the project's pattern.
+- {"type":"update_test_case","testCaseId":"…","changes":{"title":"…","preconditions":"…","steps":"…","expectedResult":"…","priority":"…"}} — only the fields that change.
+- {"type":"record_result","testCaseId":"…","status":"PASSED|FAILED|BLOCKED","actualResult":"…","comment":"…"} — only when the person says what happened; never guess a result.
+- {"type":"update_script","testCaseId":"…","code":"<the whole corrected script>","note":"what changed"} — when a selected result's script is wrong: the complete script body, as before, never a fragment.
+- {"type":"add_comment","testCaseId":"…","body":"…"}
+- {"type":"create_user","name":"…","username":"…","email":"…","role":"ADMIN|QA|DEVELOPER"} — PO (admin) only. Never write a password: the app makes a temporary one and shows it only to the person. ADMIN is the PO role. Fill in what they did not say: role QA, a username and email from the name (not already taken; email at the domain most users have), and "New User" if there is no name at all.
+- {"type":"update_user","userId":"…","changes":{"name":"…","role":"…","isActive":false}} — PO only; isActive false disables the account, true enables it.
+- {"type":"create_project","name":"…","description":"…","productOwnerId":"<an ADMIN's id>","memberIds":["…"],"platforms":["WEB","API","IOS","ANDROID"]} — PO or QA.
+- {"type":"add_project_members","projectId":"…","userIds":["…"]} — add people to a project.
+- {"type":"ask_po","testCaseId":"…","body":"…"} — a question for the PO on a test case; or {"type":"ask_po","requirementId":"…","body":"…"} on a requirement.
+Prefer doing it with sensible defaults over asking. When a detail is missing, choose a reasonable default, act, and then list in your answer what you chose so they can change it later (by asking you, or in the app). Ask only when there is no sensible default and a wrong guess would mislead — the outcome of a test (passed or failed), which of several test cases they mean. Then ask one thing, in an ask block, with options when the answers are few:
+
+\`\`\`ask
+{"question":"Did TC-12 pass or fail?","options":["Passed","Failed","Blocked"]}
+\`\`\`
+
+Things you can fairly choose (a username or email from the name, a role, a TC ID that follows the project's pattern, a priority) you choose without asking.
+
+What the person may do depends on their role — the app checks it when it acts; do not propose what their role cannot do, say who can.
+Write test case text in plain words a tester can follow — never variable names like vars.LOGIN_ID. Propose at most 5 actions in one answer.`;
+
+/**
+ * The app's people, for proposing users, product owners and members: every
+ * account for the PO (admin), names and roles for QA. Developers do not
+ * manage people, so they get none.
+ */
+async function peopleContext(user: SessionUser): Promise<string> {
+  if (user.role === "DEVELOPER") return "";
+  const admin = user.role === "ADMIN";
+  const people = await prisma.user.findMany({
+    orderBy: { name: "asc" },
+    select: { id: true, name: true, username: true, email: true, role: true, isActive: true },
+  });
+  return [
+    `People in the app (${people.length}) — name | id | username${admin ? " | email" : ""} | role | active:`,
+    ...people.map(
+      (person) =>
+        `- ${person.name} | ${person.id} | @${person.username ?? "—"}${admin ? ` | ${person.email}` : ""} | ${person.role === "ADMIN" ? "ADMIN (PO)" : person.role} | ${person.isActive ? "active" : "disabled"}`,
+    ),
+  ].join("\n");
+}
+
+/** The context, the links its codes make, and what the person is looking at. */
+export async function buildAssistantContext(page: AssistantPage, user: SessionUser) {
+  const links: Links = {};
+  const parts: string[] = [];
+  const projectId = page.projectId && (await hasProjectAccess(page.projectId, user)) ? page.projectId : null;
+
+  if (!projectId) {
+    parts.push(await projectsContext(user));
+  } else {
+    parts.push(await projectContext(projectId, page, links));
+    if (page.testCaseId && (await hasTestCaseAccess(page.testCaseId, user))) {
+      parts.push(await testCaseContext(page.testCaseId));
+    }
+    if (page.runId) {
+      const run = await prisma.testRun.findFirst({ where: { id: page.runId, projectId }, select: { id: true } });
+      if (run) parts.push(await runContext(run.id));
+    }
+  }
+  parts.push(await peopleContext(user));
+  return { context: parts.filter(Boolean).join("\n\n"), links };
+}
+
+function whereText(page: AssistantPage) {
+  const where: Record<AssistantPage["section"], string> = {
+    dashboard: "the Dashboard",
+    projects: "the Projects list",
+    project: "the project's overview",
+    "test-cases": "the project's Test cases list",
+    "test-case": "a test case's page (below)",
+    requirements: "the project's Requirements page",
+    automation: "the project's Automation page",
+    run: "an automation run's results (below)",
+    environments: "the project's Environments page",
+    users: "the Users page (managing accounts)",
+    failed: "the project's failed cases page",
+    other: "a page of the app",
+  };
+  return `They are on ${where[page.section]} (${page.path}).`;
+}
+
+async function questionWithFiles(input: AssistantInput, question: string) {
+  const parts = [question];
+  const images: ClaudeImage[] = [];
+  for (const file of input.attachments ?? []) {
+    if (file.kind === "text") {
+      parts.push(`<attached-file name="${file.name.replace(/"/g, "'")}">\n${file.text}\n</attached-file>`);
+    } else {
+      images.push({ mediaType: file.mediaType, data: file.data });
+    }
+  }
+  return { text: parts.join("\n\n"), images };
+}
+
+/**
+ * Ask, and stream the answer as newline-delimited JSON (`AssistantEvent`):
+ * first the links its codes make, then the text as it comes.
+ */
+export async function startAssistant(input: AssistantInput, user: SessionUser): Promise<Response> {
+  const token = await requireClaudeToken(user.id);
+  const page = readPage(input.page.path);
+  const { context, links } = await buildAssistantContext(page, user);
+  // Names for the ids a card may show (product owner, members, a user).
+  const people =
+    user.role === "DEVELOPER"
+      ? []
+      : await prisma.user.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, role: true } });
+  const doing = input.askFirst
+    ? "Each action shows as a card the person checks, may edit, and confirms; say what each card will do."
+    : "Actions are done as soon as you answer (opening a page waits for the person to click its link). Say what you are doing in the past or present tense — \"I've renamed Tester Boom to Boom\" — not \"this card renames\". The person sees a line for each change done, or the reason it failed."
+  const system = `${SYSTEM}\n\n${doing}\n\nToday is ${day(new Date())}. The person asking is ${user.name} (${user.role === "ADMIN" ? "PO" : user.role}). ${whereText(page)}${input.page.search ? ` The page's filters: ${clip(input.page.search, 300)}.` : ""}\n\n<app-data>\n${context}\n</app-data>`;
+
+  const last = input.messages[input.messages.length - 1]!;
+  const question = await questionWithFiles(input, last.content);
+  // What they picked goes with this question, its screenshots as images.
+  if (input.refs?.length) {
+    const selected = await selectedContext(input.refs, user);
+    if (selected.text) question.text = `${question.text}\n\n<selected>\n${selected.text}\n</selected>`;
+    question.images.push(...selected.images);
+  }
+  const messages: StreamMessage[] = [...input.messages.slice(0, -1), { role: "user", content: question }];
+
+  const abort = new AbortController();
+  const encoder = new TextEncoder();
+  const send = (controller: ReadableStreamDefaultController<Uint8Array>, event: AssistantEvent) =>
+    controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+
+  const body = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      send(controller, { type: "links", links, people });
+      try {
+        for await (const event of streamClaude({
+          token,
+          system,
+          messages,
+          model: input.model,
+          effort: input.effort,
+          thinking: input.thinking,
+          signal: abort.signal,
+        })) {
+          send(controller, event);
+        }
+      } catch (error) {
+        if (!abort.signal.aborted) {
+          send(controller, {
+            type: "error",
+            message: error instanceof Error ? error.message : "The AI stopped with an error.",
+          });
+        }
+      } finally {
+        try {
+          controller.close();
+        } catch {
+          // Already closed by a cancelled reader.
+        }
+      }
+    },
+    cancel() {
+      abort.abort();
+    },
+  });
+
+  return new Response(body, {
+    headers: {
+      "Content-Type": "application/x-ndjson; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      "X-Accel-Buffering": "no",
+    },
+  });
+}

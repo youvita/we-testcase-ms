@@ -5,9 +5,7 @@ import type { MentionablePerson } from "@/utils/mentions";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Sparkles } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ClaudeConnectionDialog } from "@/features/ai/components/claude-connection-dialog";
 import type {
@@ -25,7 +23,6 @@ import { AiJobList, REQUIREMENT_JOBS_QUERY, isSubscriptionError } from "./ai-job
 import { DocumentsPanel } from "./documents-panel";
 import { DraftsPanel } from "./drafts-panel";
 import { ExploreAppDialog, type SignInCase } from "./explore-app-dialog";
-import { RequirementsChat } from "./requirements-chat";
 import { RequirementsPanel } from "./requirements-panel";
 import type { Focus, PoContext } from "./po-questions";
 
@@ -47,7 +44,6 @@ function isActive(job: AiJobDto) {
  */
 export function RequirementsWorkspace({
   projectId,
-  projectName,
   docs,
   requirements,
   drafts,
@@ -66,7 +62,6 @@ export function RequirementsWorkspace({
   moduleNames = [],
 }: {
   projectId: string;
-  projectName: string;
   docs: RequirementDocDto[];
   requirements: RequirementDto[];
   drafts: TestCaseDraftDto[];
@@ -100,24 +95,14 @@ export function RequirementsWorkspace({
   // A notification opened while already on this page changes only the URL.
   const focusTab = focus?.tab;
   const focusId = focus?.id;
-  // A [code] clicked in the chat; a notification opened later takes over.
-  const [chatFocus, setChatFocus] = useState<Focus | undefined>(undefined);
+  // A notification, or a [code] in an Ask AI answer, changes only the URL.
   useEffect(() => {
     if (focusTab) setTab(focusTab);
-    setChatFocus(undefined);
   }, [focusTab, focusId]);
   useEffect(() => {
     if (showUnverified) setTab("requirements");
   }, [showUnverified]);
-  const shownFocus = chatFocus ?? focus;
-  const [chatOpen, setChatOpen] = useState(false);
-  const canChat = canManage || canVerify;
-  const focusFromChat = useCallback((id: string) => {
-    setTab("requirements");
-    // Cleared first so clicking the same code again goes back to it.
-    setChatFocus(undefined);
-    requestAnimationFrame(() => setChatFocus({ tab: "requirements", id }));
-  }, []);
+  const shownFocus = focus;
   const [exploreOpen, setExploreOpen] = useState(openExplore);
   const canExplore = platforms.includes("WEB");
   const [connectOpen, setConnectOpen] = useState(false);
@@ -253,11 +238,6 @@ export function RequirementsWorkspace({
             </TabsTrigger>
             <TabsTrigger value="documents">Documents ({docs.length})</TabsTrigger>
           </TabsList>
-          {canChat && requirements.length > 0 && (
-            <Button variant="outline" size="sm" onClick={() => setChatOpen(true)} data-tour="req-ask-ai">
-              <Sparkles className="mr-2 size-4" /> Ask AI
-            </Button>
-          )}
         </div>
 
         <TabsContent value="requirements" className="mt-4">
@@ -314,25 +294,6 @@ export function RequirementsWorkspace({
         onOpenChange={setExploreOpen}
         startAi={startAi}
       />
-
-      {canChat && (
-        <RequirementsChat
-          projectId={projectId}
-          userId={po.currentUserId}
-          projectName={projectName}
-          tab={tab === "drafts" ? "drafts" : "requirements"}
-          open={chatOpen}
-          onOpenChange={setChatOpen}
-          requirements={requirements}
-          draftCount={drafts.length}
-          docs={docs.map((doc) => ({ id: doc.id, title: doc.title }))}
-          onFocusRequirement={focusFromChat}
-          onConnect={(after) => {
-            retryRef.current = after;
-            setConnectOpen(true);
-          }}
-        />
-      )}
 
       <ClaudeConnectionDialog
         open={connectOpen}

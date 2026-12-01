@@ -940,6 +940,145 @@ export const aiChatSchema = z.object({
 });
 
 export type AiChatInput = z.infer<typeof aiChatSchema>;
+
+/**
+ * Ask AI from any page: the chat's question, and where the person is — the
+ * server reads the project, test case or run from the path, and checks access.
+ */
+/**
+ * Something the person picked on the page to ask about, as in WePlanner:
+ * a failed run result — the whole of it, its screenshot, or lines of its script.
+ */
+export const assistantRefSchema = z.object({
+  kind: z.literal("run-item"),
+  itemId: z.string().min(1),
+  /** As the chip shows it, e.g. "TC-11 · lines 42–47". */
+  label: z.string().trim().min(1).max(160),
+  focus: z.enum(["result", "script", "screenshot"]).optional(),
+  /** Lines of the script that ran, 1-based. */
+  lines: z.object({ from: z.number().int().min(1), to: z.number().int().min(1) }).optional(),
+  /** Which of the run's files, for a screenshot. */
+  shot: z.number().int().min(0).optional(),
+});
+
+export type AssistantRef = z.infer<typeof assistantRefSchema>;
+
+export const assistantSchema = aiChatSchema.omit({ docIds: true, tab: true }).extend({
+  page: z.object({
+    path: z.string().trim().max(500),
+    /** The page's query string, e.g. the list's filters. */
+    search: z.string().trim().max(1000).optional(),
+  }),
+  refs: z.array(assistantRefSchema).max(3).optional(),
+  /** The person confirms each change on a card; otherwise changes are done at once. */
+  askFirst: z.boolean().optional(),
+});
+
+export type AssistantInput = z.infer<typeof assistantSchema>;
+
+const actionText = (max: number) => z.string().trim().max(max).optional();
+
+/**
+ * What the assistant may propose. Nothing runs until the person confirms the
+ * card; then the app calls the route its own button uses.
+ */
+export const assistantActionSchema = z
+  .union([
+  z.object({
+    type: z.literal("open"),
+    label: z.string().trim().min(1).max(120),
+    path: z.string().trim().regex(/^\/(dashboard|projects)(\/|$|\?)/, "Only app pages"),
+  }),
+  z.object({
+    type: z.literal("create_test_case"),
+    projectId: z.string().min(1),
+    moduleId: z.string().min(1),
+    tcId: z.string().trim().min(1).max(60),
+    title: z.string().trim().min(3).max(500),
+    preconditions: actionText(4000),
+    steps: actionText(8000),
+    expectedResult: actionText(4000),
+    priority: prioritySchema.optional(),
+    testType: testTypeSchema.optional(),
+  }),
+  z.object({
+    type: z.literal("update_test_case"),
+    testCaseId: z.string().min(1),
+    changes: z
+      .object({
+        title: z.string().trim().min(3).max(500).optional(),
+        preconditions: actionText(4000),
+        steps: actionText(8000),
+        expectedResult: actionText(4000),
+        priority: prioritySchema.optional(),
+      })
+      .refine((changes) => Object.keys(changes).length > 0, "Nothing to change"),
+  }),
+  z.object({
+    type: z.literal("create_user"),
+    name: z.string().trim().min(2).max(120),
+    username: z.string().trim().min(3).max(30),
+    email: z.string().trim().max(200),
+    role: roleSchema,
+  }),
+  z.object({
+    type: z.literal("update_user"),
+    userId: z.string().min(1),
+    changes: z
+      .object({
+        name: z.string().trim().min(2).max(120).optional(),
+        role: roleSchema.optional(),
+        isActive: z.boolean().optional(),
+      })
+      .refine((changes) => Object.keys(changes).length > 0, "Nothing to change"),
+  }),
+  z.object({
+    type: z.literal("create_project"),
+    name: z.string().trim().min(2).max(160),
+    description: actionText(2000),
+    productOwnerId: z.string().min(1),
+    memberIds: z.array(z.string().min(1)).max(50).optional(),
+    platforms: z.array(platformSchema).min(1).optional(),
+  }),
+  z.object({
+    type: z.literal("add_project_members"),
+    projectId: z.string().min(1),
+    userIds: z.array(z.string().min(1)).min(1).max(50),
+  }),
+  z.object({
+    type: z.literal("update_script"),
+    testCaseId: z.string().min(1),
+    /** The whole script, as the editor holds it. */
+    code: z.string().min(1).max(60_000),
+    /** What changed, in a line. */
+    note: z.string().trim().max(300).optional(),
+  }),
+  z.object({
+    type: z.literal("record_result"),
+    testCaseId: z.string().min(1),
+    status: z.enum(["PASSED", "FAILED", "BLOCKED"]),
+    actualResult: actionText(4000),
+    comment: actionText(2000),
+  }),
+  z.object({
+    type: z.literal("add_comment"),
+    testCaseId: z.string().min(1),
+    body: z.string().trim().min(1).max(4000),
+  }),
+  z.object({
+    type: z.literal("ask_po"),
+    testCaseId: z.string().min(1).optional(),
+    requirementId: z.string().min(1).optional(),
+    body: z.string().trim().min(1).max(4000),
+  }),
+  ])
+  .superRefine((action, ctx) => {
+    if (action.type === "ask_po" && Boolean(action.testCaseId) === Boolean(action.requirementId)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Ask about one test case or one requirement" });
+    }
+  });
+
+export type AssistantAction = z.infer<typeof assistantActionSchema>;
 export type AiChatMessage = AiChatInput["messages"][number];
 export type AiChatAttachment = NonNullable<AiChatInput["attachments"]>[number];
 export type AiChatEffort = NonNullable<AiChatInput["effort"]>;
@@ -952,6 +1091,16 @@ export type AiChatEvent =
   | { type: "text"; text: string }
   | { type: "usage"; inputTokens: number; outputTokens: number }
   | { type: "error"; message: string };
+
+/** The assistant's stream: first the links its codes make (TC IDs, requirement codes → app paths). */
+export type AssistantEvent =
+  | AiChatEvent
+  | {
+      type: "links";
+      links: Record<string, string>;
+      /** People the answer may name by id, so cards show names, not ids. */
+      people?: { id: string; name: string; role: string }[];
+    };
 
 /** A comment, question or reply to tidy up before it is posted. */
 export const improveWritingSchema = z.object({

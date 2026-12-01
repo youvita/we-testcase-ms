@@ -1,4 +1,5 @@
 import { AppTour } from "@/components/coach-marks/tours";
+import { AssistantProvider } from "@/features/assistant/assistant-provider";
 import { MobileNav } from "@/components/layout/mobile-nav";
 import { NotificationBell } from "@/components/layout/notification-bell";
 import { SidebarNav } from "@/components/layout/sidebar-nav";
@@ -13,6 +14,7 @@ export default async function AppLayout({
   const user = await requireUser();
 
   return (
+    <AssistantProvider user={{ id: user.id, name: user.name, role: user.role }}>
     <div className="min-h-screen bg-muted/30">
       {/* Fixed sidebar on desktop; the mobile sheet renders the same nav. */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 lg:block">
@@ -37,5 +39,6 @@ export default async function AppLayout({
       {/* Opened from "User guide" in the sidebar. */}
       <UserGuideDialog />
     </div>
+    </AssistantProvider>
   );
 }
