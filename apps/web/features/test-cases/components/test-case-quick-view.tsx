@@ -12,6 +12,7 @@ import type { ExecutionStatus, TestCaseListItem } from "@/types";
 import { api, errorMessage } from "@/utils/api-client";
 import { formatDateTime } from "@/utils/format";
 import { caseQuestions, questionLines, splitOpenQuestions } from "@/utils/open-questions";
+import { readableVars } from "@/utils/readable-vars";
 
 /** The parts of GET /api/test-cases/:id the quick view shows, as JSON gives them. */
 type QuickCase = {
@@ -154,11 +155,11 @@ export function TestCaseQuickView({
                     <p className="text-muted-foreground">No preconditions, steps or expected result recorded.</p>
                   ) : (
                     <>
-                      <Field label="Preconditions" value={text.preconditions} />
-                      <Field label="Steps" value={text.steps} />
+                      <Field label="Preconditions" value={readableVars(text.preconditions)} />
+                      <Field label="Steps" value={readableVars(text.steps)} />
                       <Field
                         label="Expected result"
-                        value={text.expectedResult}
+                        value={readableVars(text.expectedResult)}
                         badge={
                           openCount > 0 && (
                             // As on the full page: the questions are kept in its

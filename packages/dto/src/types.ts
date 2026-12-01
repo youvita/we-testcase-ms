@@ -330,8 +330,12 @@ export type TrashedTestCase = {
   executions: number;
 };
 
+/** Which part of an environment a variable is for; null for shared. */
+export type RunVariableGroup = "WEB" | "ADMIN" | "API";
+
 export type RunVariableDto = {
   key: string;
+  group: RunVariableGroup | null;
   /** Null for a secret — the value stays on the server. */
   value: string | null;
   secret: boolean;
@@ -351,6 +355,8 @@ export type RunEnvironmentDto = {
   adminBaseUrl: string | null;
   /** Where Web work starts, e.g. "/kh/login"; null means "/". */
   startPath: string | null;
+  /** Where Admin-site work starts; null means "/". */
+  adminStartPath: string | null;
   variables: RunVariableDto[];
   /** The project's default: listed first, so pickers preselect it. */
   isDefault: boolean;

@@ -3,6 +3,7 @@ import { unlink } from "node:fs/promises";
 import { prisma, type Tx } from "@/lib/prisma";
 import { badRequest, conflict, forbidden, notFound } from "@/lib/api";
 import { isAdmin } from "@/lib/permissions";
+import type { ExecutionStatus } from "@prisma/client";
 import type { Role } from "@/lib/constants";
 import type { ExecutionInput } from "@/lib/validations";
 import type { ExecutionWithDetails } from "@/types";
@@ -33,40 +34,58 @@ export async function recordExecution(
   });
   if (!testCase) throw notFound("Test case");
 
+  return prisma.$transaction((tx) =>
+    writeExecution(tx, testCaseId, testerId, {
+      status: input.status,
+      actualResult: input.actualResult ?? null,
+      comment: input.comment ?? null,
+      environmentName: input.environmentName ?? null,
+    }),
+  );
+}
+
+/**
+ * The history row and the case's denormalized status, inside the caller's
+ * transaction: recordExecution for one result, and the client results import
+ * for a whole checklist at once.
+ */
+export async function writeExecution(
+  tx: Tx,
+  testCaseId: string,
+  testerId: string,
+  data: {
+    status: ExecutionStatus;
+    actualResult: string | null;
+    comment: string | null;
+    environmentName: string | null;
+    clientTester?: string | null;
+    clientChecklistNo?: string | null;
+  },
+): Promise<ExecutionWithDetails> {
   const executedAt = new Date();
-
-  return prisma.$transaction(async (tx) => {
-    const execution = await tx.testExecution.create({
-      data: {
-        testCaseId,
-        testerId,
-        status: input.status,
-        actualResult: input.actualResult ?? null,
-        comment: input.comment ?? null,
-        environmentName: input.environmentName ?? null,
-        executedAt,
-      },
-      include: { tester: testerSelect, attachments: true },
-    });
-
-    await tx.testCase.update({
-      where: { id: testCaseId },
-      data: {
-        status: input.status,
-        // Reverting a case to "Not Run" clears the timestamp so the dashboard's
-        // executed count and the "last run" column stay consistent.
-        lastExecutedAt: input.status === "NOT_RUN" ? null : executedAt,
-        // A fresh test result answers whatever the developer last claimed, so
-        // the triage flag resets. Without this, "Fixed — ready for retest"
-        // would still be showing after the retest had already happened.
-        fixStatus: "NONE",
-        fixStatusAt: null,
-        fixStatusById: null,
-      },
-    });
-
-    return execution;
+  const execution = await tx.testExecution.create({
+    data: { ...data, testCaseId, testerId, executedAt },
+    include: { tester: testerSelect, attachments: true },
   });
+
+  await tx.testCase.update({
+    where: { id: testCaseId },
+    data: {
+      status: data.status,
+      // Reverting a case to "Not Run" clears the timestamp so the dashboard's
+      // executed count and the "last run" column stay consistent.
+      lastExecutedAt: data.status === "NOT_RUN" ? null : executedAt,
+      latestFromClient: Boolean(data.clientTester),
+      // A fresh test result answers whatever the developer last claimed, so
+      // the triage flag resets. Without this, "Fixed — ready for retest"
+      // would still be showing after the retest had already happened.
+      fixStatus: "NONE",
+      fixStatusAt: null,
+      fixStatusById: null,
+    },
+  });
+
+  return execution;
 }
 
 /**
@@ -193,7 +212,7 @@ async function refreshTestCaseStatus(
   const latest = await tx.testExecution.findFirst({
     where: { testCaseId },
     orderBy: { executedAt: "desc" },
-    select: { status: true, executedAt: true },
+    select: { status: true, executedAt: true, clientTester: true },
   });
 
   await tx.testCase.update({
@@ -202,6 +221,7 @@ async function refreshTestCaseStatus(
       status: latest?.status ?? "NOT_RUN",
       lastExecutedAt:
         !latest || latest.status === "NOT_RUN" ? null : latest.executedAt,
+      latestFromClient: Boolean(latest?.clientTester),
     },
   });
 }

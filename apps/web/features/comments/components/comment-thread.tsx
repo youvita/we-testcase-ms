@@ -608,16 +608,27 @@ export function CommentThread({
                 }}
                 placeholder={asking ? "Write your question for the PO…" : "Write a comment… Type @ to mention someone"}
                 aria-label={asking ? "Write your question for the PO" : "Write a comment"}
+                // Room at the bottom for the icons inside the box.
+                className="pb-10"
               />
+              {/* Inside the box, bottom-left — clear of the resize handle. */}
+              <div className="absolute bottom-1.5 left-1.5 flex items-center">
+                {/* A requirement's questions are text only. */}
+                {!askingOn && (
+                  <AttachButton compact files={files} onChange={setFiles} disabled={posting || improving} />
+                )}
+                <ImproveWritingButton
+                  compact
+                  text={body}
+                  onChange={setBody}
+                  disabled={posting}
+                  onBusyChange={setImproving}
+                />
+              </div>
               {composerMentions.menu}
             </div>
             <PendingFiles files={files} onChange={setFiles} disabled={posting} />
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1">
-                {/* A requirement's questions are text only. */}
-                {!askingOn && <AttachButton files={files} onChange={setFiles} disabled={posting || improving} />}
-                <ImproveWritingButton text={body} onChange={setBody} disabled={posting} onBusyChange={setImproving} />
-              </div>
+            <div className="flex justify-end">
               <Button
                 size="sm"
                 onClick={handlePost}

@@ -376,6 +376,7 @@ export async function copyToProject(
             apiBaseUrl: env.apiBaseUrl,
             adminBaseUrl: env.adminBaseUrl,
             startPath: env.startPath,
+            adminStartPath: env.adminStartPath,
             variablesSealed: variables.sealed,
           },
           select: { id: true },

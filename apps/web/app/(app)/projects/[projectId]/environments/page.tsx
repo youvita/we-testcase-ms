@@ -52,6 +52,7 @@ export default async function EnvironmentsPage({
         projectId={projectId}
         environments={environments}
         canManage={canManageTestCases(user.role)}
+        platforms={project.platforms}
       />
     </div>
   );

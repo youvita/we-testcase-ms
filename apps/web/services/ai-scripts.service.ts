@@ -59,6 +59,8 @@ import { queueRun, readItemEvidence, recordScriptCheckPass, waitForRun } from ".
  */
 
 const MAX_ATTEMPTS = 3;
+/** How a variable's group reads to Claude: "for the Admin site". */
+const GROUP_LABELS = { WEB: "Web site", ADMIN: "Admin site", API: "API" } as const;
 const SNAPSHOT_CHARS = 30_000;
 
 // ---------------------------------------------------------------------------
@@ -105,7 +107,7 @@ function describeEnvironment(env: EnvironmentOutline) {
     ? env.variables
         .map(
           (v) =>
-            `- vars.${v.key}${v.secret ? " (secret)" : ""}${
+            `- vars.${v.key}${v.secret ? " (secret)" : ""}${v.group ? ` — for the ${GROUP_LABELS[v.group]}` : ""}${
               v.empty
                 ? ' — HAS NO VALUE in this environment; it reads as "". If the test fails on it, say QA must fill it in on the Environments page'
                 : ""
@@ -115,7 +117,7 @@ function describeEnvironment(env: EnvironmentOutline) {
     : "(none — if the test needs an account, use a vars.NAME you suggest and say so in notes)";
   return `Environment "${env.name}"
 Web base URL: ${env.webBaseUrl ?? "(none)"}
-Admin base URL: ${env.adminBaseUrl ?? "(none)"}
+Admin base URL: ${env.adminBaseUrl ?? "(none)"}${env.adminBaseUrl ? ` (start page ${env.adminStartPath})` : ""}
 API base URL: ${env.apiBaseUrl ?? "(none)"}
 Variables available (values are hidden from you):
 ${vars}`;
@@ -424,8 +426,8 @@ async function loadScriptWriting(testCaseId: string, input: ScriptWritingInput) 
 
   const env = await getEnvironmentOutline(input.environmentId, testCase.projectId);
   const kind = baseUrlKind(testCase);
-  // The environment's start page is on its Web site; an Admin case starts at /.
-  const startPath = input.startPath ?? (kind === "Admin" ? "/" : env.startPath);
+  // Each site has its own start page.
+  const startPath = input.startPath ?? (kind === "Admin" ? env.adminStartPath : env.startPath);
   if (!environmentBaseUrl(env, kind)) {
     throw badRequest(`${env.name} has no ${kind} base URL. Add it in Environments.`);
   }

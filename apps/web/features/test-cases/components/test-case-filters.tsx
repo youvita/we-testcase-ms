@@ -1,6 +1,6 @@
 "use client";
 
-import { SlidersHorizontal, X } from "lucide-react";
+import { BadgeCheck, SlidersHorizontal, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -25,7 +25,9 @@ import {
   TEST_TYPE_LABELS,
 } from "@/lib/constants";
 import { useQueryParams } from "@/hooks/use-query-params";
+import { cn } from "@/lib/utils";
 import type { Platform, SubModuleOption } from "@/types";
+import { LIST_QUERY_COOKIE } from "@/features/test-cases/list-query";
 import { TEST_CASE_SOURCE_LABELS, TEST_CASE_SOURCES } from "@wetestcase/dto";
 
 export type ModuleOption = { id: string; name: string };
@@ -53,7 +55,7 @@ export function TestCaseFilters({
   /** The project's platforms. The filter is hidden when there is only one. */
   platforms: Platform[];
 }) {
-  const { get, setParams, isPending } = useQueryParams();
+  const { get, setParams, isPending } = useQueryParams({ rememberAs: LIST_QUERY_COOKIE });
 
   const search = get("search");
   const moduleId = get("moduleId", "ALL");
@@ -76,8 +78,11 @@ export function TestCaseFilters({
   const automated = get("automated", "ALL");
   const source = get("source", "ALL");
   const requirementChanged = get("requirementChanged", "ALL");
+  const clientFeedback = get("clientFeedback", "ALL");
+  // Quick filter: signed off and still Not Run — what PMs test with.
+  const readyToTest = get("readyToTest") === "yes";
 
-  const moreActive = [platform, automated, source, requirementChanged, testType, priority, fixStatus].filter(
+  const moreActive = [platform, automated, source, requirementChanged, clientFeedback, testType, priority, fixStatus].filter(
     (value) => value !== "ALL",
   ).length;
   const hasFilters =
@@ -85,6 +90,7 @@ export function TestCaseFilters({
     moduleId !== "ALL" ||
     subModule !== "ALL" ||
     status !== "ALL" ||
+    readyToTest ||
     moreActive > 0;
 
   return (
@@ -155,7 +161,8 @@ export function TestCaseFilters({
 
         <Select
           value={status}
-          onValueChange={(value) => setParams({ status: value })}
+          // A status of its own replaces the "Ready to test" quick filter.
+          onValueChange={(value) => setParams({ status: value, readyToTest: null })}
         >
           <SelectTrigger className="lg:w-[150px]" aria-label="Filter by status">
             <SelectValue />
@@ -255,6 +262,25 @@ export function TestCaseFilters({
               </Select>
             </div>
 
+            {/* Whose result is the latest: the client's, from an imported
+                UAT checklist — and what they failed, to hand to developers. */}
+            <div className="space-y-1.5">
+              <Label htmlFor="filter-client-feedback">Client feedback</Label>
+              <Select
+                value={clientFeedback}
+                onValueChange={(value) => setParams({ clientFeedback: value })}
+              >
+                <SelectTrigger id="filter-client-feedback">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ALL">Any</SelectItem>
+                  <SelectItem value="yes">From the client</SelectItem>
+                  <SelectItem value="failed">Client failed or blocked</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
             <div className="space-y-1.5">
               <Label htmlFor="filter-test-type">Test type</Label>
               <Select
@@ -340,6 +366,8 @@ export function TestCaseFilters({
               automated: null,
               source: null,
               requirementChanged: null,
+              clientFeedback: null,
+              readyToTest: null,
             })
           }
         >
@@ -347,6 +375,39 @@ export function TestCaseFilters({
           Clear
         </Button>
       )}
+
+      <button
+        type="button"
+        role="switch"
+        aria-checked={readyToTest}
+        disabled={isPending}
+        title="Only cases the QA Lead approved that are not run yet: ready for PMs to test"
+        // Signed-off cases are Not Run by definition, so it replaces the status filter.
+        onClick={() => setParams({ readyToTest: readyToTest ? null : "yes", status: null })}
+        className={cn(
+          "inline-flex h-9 items-center gap-2 self-start rounded-md border px-3 text-sm font-medium transition-colors disabled:opacity-60 lg:ml-auto lg:self-auto",
+          readyToTest
+            ? "border-status-passed/40 bg-status-passed/10 text-status-passed"
+            : "bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
+        )}
+      >
+        <BadgeCheck className="size-4" aria-hidden />
+        Ready to test
+        <span
+          aria-hidden
+          className={cn(
+            "relative inline-flex h-4 w-7 shrink-0 rounded-full transition-colors",
+            readyToTest ? "bg-status-passed" : "bg-muted-foreground/30",
+          )}
+        >
+          <span
+            className={cn(
+              "absolute top-0.5 size-3 rounded-full bg-white shadow transition-transform",
+              readyToTest ? "translate-x-3.5" : "translate-x-0.5",
+            )}
+          />
+        </span>
+      </button>
     </div>
   );
 }

@@ -25,6 +25,7 @@ import {
   parseItems,
   SUB_MODULE_RULE,
 } from "./ai-requirements.service";
+import { cleanGenerated } from "./clean-case-text.service";
 import { getEnvironmentOutline } from "./run-environment.service";
 import { queueRun, readItemPages, waitForRun } from "./test-run.service";
 
@@ -96,7 +97,7 @@ Rules:
 - If a page shows only loading placeholders, a sign-in form instead of the page asked for, an error, or almost nothing, suggest no cases for it. Say what you saw in observations instead — e.g. "/qr-collections showed only loading placeholders; sign in first or let it load".
 - When an expected result depends on behaviour you cannot see (an exact error message, a rule), describe what to check, and put what the PO has to settle in openQuestions — one per line starting "- ". Never write "(confirm with PO)" in the other fields.
 - Do not repeat cases the project already has.
-- Use test accounts through variable names, never real data.
+- Never use real data. Write test accounts and other test data in plain words a person can follow — "the test login ID and password" — never as variable names or code such as vars.LOGIN_ID. Scripts get the variables separately.
 - Write in English, whatever language the application is in.
 - ${SUB_MODULE_RULE}
 
@@ -253,7 +254,7 @@ defineJob("EXPLORE_APP", async (job) => {
     const images: ClaudeImage[] = pages.flatMap((p) => (p.screenshot ? [p.screenshot] : []));
     const prompt = `Project: ${project.name}
 Environment: ${env.name}, ${WEB_SITE_LABELS[site]} site (${baseUrl})
-${setup ? `Signed in first, using the script of ${setup.tcId}.\n` : ""}Variables available for test data: ${env.variables.map((v) => `vars.${v.key}`).join(", ") || "none"}
+${setup ? `Signed in first, using the script of ${setup.tcId}.\n` : ""}Test data the environment provides (describe it in words in the steps): ${env.variables.map((v) => v.key).join(", ") || "none"}
 Existing modules (reuse a name when one fits): ${modules}
 How many cases: ${DEPTH_GUIDE[input.depth]}
 ${input.instructions ? `Instructions from QA: ${input.instructions}\n` : ""}
@@ -279,7 +280,7 @@ ${p.outline.replace(/^URL: .*\nTitle: .*\n\n/, "").slice(0, OUTLINE_CHARS)}
       images,
       prompt,
     });
-    const cases = parseItems(reply, "testCases", draftReplySchema);
+    const cases = parseItems(reply, "testCases", draftReplySchema).map(cleanGenerated);
     const json = parseJsonReply(reply) as { observations?: unknown };
     result.observations = observationsSchema.parse(json.observations);
 

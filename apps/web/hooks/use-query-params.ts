@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useTransition } from "react";
+import { useCallback, useEffect, useTransition } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 /**
@@ -9,11 +9,17 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
  * Keeping filters in the URL means the server component re-renders with fresh
  * data, and a filtered view stays shareable and survives a refresh.
  */
-export function useQueryParams() {
+export function useQueryParams({ rememberAs }: { rememberAs?: string } = {}) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [isPending, startTransition] = useTransition();
+  const current = searchParams.toString();
+
+  // Also on arrival, so a shared link's filters are remembered too.
+  useEffect(() => {
+    if (rememberAs) rememberQuery(rememberAs, pathname, current);
+  }, [rememberAs, pathname, current]);
 
   const get = useCallback(
     (key: string, fallback = "") => searchParams.get(key) ?? fallback,
@@ -46,14 +52,27 @@ export function useQueryParams() {
       if (!("page" in updates)) next.delete("page");
 
       const query = next.toString();
+      // Before navigating: the page restores a remembered query when it
+      // opens bare, so clearing the filters must forget them first.
+      if (rememberAs) rememberQuery(rememberAs, pathname, query);
       startTransition(() => {
         router.replace(query ? `${pathname}?${query}` : pathname, {
           scroll: false,
         });
       });
     },
-    [pathname, router, searchParams],
+    [pathname, rememberAs, router, searchParams],
   );
 
   return { get, setParams, isPending, searchParams };
+}
+
+/**
+ * Keep a list's query in a cookie for the browser session (no expiry), sent
+ * only to that list's path — so its server page can reopen it as it was.
+ */
+function rememberQuery(name: string, path: string, query: string) {
+  document.cookie = query
+    ? `${name}=${encodeURIComponent(query)}; path=${path}; samesite=lax`
+    : `${name}=; path=${path}; max-age=0; samesite=lax`;
 }

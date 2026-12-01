@@ -237,6 +237,7 @@ model User {
   projectRoles         ProjectMember[]   @relation("ProjectMemberUser")
   executions           TestExecution[]
   editedExecutions     TestExecution[]   @relation("TestExecutionEditedBy")
+  signedOffTestCases   TestCase[]        @relation("TestCaseSignedOffBy")
   comments             Comment[]
   deletedComments      Comment[]         @relation("CommentDeletedBy")
   settledAnswers       Comment[]         @relation("CommentSettledBy")
@@ -422,6 +423,18 @@ model TestCase {
   /// Web cases only: the site its pages are on — the environment's Web or
   /// Admin base URL. Ignored for other platforms.
   site           WebSite  @default(WEB)
+
+  /// Signed off as ready for PMs to test with. A case from AI drafts is
+  /// signed off by the Admin (the QA Lead) who accepted it; one written by
+  /// hand or imported is signed off as it is made.
+  signedOffAt    DateTime? @default(now())
+  signedOffById  String?
+  signedOffBy    User?     @relation("TestCaseSignedOffBy", fields: [signedOffById], references: [id], onDelete: SetNull)
+
+  /// The latest result came from the client (an imported UAT checklist).
+  /// Kept with `status` by execution.service.ts, for the list's "Client"
+  /// marker and "Client feedback" filter.
+  latestFromClient Boolean @default(false)
 
   /// Latest execution outcome, denormalized from TestExecution so the test-case
   /// list can filter/sort by status and the dashboard can aggregate with a
@@ -649,6 +662,12 @@ model TestExecution {
   editedAt   DateTime?
   editedById String?
   editedBy   User?     @relation("TestExecutionEditedBy", fields: [editedById], references: [id])
+
+  /// Set for a result the client recorded on a UAT checklist, which QA then
+  /// imported: the client's name, as written in "Tested By" (the tester is
+  /// whoever imported it), and the checklist's document number.
+  clientTester      String?
+  clientChecklistNo String?
 
   testCaseId String
   testCase   TestCase @relation(fields: [testCaseId], references: [id], onDelete: Cascade)
@@ -944,7 +963,9 @@ model RunEnvironment {
   /// Where Web work starts, after the base URL — e.g. "/kh/login". Claude's
   /// script writing and exploring open it first; dialogs prefill it.
   startPath       String?
-  /// `{ key, value, secret }[]` as JSON, sealed with lib/secret-box.ts.
+  /// Where Admin-site work starts, after the Admin base URL; null means "/".
+  adminStartPath  String?
+  /// `{ key, value, secret, group? }[]` as JSON, sealed with lib/secret-box.ts.
   /// Scripts read them as `vars.KEY`. Secret values never go back to the
   /// browser; only the runner receives them, at run time.
   variablesSealed String?

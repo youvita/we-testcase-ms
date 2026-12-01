@@ -641,6 +641,8 @@ export const runVariableSchema = z.object({
    */
   value: z.string().max(4000).nullable(),
   secret: z.boolean().default(false),
+  /** Which site it is for, to show it there; scripts read it the same way. */
+  group: z.enum(["WEB", "ADMIN", "API"]).nullish().transform((v) => v ?? null),
 });
 
 export const runEnvironmentSchema = z
@@ -650,6 +652,7 @@ export const runEnvironmentSchema = z
     apiBaseUrl: baseUrl,
     adminBaseUrl: baseUrl,
     startPath: startPathSchema,
+    adminStartPath: startPathSchema,
     variables: z.array(runVariableSchema).max(100).default([]),
   })
   .refine(
@@ -876,6 +879,10 @@ export const testCaseQuerySchema = z.object({
   source: z.enum(TEST_CASE_SOURCES).optional(),
   /** "yes": a requirement it verifies changed since — the case may need updating. */
   requirementChanged: z.enum(["yes"]).optional(),
+  /** "yes": approved by the QA Lead and not run yet — the cases ready for PMs to test. */
+  readyToTest: z.enum(["yes"]).optional(),
+  /** The latest result is the client's: "yes" any, "failed" Failed or Blocked. */
+  clientFeedback: z.enum(["yes", "failed"]).optional(),
   sort: z
     .enum(["tcId", "testType", "priority", "module", "updatedAt"])
     .default("tcId"),

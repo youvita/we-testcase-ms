@@ -15,6 +15,7 @@ import {
   listRunEnvironments,
   resolveEnvironmentForRunner,
   setDefaultRunEnvironment,
+  updateRunEnvironment,
 } from "./run-environment.service";
 
 // Sealing environment variables needs a key; .env is not loaded in tests.
@@ -228,5 +229,42 @@ describe("a project's product owner", () => {
       qa.id,
     );
     expect(project.productOwnerId).toBe(po.id);
+  });
+});
+
+describe("an environment's sites", () => {
+  it("keeps each variable's site and the Admin start page, through edits and copies", async () => {
+    const { project } = await createProject();
+    const uat = await createRunEnvironment(project.id, {
+      name: "UAT",
+      adminBaseUrl: "https://admin.uat.example.test",
+      adminStartPath: "/admin/login",
+      variables: [
+        { key: "LOGIN_ID", value: "qa", secret: false, group: "WEB" },
+        { key: "CLIENT_SECRET", value: "s3cret", secret: true, group: "API" },
+        { key: "CUSTOMER_ID", value: "42", secret: false },
+      ],
+    });
+    const sites = (e: { variables: { key: string; group: string | null }[] }) =>
+      e.variables.map((v) => [v.key, v.group]);
+    expect(uat.adminStartPath).toBe("/admin/login");
+    expect(sites(uat)).toEqual([["LOGIN_ID", "WEB"], ["CLIENT_SECRET", "API"], ["CUSTOMER_ID", null]]);
+
+    // A secret kept unchanged keeps its site when moved to another.
+    const edited = await updateRunEnvironment(uat.id, {
+      name: "UAT",
+      adminBaseUrl: "https://admin.uat.example.test",
+      adminStartPath: "/admin/login",
+      variables: [
+        { key: "LOGIN_ID", value: "qa", secret: false, group: "ADMIN" },
+        { key: "CLIENT_SECRET", value: null, secret: true, group: "API" },
+      ],
+    });
+    expect(sites(edited)).toEqual([["LOGIN_ID", "ADMIN"], ["CLIENT_SECRET", "API"]]);
+    expect((await resolveEnvironmentForRunner(uat.id))?.vars).toEqual({ LOGIN_ID: "qa", CLIENT_SECRET: "s3cret" });
+
+    const copy = await duplicateRunEnvironment(uat.id);
+    expect(copy.adminStartPath).toBe("/admin/login");
+    expect(sites(copy)).toEqual([["LOGIN_ID", "ADMIN"], ["CLIENT_SECRET", "API"]]);
   });
 });

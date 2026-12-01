@@ -58,6 +58,30 @@ describe("splitOpenQuestions", () => {
     expect(result.openQuestions).toBe("- Home page content is to be confirmed with PO.");
   });
 
+  it("keeps a step whose note in brackets says what to confirm, and asks that", () => {
+    const result = splitOpenQuestions({
+      steps:
+        "2. Find the customer.\n3. Use the delete action for that customer (confirm with PO where it is, for example a row action or the detail view).\n4. Confirm the deletion.",
+      openQuestions: null,
+    });
+    expect(result.steps).toBe(
+      "2. Find the customer.\n3. Use the delete action for that customer.\n4. Confirm the deletion.",
+    );
+    expect(result.openQuestions).toBe(
+      "- Confirm with the PO where it is, for example a row action or the detail view.",
+    );
+  });
+
+  it("does not end a sentence at \"e.g.\"", () => {
+    const result = splitOpenQuestions({
+      expectedResult: "It is allowed. The list already shows duplicates, e.g. 85570922049 on two rows (confirm with PO).",
+      openQuestions: null,
+    });
+    expect(result.openQuestions).toBe(
+      "- Confirm with the PO: The list already shows duplicates, e.g. 85570922049 on two rows.",
+    );
+  });
+
   it("leaves text without a marker exactly as it was", () => {
     const testCase = { expectedResult: "An error says the amount is undefined.", openQuestions: null };
     expect(splitOpenQuestions(testCase)).toEqual(testCase);

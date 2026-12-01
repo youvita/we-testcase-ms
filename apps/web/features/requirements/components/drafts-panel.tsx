@@ -69,6 +69,7 @@ import { useClientPagination } from "@/hooks/use-client-pagination";
 import { formatRelative } from "@/utils/format";
 
 import { PoQuestionBadge, PoQuestions, type PoContext } from "./po-questions";
+import { readableVars } from "@/utils/readable-vars";
 
 /**
  * AI-written test cases, waiting for a person.
@@ -88,10 +89,13 @@ export function DraftsPanel({
   po,
   focusId,
   moduleNames = [],
+  canAccept = false,
 }: {
   projectId: string;
   /** The project's existing modules. */
   moduleNames?: string[];
+  /** An Admin — the QA Lead: accepting a draft signs the case off for PMs. */
+  canAccept?: boolean;
   drafts: TestCaseDraftDto[];
   platforms: Platform[];
   /** Open "Explore the app"; absent when exploring is not possible here. */
@@ -258,6 +262,7 @@ export function DraftsPanel({
         action === "accept"
           ? `Added ${result.accepted.length} test case${result.accepted.length === 1 ? "" : "s"}`
           : `Rejected ${result.rejected} draft${result.rejected === 1 ? "" : "s"}`,
+        action === "accept" ? { description: "Ready to test: PMs can test with them now." } : undefined,
       );
       setSelected(toggle(selected, ids, false));
       router.refresh();
@@ -391,15 +396,20 @@ export function DraftsPanel({
               {busy === "reject" ? <Loader2 className="mr-2 size-4 animate-spin" /> : <X className="mr-2 size-4" />}
               Reject
             </Button>
-            <Button
-              size="sm"
-              disabled={acceptableIds.length === 0 || busy !== null}
-              onClick={() => void review("accept", acceptableIds)}
-            >
-              {busy === "accept" ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Check className="mr-2 size-4" />}
-              Accept as test cases
-              {waitingSelected > 0 && acceptableIds.length > 0 && ` (${acceptableIds.length})`}
-            </Button>
+            {canAccept ? (
+              <Button
+                size="sm"
+                disabled={acceptableIds.length === 0 || busy !== null}
+                title="Accepting signs the cases off: PMs can test with them"
+                onClick={() => void review("accept", acceptableIds)}
+              >
+                {busy === "accept" ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Check className="mr-2 size-4" />}
+                Accept and sign off
+                {waitingSelected > 0 && acceptableIds.length > 0 && ` (${acceptableIds.length})`}
+              </Button>
+            ) : (
+              <span className="text-xs text-muted-foreground">An Admin (the QA Lead) accepts and signs off</span>
+            )}
           </div>
         </div>
       )}
@@ -516,25 +526,31 @@ export function DraftsPanel({
                         >
                           <X className="size-4" />
                         </Button>
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          aria-label="Accept draft"
-                          title={waitingForPo(draft) ? "Waiting for the PO to verify its requirement" : undefined}
-                          className="text-status-passed"
-                          disabled={busy !== null || waitingForPo(draft)}
-                          onClick={() => void review("accept", [draft.id])}
-                        >
-                          <Check className="size-4" />
-                        </Button>
+                        {canAccept && (
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            aria-label="Accept and sign off draft"
+                            title={
+                              waitingForPo(draft)
+                                ? "Waiting for the PO to verify its requirement"
+                                : "Accept and sign off: PMs can test with it"
+                            }
+                            className="text-status-passed"
+                            disabled={busy !== null || waitingForPo(draft)}
+                            onClick={() => void review("accept", [draft.id])}
+                          >
+                            <Check className="size-4" />
+                          </Button>
+                        )}
                       </div>
                     )}
                   </div>
                   {open && (
                     <div className="mt-3 grid gap-3 pl-7 text-sm md:grid-cols-3">
-                      <DraftField label="Preconditions" text={draft.preconditions} />
-                      <DraftField label="Steps" text={draft.steps} />
-                      <DraftField label="Expected result" text={draft.expectedResult} />
+                      <DraftField label="Preconditions" text={readableVars(draft.preconditions)} />
+                      <DraftField label="Steps" text={readableVars(draft.steps)} />
+                      <DraftField label="Expected result" text={readableVars(draft.expectedResult)} />
                     </div>
                   )}
                   {open && (
