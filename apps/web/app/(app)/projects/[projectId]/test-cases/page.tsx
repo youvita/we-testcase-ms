@@ -104,6 +104,7 @@ export default async function TestCasesPage({
         modules={modules.map((m) => ({ id: m.id, name: m.name }))}
         subModules={subModules}
         platforms={project.platforms}
+        viewerId={user.id}
       />
 
       {canManage && <ScriptJobsPanel projectId={projectId} initialRows={scriptJobs} />}

@@ -172,6 +172,7 @@ const listFilterSchema = testCaseQuerySchema.pick({
   platform: true,
   automated: true,
   source: true,
+  createdById: true,
   requirementChanged: true,
   readyToTest: true,
   clientFeedback: true,
@@ -192,6 +193,9 @@ export async function listFilterFromQuery(projectId: string, params: URLSearchPa
   const moduleName = query.moduleId
     ? (await prisma.module.findFirst({ where: { id: query.moduleId, projectId }, select: { name: true } }))?.name
     : undefined;
+  const creatorName = query.createdById
+    ? (await prisma.user.findUnique({ where: { id: query.createdById }, select: { name: true } }))?.name
+    : undefined;
   const labels = [
     query.search && `Search "${query.search}"`,
     query.moduleId && `Module: ${moduleName ?? "—"}`,
@@ -204,6 +208,7 @@ export async function listFilterFromQuery(projectId: string, params: URLSearchPa
     query.fixStatus &&
       `Dev update: ${query.fixStatus === "NONE" ? "none" : FIX_STATUS_SHORT_LABELS[query.fixStatus]}`,
     query.source && `Source: ${TEST_CASE_SOURCE_LABELS[query.source]}`,
+    query.createdById && `Created by: ${creatorName ?? "—"}`,
     query.requirementChanged && "Requirement changed",
     query.readyToTest && "Ready to test (not run yet)",
     query.clientFeedback &&

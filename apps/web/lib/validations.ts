@@ -19,6 +19,7 @@ export {
   projectCreateSchema,
   moduleSchema,
   testCaseSchema,
+  newTestCaseDraftSchema,
   testCaseBulkDeleteSchema,
   testCaseBulkSubModuleSchema,
   projectCopySchema,

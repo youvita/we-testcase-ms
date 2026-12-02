@@ -182,18 +182,39 @@ export type DraftStatus = (typeof DRAFT_STATUSES)[number];
 /** How many cases to ask for per requirement. */
 export const GENERATION_DEPTHS = ["essential", "thorough"] as const;
 
+/** How a test case was made — the database's TestCaseOrigin. */
+export const TEST_CASE_ORIGINS = ["MANUAL", "IMPORT", "COPY", "ASSISTANT", "REQUIREMENTS", "EXPLORE"] as const;
+export type TestCaseOrigin = (typeof TEST_CASE_ORIGINS)[number];
+
 /**
- * Where a test case or draft came from: AI drafts from requirements, AI drafts
- * from exploring the app, or neither (written by hand or imported).
+ * Where a test case came from, as the list filters it: how it was made, or
+ * "earlier" for cases made before that was recorded (written or imported).
  */
-export const TEST_CASE_SOURCES = ["requirements", "explore", "manual"] as const;
+export const TEST_CASE_SOURCES = ["manual", "import", "copy", "assistant", "requirements", "explore", "earlier"] as const;
 export type TestCaseSource = (typeof TEST_CASE_SOURCES)[number];
 
 export const TEST_CASE_SOURCE_LABELS: Record<TestCaseSource, string> = {
-  requirements: "From requirements",
-  explore: "From exploring the app",
-  manual: "Written or imported",
+  manual: "Written by hand",
+  import: "Imported from Excel",
+  copy: "Copied from another project",
+  assistant: "From Ask AI",
+  requirements: "AI, from requirements",
+  explore: "AI, from exploring the app",
+  earlier: "Written or imported earlier",
 };
+
+/** The source of a case made this way; null (not recorded) is "earlier". */
+export function sourceOfOrigin(origin: TestCaseOrigin | null): TestCaseSource {
+  return origin ? (origin.toLowerCase() as TestCaseSource) : "earlier";
+}
+
+/** The origin a source filters on; null for "earlier". */
+export function originOfSource(source: TestCaseSource): TestCaseOrigin | null {
+  return source === "earlier" ? null : (source.toUpperCase() as TestCaseOrigin);
+}
+
+/** What wrote a draft waiting in Review drafts. */
+export type DraftSource = Extract<TestCaseSource, "requirements" | "explore" | "assistant">;
 
 /** AI models a person can pick for a job; the bridge takes these aliases. */
 export const AI_MODELS = ["sonnet", "opus", "haiku"] as const;

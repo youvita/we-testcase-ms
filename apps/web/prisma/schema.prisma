@@ -238,6 +238,7 @@ model User {
   executions           TestExecution[]
   editedExecutions     TestExecution[]   @relation("TestExecutionEditedBy")
   signedOffTestCases   TestCase[]        @relation("TestCaseSignedOffBy")
+  createdTestCases     TestCase[]        @relation("TestCaseCreatedBy")
   comments             Comment[]
   deletedComments      Comment[]         @relation("CommentDeletedBy")
   settledAnswers       Comment[]         @relation("CommentSettledBy")
@@ -258,6 +259,7 @@ model User {
   requirementDocVersions RequirementDocVersion[]
   aiJobs                 AiJob[]
   reviewedDrafts         TestCaseDraft[]         @relation("TestCaseDraftReviewedBy")
+  createdDrafts          TestCaseDraft[]         @relation("TestCaseDraftCreatedBy")
   testRuns               TestRun[]
   scriptsEdited          AutomationScript[]
 
@@ -427,9 +429,9 @@ model TestCase {
   /// Signed off as ready for PMs to test with. A case from AI drafts is
   /// signed off by the Admin (the QA Lead) who accepted it; one written by
   /// hand or imported is signed off as it is made.
-  signedOffAt    DateTime? @default(now())
-  signedOffById  String?
-  signedOffBy    User?     @relation("TestCaseSignedOffBy", fields: [signedOffById], references: [id], onDelete: SetNull)
+  signedOffAt   DateTime? @default(now())
+  signedOffById String?
+  signedOffBy   User?     @relation("TestCaseSignedOffBy", fields: [signedOffById], references: [id], onDelete: SetNull)
 
   /// The latest result came from the client (an imported UAT checklist).
   /// Kept with `status` by execution.service.ts, for the list's "Client"
@@ -449,6 +451,14 @@ model TestCase {
   fixStatusAt   DateTime?
   fixStatusById String?
   fixStatusBy   User?     @relation("TestCaseFixStatusBy", fields: [fixStatusById], references: [id])
+
+  /// How the case was made. Null: made before this was recorded — written
+  /// or imported, unless a draft accepted into it says it came from the AI.
+  origin      TestCaseOrigin?
+  /// Who made it: wrote it, imported or copied it, or accepted its AI draft.
+  /// Null when made before this was recorded.
+  createdById String?
+  createdBy   User?           @relation("TestCaseCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -900,8 +910,8 @@ model AiJob {
 
 /// A test case the AI proposed, waiting for QA to accept, edit or reject it.
 model TestCaseDraft {
-  id             String      @id @default(cuid())
-  status         DraftStatus @default(PENDING)
+  id             String          @id @default(cuid())
+  status         DraftStatus     @default(PENDING)
   /// Module by name: accepting creates it if the project does not have it.
   moduleName     String
   subModule      String?
@@ -911,11 +921,11 @@ model TestCaseDraft {
   expectedResult String?
   /// What the PO still has to confirm; copied to the case on accept.
   openQuestions  String?
-  testType       TestType    @default(FUNCTIONAL)
-  priority       Priority    @default(MEDIUM)
-  platform       Platform    @default(WEB)
+  testType       TestType        @default(FUNCTIONAL)
+  priority       Priority        @default(MEDIUM)
+  platform       Platform        @default(WEB)
   /// The site it was written for — exploring the Admin site drafts Admin cases.
-  site           WebSite     @default(WEB)
+  site           WebSite         @default(WEB)
   /// Requirements this case verifies. Ids rather than a relation: a draft is
   /// short-lived, and a requirement deleted meanwhile is simply skipped on
   /// accept.
@@ -923,8 +933,14 @@ model TestCaseDraft {
   /// The TC ID prefix chosen in review — "LOGIN" makes TC-LOGIN-01. Null:
   /// the first requirement's code, or else the module's name.
   tcIdPrefix     String?
-  createdAt      DateTime    @default(now())
-  updatedAt      DateTime    @updatedAt
+  /// What wrote it: REQUIREMENTS, EXPLORE or ASSISTANT (Ask AI). Null for
+  /// drafts written before this was recorded — told apart by job and links.
+  origin         TestCaseOrigin?
+  /// Who asked for it: the person whose Ask AI conversation wrote it.
+  createdById    String?
+  createdBy      User?           @relation("TestCaseDraftCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
 
   reviewedAt   DateTime?
   reviewedById String?
@@ -1200,4 +1216,20 @@ model PoQuestionReply {
   notifications Notification[]
 
   @@index([questionId, createdAt])
+}
+
+/// How a test case was made.
+enum TestCaseOrigin {
+  /// Written by hand with "New test case".
+  MANUAL
+  /// From an Excel import.
+  IMPORT
+  /// Copied from another project.
+  COPY
+  /// Written by Ask AI, accepted from Review drafts.
+  ASSISTANT
+  /// AI-generated from requirements, accepted from Review drafts.
+  REQUIREMENTS
+  /// AI-written while exploring the app, accepted from Review drafts.
+  EXPLORE
 }

@@ -10,7 +10,7 @@ import type {
   TestCaseListItem,
   TestCaseWithDetails,
 } from "@/types";
-import type { CaseTextInput, TestCaseSource, TrashedTestCase } from "@wetestcase/dto";
+import { originOfSource, sourceOfOrigin, type CaseTextInput, type TrashedTestCase } from "@wetestcase/dto";
 
 import { saveCaseQuestions } from "./case-questions.service";
 import { resolveProjectPlatform } from "./project.service";
@@ -42,7 +42,8 @@ export function buildWhere(
     ...(query.platform ? { platform: query.platform } : {}),
     ...(query.automated === "yes" ? { script: { isNot: null } } : {}),
     ...(query.automated === "no" ? { script: { is: null } } : {}),
-    ...(query.source ? { drafts: SOURCE_WHERE[query.source] } : {}),
+    ...(query.source ? { origin: originOfSource(query.source) } : {}),
+    ...(query.createdById ? { createdById: query.createdById } : {}),
     ...(query.requirementChanged === "yes"
       ? { requirements: { some: { requirementChangedAt: { not: null } } } }
       : {}),
@@ -62,34 +63,6 @@ export function buildWhere(
         }
       : {}),
   };
-}
-
-/**
- * A case came from the AI when a draft was accepted into it: from requirements
- * when that draft cited one or came from generating, from exploring when it
- * came from an exploration — or cited nothing and its run is gone, which only
- * exploring leaves.
- */
-const FROM_REQUIREMENTS: Prisma.TestCaseDraftWhereInput = {
-  OR: [{ job: { kind: "GENERATE_TEST_CASES" } }, { requirementIds: { isEmpty: false } }],
-};
-const FROM_EXPLORING: Prisma.TestCaseDraftWhereInput = {
-  OR: [{ job: { kind: "EXPLORE_APP" } }, { jobId: null, requirementIds: { isEmpty: true } }],
-};
-const SOURCE_WHERE: Record<TestCaseSource, Prisma.TestCaseDraftListRelationFilter> = {
-  requirements: { some: FROM_REQUIREMENTS },
-  explore: { some: FROM_EXPLORING, none: FROM_REQUIREMENTS },
-  manual: { none: {} },
-};
-
-/** Where a case came from, by the draft accepted into it (see SOURCE_WHERE). */
-export function sourceOf(
-  drafts: { requirementIds: string[]; job: { kind: string } | null }[],
-): TestCaseSource {
-  const draft = drafts[0];
-  if (!draft) return "manual";
-  if (draft.job?.kind === "GENERATE_TEST_CASES" || draft.requirementIds.length > 0) return "requirements";
-  return "explore";
 }
 
 function buildOrderBy(
@@ -162,11 +135,7 @@ export async function listTestCases(
         },
         module: { select: { id: true, name: true } },
         script: { select: { updatedAt: true } },
-        drafts: {
-          take: 1,
-          orderBy: { createdAt: "asc" },
-          select: { requirementIds: true, job: { select: { kind: true } } },
-        },
+        origin: true,
         requirements: {
           where: { requirementChangedAt: { not: null } },
           take: 1,
@@ -193,7 +162,7 @@ export async function listTestCases(
   }
 
   return {
-    items: items.map(({ drafts, requirements, executions, latestFromClient, ...item }) => ({
+    items: items.map(({ origin, requirements, executions, latestFromClient, ...item }) => ({
       ...item,
       clientResult:
         latestFromClient && executions[0]
@@ -204,7 +173,7 @@ export async function listTestCases(
             }
           : null,
       aiScriptStarted: started.has(item.id),
-      source: sourceOf(drafts),
+      source: sourceOfOrigin(origin),
       requirementChanged: requirements.length > 0,
     })),
     page: query.page,
@@ -222,6 +191,7 @@ export async function getTestCase(
     include: {
       module: { select: { id: true, name: true } },
       signedOffBy: { select: { id: true, name: true } },
+      createdBy: { select: { id: true, name: true } },
       project: {
         select: { id: true, name: true, version: true, environment: true },
       },
@@ -384,7 +354,12 @@ export async function getTestCaseNeighbours(
   return { prevId: prev?.id ?? null, nextId: next?.id ?? null };
 }
 
-export async function createTestCase(projectId: string, input: TestCaseInput) {
+export async function createTestCase(
+  projectId: string,
+  input: TestCaseInput,
+  /** Who wrote it, by hand. */
+  createdById: string | null = null,
+) {
   const mod = await prisma.module.findFirst({
     where: { id: input.moduleId, projectId },
     select: { id: true },
@@ -417,6 +392,8 @@ export async function createTestCase(projectId: string, input: TestCaseInput) {
       priority: input.priority ?? "MEDIUM",
       platform,
       site: input.site ?? "WEB",
+      origin: "MANUAL",
+      createdById,
     },
   });
 }

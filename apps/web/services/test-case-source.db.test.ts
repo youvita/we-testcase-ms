@@ -2,11 +2,16 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { prisma } from "@/lib/prisma";
 import { testCaseQuerySchema } from "@/lib/validations";
-import { createProject, createTestCase, resetDatabase } from "@/test/db";
+import { createProject, createTestCase, createUser, resetDatabase } from "@/test/db";
 
 import { listRequirements, startRequirementReading, updateRequirement } from "./requirement.service";
-import { listPendingDrafts } from "./test-case-draft.service";
-import { confirmRequirementChanges, listTestCases, updateTestCase } from "./test-case.service";
+import { createAssistantDraft, listPendingDrafts, reviewDrafts } from "./test-case-draft.service";
+import {
+  confirmRequirementChanges,
+  createTestCase as createTestCaseByHand,
+  listTestCases,
+  updateTestCase,
+} from "./test-case.service";
 
 beforeEach(resetDatabase);
 
@@ -24,46 +29,87 @@ async function seed() {
 const list = (projectId: string, query: Record<string, string> = {}) =>
   listTestCases(projectId, testCaseQuerySchema.parse(query)).then((page) => page.items);
 
-/** A case made by accepting a draft written by a job of this kind. */
-async function acceptedFrom(
+/** A pending draft written by a job of this kind, as before origins were recorded. */
+async function legacyDraft(
   ctx: Awaited<ReturnType<typeof seed>>,
-  tcId: string,
+  title: string,
   kind: "GENERATE_TEST_CASES" | "EXPLORE_APP",
   requirementIds: string[],
 ) {
   const job = await prisma.aiJob.create({
     data: { projectId: ctx.project.id, kind, createdById: ctx.owner.id, input: { paths: ["/bills"] } },
   });
-  const testCase = await createTestCase(ctx.project.id, ctx.module.id, tcId);
-  await prisma.testCaseDraft.create({
-    data: {
-      projectId: ctx.project.id,
-      moduleName: "Login",
-      title: tcId,
-      status: "ACCEPTED",
-      requirementIds,
-      jobId: job.id,
-      testCaseId: testCase.id,
-    },
+  return prisma.testCaseDraft.create({
+    data: { projectId: ctx.project.id, moduleName: "Login", title, requirementIds, jobId: job.id },
   });
-  return testCase;
 }
 
-describe("where a test case came from", () => {
-  it("tells requirements, exploring and hand-written apart, and filters by it", async () => {
-    const ctx = await seed();
-    await acceptedFrom(ctx, "TC-1", "GENERATE_TEST_CASES", [ctx.requirement.id]);
-    await acceptedFrom(ctx, "TC-2", "EXPLORE_APP", []);
-    await createTestCase(ctx.project.id, ctx.module.id, "TC-3");
+const caseInput = (moduleId: string, tcId: string) => ({
+  moduleId,
+  tcId,
+  title: `Case ${tcId}`,
+  testType: "FUNCTIONAL" as const,
+  priority: "MEDIUM" as const,
+});
 
-    expect((await list(ctx.project.id)).map((c) => [c.tcId, c.source])).toEqual([
-      ["TC-1", "requirements"],
-      ["TC-2", "explore"],
-      ["TC-3", "manual"],
-    ]);
-    expect((await list(ctx.project.id, { source: "requirements" })).map((c) => c.tcId)).toEqual(["TC-1"]);
-    expect((await list(ctx.project.id, { source: "explore" })).map((c) => c.tcId)).toEqual(["TC-2"]);
-    expect((await list(ctx.project.id, { source: "manual" })).map((c) => c.tcId)).toEqual(["TC-3"]);
+describe("where a test case came from", () => {
+  it("records how each case was made and by whom, and filters by both", async () => {
+    const ctx = await seed();
+    await prisma.requirement.update({ where: { id: ctx.requirement.id }, data: { verifiedAt: new Date() } });
+    const other = await createUser("QA");
+
+    await createTestCaseByHand(ctx.project.id, caseInput(ctx.module.id, "TC-1"), ctx.owner.id);
+    await createTestCaseByHand(ctx.project.id, caseInput(ctx.module.id, "TC-2"), other.id);
+    // Made before origins were recorded.
+    await createTestCase(ctx.project.id, ctx.module.id, "TC-3");
+    const generated = await legacyDraft(ctx, "Generated", "GENERATE_TEST_CASES", [ctx.requirement.id]);
+    const explored = await legacyDraft(ctx, "Explored", "EXPLORE_APP", []);
+    const asked = await createAssistantDraft(ctx.project.id, other.id, {
+      moduleName: "Login",
+      title: "Asked for",
+      requirementIds: ["FR-1"],
+    });
+    const { accepted } = await reviewDrafts(ctx.project.id, ctx.owner.id, {
+      action: "accept",
+      ids: [generated.id, explored.id, asked.id],
+    });
+    const tcIdOf = (draftId: string) => accepted.find((a) => a.draftId === draftId)!.tcId;
+
+    const sources = Object.fromEntries((await list(ctx.project.id)).map((c) => [c.tcId, c.source]));
+    expect(sources).toEqual({
+      "TC-1": "manual",
+      "TC-2": "manual",
+      "TC-3": "earlier",
+      [tcIdOf(generated.id)]: "requirements",
+      [tcIdOf(explored.id)]: "explore",
+      [tcIdOf(asked.id)]: "assistant",
+    });
+    expect((await list(ctx.project.id, { source: "assistant" })).map((c) => c.tcId)).toEqual([tcIdOf(asked.id)]);
+    expect((await list(ctx.project.id, { source: "earlier" })).map((c) => c.tcId)).toEqual(["TC-3"]);
+    // The person who accepted an AI draft made the case.
+    expect((await list(ctx.project.id, { createdById: other.id })).map((c) => c.tcId)).toEqual(["TC-2"]);
+    expect(await list(ctx.project.id, { createdById: ctx.owner.id })).toHaveLength(4);
+
+    // Ask AI's draft was linked to the requirement it cited by code.
+    const askedCase = await prisma.testCase.findUniqueOrThrow({
+      where: { id: accepted.find((a) => a.draftId === asked.id)!.testCaseId },
+      select: { requirements: { select: { requirementId: true } } },
+    });
+    expect(askedCase.requirements).toEqual([{ requirementId: ctx.requirement.id }]);
+  });
+
+  it("puts Ask AI's test cases in Review drafts, named for who asked, not straight in the list", async () => {
+    const ctx = await seed();
+    await createAssistantDraft(ctx.project.id, ctx.owner.id, {
+      moduleName: "Login",
+      title: "Asked for",
+      // Another project's id, or a made-up one, is dropped.
+      requirementIds: ["nope"],
+    });
+    expect(await list(ctx.project.id)).toEqual([]);
+    const [draft] = await listPendingDrafts(ctx.project.id);
+    expect(draft!.requirements).toEqual([]);
+    expect(draft!.source).toMatchObject({ kind: "assistant", runId: null, detail: `Ask AI, for ${ctx.owner.name}` });
   });
 
   it("labels pending drafts with the run that wrote them", async () => {

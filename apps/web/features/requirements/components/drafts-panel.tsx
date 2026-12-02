@@ -7,6 +7,7 @@ import {
   CircleHelp,
   ChevronDown,
   ChevronRight,
+  Bot,
   Compass,
   FileText,
   Inbox,
@@ -309,7 +310,10 @@ export function DraftsPanel({
               {runs.map((run, index) => (
                 <SelectItem key={run.key} value={run.key}>
                   {index === 0 && runs.length > 1 ? "Latest · " : ""}
-                  {run.source.kind === "explore" ? "Explore" : "Requirements"} · {run.source.detail} ·{" "}
+                  {run.source.kind === "assistant"
+                    ? run.source.detail
+                    : `${run.source.kind === "explore" ? "Explore" : "Requirements"} · ${run.source.detail}`}{" "}
+                  ·{" "}
                   {formatRelative(run.source.runAt)} ({run.count})
                 </SelectItem>
               ))}
@@ -594,24 +598,29 @@ function inRun(draft: TestCaseDraftDto, filter: string): boolean {
   return filter === ALL || runKey(draft) === filter;
 }
 
-/** The run that wrote it; drafts whose run is gone group by kind. */
+/**
+ * The run that wrote it; drafts whose run is gone group by kind, and Ask AI's
+ * by the person it wrote them for.
+ */
 function runKey(draft: TestCaseDraftDto): string {
+  if (draft.source.kind === "assistant") return `assistant:${draft.source.detail}`;
   return draft.source.runId ?? `gone:${draft.source.kind}`;
 }
 
-/** Where the draft came from: a document's requirements, or explored pages. */
+/** Where the draft came from: a document's requirements, explored pages, or Ask AI. */
 function DraftSource({ draft }: { draft: TestCaseDraftDto }) {
-  const explore = draft.source.kind === "explore";
-  const Icon = explore ? Compass : FileText;
+  const { kind, detail, runAt } = draft.source;
+  const Icon = kind === "explore" ? Compass : kind === "assistant" ? Bot : FileText;
+  const title =
+    kind === "explore" ? `Explored ${detail}` : kind === "assistant" ? `Written by ${detail}` : `Generated from ${detail}`;
+  const label = kind === "explore" ? `Explore ${detail}` : kind === "assistant" ? detail : `From ${detail}`;
   return (
     <span
       className="inline-flex max-w-64 items-center gap-1 text-xs text-muted-foreground"
-      title={`${explore ? "Explored" : "Generated from"} ${draft.source.detail} · ${formatRelative(draft.source.runAt)}`}
+      title={`${title} · ${formatRelative(runAt)}`}
     >
       <Icon className="size-3.5 shrink-0" aria-hidden />
-      <span className="truncate">
-        {explore ? "Explore" : "From"} {draft.source.detail}
-      </span>
+      <span className="truncate">{label}</span>
     </span>
   );
 }

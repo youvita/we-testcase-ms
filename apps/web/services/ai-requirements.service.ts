@@ -660,6 +660,7 @@ defineJob("GENERATE_TEST_CASES", async (job) => {
           return {
             projectId,
             jobId,
+            origin: "REQUIREMENTS" as const,
             moduleName: named ?? testCase.module,
             subModule: testCase.subModule,
             title: testCase.title,

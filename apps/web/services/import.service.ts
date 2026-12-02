@@ -305,6 +305,8 @@ export async function importTestCases(
   projectId: string,
   file: { buffer: Buffer; fileName: string },
   mode: ImportMode = "skip",
+  /** Who imported it: recorded on the cases it adds. */
+  createdById: string | null = null,
 ): Promise<ImportSummary> {
   await assertProjectExists(projectId);
   const project = await prisma.project.findUniqueOrThrow({
@@ -433,6 +435,8 @@ export async function importTestCases(
           testType: row.testType,
           priority: row.priority,
           platform: row.platform ?? platforms.fallback,
+          origin: "IMPORT",
+          createdById,
         },
       });
       created += 1;

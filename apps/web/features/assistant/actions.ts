@@ -138,7 +138,9 @@ export type Field =
   /** Typed by the person on the card; never part of what the AI wrote. */
   | { key: string; label: string; kind: "password"; required: true }
   /** Shown, not edited: people by name. */
-  | { key: string; label: string; kind: "people" };
+  | { key: string; label: string; kind: "people" }
+  /** Shown, not edited: requirement ids by code. */
+  | { key: string; label: string; kind: "requirements" };
 
 const titleCase = (value: string) => value.charAt(0) + value.slice(1).toLowerCase().replace(/_/g, " ");
 const options = (values: readonly string[], label: (value: string) => string = titleCase): Option[] =>
@@ -170,15 +172,18 @@ export function describe(action: AssistantAction, links: Record<string, string>,
     case "open":
       return { title: `Open ${action.label}`, confirm: "Open", fields: [] as Field[] };
     case "create_test_case":
+      // A draft: it gets its TC ID when QA accepts it in Review drafts.
       return {
-        title: "Create a test case",
-        confirm: "Create",
+        title: "Draft a test case",
+        confirm: "Send to Review drafts",
         fields: [
-          { key: "tcId", label: "TC ID", kind: "text", required: true },
           { key: "title", label: "Title", kind: "text", required: true },
+          { key: "moduleName", label: "Module", kind: "text", required: true },
+          { key: "requirementIds", label: "Verifies", kind: "requirements" },
           { key: "preconditions", label: "Preconditions", kind: "textarea" },
           { key: "steps", label: "Steps", kind: "textarea" },
           { key: "expectedResult", label: "Expected result", kind: "textarea" },
+          { key: "openQuestions", label: "Open questions", kind: "textarea" },
           { key: "priority", label: "Priority", kind: "select", options: options(PRIORITIES) },
           { key: "testType", label: "Type", kind: "select", options: options(TEST_TYPES) },
         ] as Field[],
@@ -299,6 +304,7 @@ export function temporaryPassword(length = 12) {
 
 const PAST: Record<string, string> = {
   Create: "Created",
+  Draft: "Drafted",
   Edit: "Edited",
   Change: "Changed",
   Record: "Recorded",
@@ -320,6 +326,8 @@ export function summarise(action: AssistantAction, links: Record<string, string>
     let text =
       field.kind === "people"
         ? shownValue(value, people)
+        : field.kind === "requirements"
+          ? requirementCodes(value, links)
         : field.kind === "select"
           ? (field.options.find((option) => option.value === String(value))?.label ?? String(value))
           : String(value).replace(/\s+/g, " ");
@@ -329,6 +337,13 @@ export function summarise(action: AssistantAction, links: Record<string, string>
   // "Change Tester Boom" on the card; "Changed Tester Boom" once done.
   const done = card.title.replace(/^(\w+)/, (verb) => PAST[verb] ?? verb);
   return parts.length ? `${done} — ${parts.join(" · ")}` : done;
+}
+
+/** Requirement ids as their codes, from the answer's links. */
+export function requirementCodes(value: unknown, links: Record<string, string>) {
+  const ids = Array.isArray(value) ? value.map(String) : [];
+  // Ask AI cites a requirement by id, or by code where it only saw codes.
+  return ids.map((id) => labelFor(id, links) ?? (id in links ? id : "a requirement")).join(", ");
 }
 
 /** A shown-only value, in words: ids as names, platforms as written. */
@@ -385,8 +400,11 @@ export async function runAction(
       return { done: "Opened", path: action.path };
     case "create_test_case": {
       const { type: _type, projectId: target, ...body } = action;
-      const created = await api.post<Created>(`/api/projects/${target}/test-cases`, body);
-      return { done: `Created ${action.tcId}`, path: `/projects/${target}/test-cases/${created.id}` };
+      const created = await api.post<Created>(`/api/projects/${target}/test-case-drafts`, body);
+      return {
+        done: "Sent to Review drafts",
+        path: `/projects/${target}/requirements?tab=drafts&focus=${created.id}`,
+      };
     }
     case "update_test_case": {
       // The route takes the whole case: what it has now, with the changes.

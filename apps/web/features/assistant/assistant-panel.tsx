@@ -58,6 +58,7 @@ import {
   runAction,
   runsAtOnce,
   setField,
+  requirementCodes,
   shownValue,
   splitReply,
   summarise,
@@ -975,6 +976,8 @@ function ActionCard({
     switch (field.kind) {
       case "people":
         return <dd className="text-xs">{shownValue(value, people) || "—"}</dd>;
+      case "requirements":
+        return <dd className="text-xs">{requirementCodes(value, links) || "—"}</dd>;
       case "password":
         return (
           <input
