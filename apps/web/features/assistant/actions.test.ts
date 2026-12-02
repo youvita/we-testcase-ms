@@ -113,11 +113,11 @@ group("reading Ask AI's answer", () => {
 
   it("reads a question the AI asks before acting, with its answers to click", () => {
     const parts = splitReply(
-      'Sure.\n```ask\n{"question":"Which role should the new user have?","options":["Admin (PO)","QA","Developer"]}\n```',
+      'Sure.\n```ask\n{"question":"Which role should the new user have?","options":["Admin","QA","Developer"]}\n```',
     );
     expect(parts).toEqual([
       { kind: "text", text: "Sure." },
-      { kind: "ask", question: "Which role should the new user have?", options: ["Admin (PO)", "QA", "Developer"] },
+      { kind: "ask", question: "Which role should the new user have?", options: ["Admin", "QA", "Developer"] },
     ]);
     // A question to type the answer to has no options; one still being written is not shown.
     expect(splitReply('```ask\n{"question":"What is their name?"}\n```')).toEqual([
@@ -127,8 +127,8 @@ group("reading Ask AI's answer", () => {
   });
 
   it("reads a question or action the AI wrote the wrong way, instead of showing raw JSON", () => {
-    const ask = { kind: "ask", question: "Which role should Boom have?", options: ["Admin (PO)", "QA", "Developer"] };
-    const json = '{"question":"Which role should Boom have?","options":["Admin (PO)","QA","Developer"]}';
+    const ask = { kind: "ask", question: "Which role should Boom have?", options: ["Admin", "QA", "Developer"] };
+    const json = '{"question":"Which role should Boom have?","options":["Admin","QA","Developer"]}';
     // On the fence line; as json; with no language; with no fence at all, a stray backtick after it.
     expect(splitReply("```ask " + json + "```")).toEqual([ask]);
     expect(splitReply("```json\n" + json + "\n```")).toEqual([ask]);

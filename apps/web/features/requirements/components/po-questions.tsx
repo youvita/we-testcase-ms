@@ -77,6 +77,8 @@ function PoQuestionThread({
   const collapsed = resolved && !showResolved;
   const canReply = (po.canAsk || po.canAnswer) && !resolved;
   const canSettle = po.canAnswer || question.asker.id === po.currentUserId;
+  // An admin answers — but not the admin who asked: they follow up.
+  const answering = po.canAnswer && question.asker.id !== po.currentUserId;
 
   async function reply() {
     if (!draft.trim() || busy) return;
@@ -173,7 +175,7 @@ function PoQuestionThread({
                 onCancel={() => setReplying(false)}
                 sending={busy === "reply"}
                 replyTo={(question.replies.at(-1)?.author ?? question.asker).name}
-                ariaLabel={po.canAnswer ? "Answer the question" : "Follow up on the question"}
+                ariaLabel={answering ? "Answer the question" : "Follow up on the question"}
               />
             </div>
           )}

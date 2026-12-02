@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 
 import { chromium } from "@playwright/test";
 
-import { ROLES, SECTIONS, SUBTITLE, TITLE } from "./content.mjs";
+import { GETTING_STARTED, ROLES, SECTIONS, SUBTITLE, TITLE } from "./content.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const BASE = (process.env.GUIDE_BASE_URL ?? "http://localhost:3002").replace(/\/$/, "");
@@ -239,6 +239,7 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><title>${TITLE} �
   .contents { page-break-before: always; }
   .contents ol { padding-left: 1.2em; columns: 2; column-gap: 2em; }
   .contents li { margin: 3px 0; }
+  .contents h4 + ol { columns: 1; }
   .contents a { color: inherit; text-decoration: none; }
   h2 { font-size: 20pt; margin: 0 0 6px; letter-spacing: -0.01em; }
   h3 { font-size: 12pt; margin: 18px 0 6px; }
@@ -285,6 +286,7 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><title>${TITLE} �
 <p class="meta">How to plan, run and track test cases — page by page.<br>${today}</p></div>
 <div class="contents"><h2>Contents</h2><ol>${SECTIONS.map((s) => `<li><a href="#${s.id}">${inline(s.title)}</a></li>`).join("")}</ol>
 <h3>Who does what</h3><table><tr><th>Role</th><th>What they do</th></tr>${ROLES.map((r) => `<tr><td><strong>${r.role}</strong></td><td>${inline(r.can)}</td></tr>`).join("")}</table>
+<h3>Getting started</h3><p>What to do first, in order. Ask AI walks you through the same steps: ask it “How do I get started?”, or “What's the next step?” on a project.</p>${Object.values(GETTING_STARTED).map((r) => `<h4>${inline(r.who)}</h4><ol>${r.steps.map((step) => `<li><strong>${inline(step.title)}</strong> — ${inline(step.how)}</li>`).join("")}</ol>`).join("")}
 <h3>Reading the pictures</h3><p>The numbered marks <span class="badge" style="display:inline-block;width:22px">1</span> on each screenshot match the list under it. You may not see every part: some are only for certain roles, and some appear only when there is something to show.</p></div>
 ${sectionsHtml}
 </body></html>`;

@@ -258,6 +258,56 @@ describe("the conversation under a question", () => {
   });
 });
 
+describe("an admin asking another admin", () => {
+  it("on a requirement: the other admin's reply answers it, the asker's own follows up", async () => {
+    const { project, po, otherAdmin, requirement } = await setUp();
+    const question = await askPoQuestion(project.id, as(otherAdmin), {
+      requirementId: requirement.id,
+      body: "Is the lifetime one day?",
+      toUserId: po.id,
+    });
+    expect((await listNotifications(po.id)).items[0]).toMatchObject({ kind: "QUESTION_ASKED" });
+
+    const followUp = await replyToPoQuestion(question.id, as(otherAdmin), "Or one week?");
+    expect(followUp.status).toBe("waiting");
+    expect(followUp.replies[0]!.author.isPo).toBe(false);
+
+    const answered = await replyToPoQuestion(question.id, as(po), "One day.");
+    expect(answered.status).toBe("answered");
+    expect((await listNotifications(otherAdmin.id)).items[0]).toMatchObject({ kind: "QUESTION_ANSWERED" });
+  });
+
+  it("on a case: goes to the project's PO, who answers; the asker cannot answer it", async () => {
+    const { project, testCase, po, otherAdmin } = await setUp();
+    await prisma.project.update({ where: { id: project.id }, data: { productOwnerId: po.id } });
+    const question = await postComment(testCase.id, as(otherAdmin), { body: "Which roles may sign in?", question: true });
+    expect(question.kind).toBe("QUESTION");
+    expect((await listNotifications(po.id)).items[0]).toMatchObject({ kind: "QUESTION_ASKED" });
+    expect((await listNotifications(otherAdmin.id)).unread).toBe(0);
+
+    await expect(answerQuestion(question.id, as(otherAdmin), "Admins only.")).rejects.toThrow(/You asked this question/);
+    // Replying to their own question follows up rather than answering it.
+    const followUp = await postComment(testCase.id, as(otherAdmin), { body: "And QA?", replyToId: question.id });
+    expect(followUp.kind).toBe("COMMENT");
+
+    const answer = await postComment(testCase.id, as(po), { body: "Admins and QA.", replyToId: question.id });
+    expect(answer.kind).toBe("ANSWER");
+  });
+
+  it("is refused when there is no other admin to ask", async () => {
+    const { project, testCase, po, otherAdmin } = await setUp();
+    await prisma.user.update({ where: { id: otherAdmin.id }, data: { isActive: false } });
+    await expect(postComment(testCase.id, as(po), { body: "Anyone?", question: true })).rejects.toThrow(/no other admin/);
+    await expect(askPoQuestion(project.id, as(po), { requirementId: (await setUpRequirement(project.id)).id, body: "?" })).rejects.toThrow(/no other admin/);
+  });
+});
+
+/** Another requirement in the project. */
+async function setUpRequirement(projectId: string) {
+  const doc = await prisma.requirementDoc.findFirstOrThrow({ where: { projectId } });
+  return prisma.requirement.create({ data: { projectId, docId: doc.id, code: "GET /me", title: "Me" } });
+}
+
 describe("putting a PO answer into the case", () => {
   it("asks once the PO answers, and updates the case's text", async () => {
     const { qa, testCase, po } = await setUp();

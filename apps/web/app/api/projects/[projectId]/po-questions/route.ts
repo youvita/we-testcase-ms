@@ -15,10 +15,10 @@ export const GET = route<Ctx>({}, async (_request, { params, user }) => {
 
 /**
  * Ask the PO — one admin, or every admin — about a requirement or a draft.
- * QA asks; admins are the POs who answer.
+ * QA asks, and so can an admin; another admin, the PO, answers.
  */
 export const POST = route<Ctx>(
-  { roles: [ROLES.QA] },
+  { roles: [ROLES.QA, ROLES.ADMIN] },
   async (request, { params, user }) => {
     const { projectId } = await params;
     await assertProjectAccess(projectId, user);

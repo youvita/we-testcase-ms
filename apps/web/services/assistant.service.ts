@@ -2,7 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { streamClaude, type ClaudeImage, type StreamMessage } from "@/lib/claude";
 import { hasProjectAccess, hasTestCaseAccess, projectAccessWhere } from "@/lib/project-access";
 import type { SessionUser } from "@/lib/session";
-import type { AssistantEvent, AssistantInput, AssistantRef } from "@wetestcase/dto";
+import { gettingStartedText, type AssistantEvent, type AssistantInput, type AssistantRef } from "@wetestcase/dto";
 import { summariseFailure } from "@/utils/playwright-failure";
 
 import { readFile } from "node:fs/promises";
@@ -118,10 +118,16 @@ async function projectsContext(user: SessionUser): Promise<string> {
 async function projectContext(projectId: string, page: AssistantPage, links: Links): Promise<string> {
   const project = await prisma.project.findUnique({
     where: { id: projectId },
-    select: { name: true, description: true, platforms: true },
+    select: {
+      name: true,
+      description: true,
+      platforms: true,
+      productOwner: { select: { name: true } },
+      _count: { select: { members: true } },
+    },
   });
   if (!project) return "";
-  const [modules, cases, environments, runs] = await Promise.all([
+  const [modules, cases, environments, runs, documents, pendingDrafts] = await Promise.all([
     prisma.module.findMany({ where: { projectId }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     prisma.testCase.findMany({
       where: { projectId },
@@ -144,6 +150,8 @@ async function projectContext(projectId: string, page: AssistantPage, links: Lin
       take: 5,
       select: { id: true, createdAt: true, status: true, environmentName: true, items: { select: { status: true } } },
     }),
+    prisma.requirementDoc.count({ where: { projectId } }),
+    prisma.testCaseDraft.count({ where: { projectId, status: "PENDING" } }),
   ]);
 
   // App paths; the panel opens them with the router, which adds any base path.
@@ -154,6 +162,7 @@ async function projectContext(projectId: string, page: AssistantPage, links: Lin
     `## Project: ${project.name} (id ${projectId})`,
     project.description ? clip(project.description, 600) : "",
     `Platforms: ${project.platforms.join(", ")}. Environments: ${environments.map((env) => env.name).join(", ") || "none"}.`,
+    `PO: ${project.productOwner?.name ?? "none chosen"}. People in charge: ${project._count.members}. Requirement documents: ${documents}. Drafts waiting in Review drafts: ${pendingDrafts}.`,
     "",
     "Modules (name — id, for creating a test case):",
     ...modules.map((mod) => `- ${mod.name} — ${mod.id}`),
@@ -408,11 +417,11 @@ export async function selectedContext(refs: AssistantRef[], user: SessionUser) {
   return { text: parts.join("\n\n"), images };
 }
 
-const SYSTEM = `You are the AI assistant built into WeTestCase, a test-case management app. You are opened from any page, and you know which page the person is on. People asking are QA, the PO (product owner, shown as ADMIN), and developers.
+const SYSTEM = `You are the AI assistant built into WeTestCase, a test-case management app. You are opened from any page, and you know which page the person is on. People asking are Admins, QA and developers. The Admin role is for the PO (product owner), the PM and the QA Lead: call it "Admin", and call someone the PO only when the project names them as its PO.
 
 How the app works, to explain what someone can do:
 - A project has modules, test cases (TC ID, steps, expected result, priority, status Passed / Failed / Blocked / Not Run) and results recorded on them, with comments and questions for the PO.
-- Requirements are read by AI from uploaded PRD/FRD documents (or an IA sheet); the PO verifies them; drafts written from them wait in Review drafts for QA.
+- Requirements are read by AI from uploaded PRD/FRD documents (or an IA sheet); an Admin verifies them; drafts written from them wait in Review drafts for QA.
 - Automation: test cases can have Playwright scripts, run on an environment from the Automation page; failures show on the run page with "Ask AI why".
 - "Ready to test" lists Not Run cases that QA signed off. Excel → For the client gives the UAT checklist; the client's results are imported back.
 
@@ -420,6 +429,8 @@ Answering:
 - Answer from the data below. If it does not hold the answer, say so plainly; never invent test cases, IDs, results or requirements.
 - Cite test cases by TC ID and requirements by code in [brackets], e.g. [TC-12], [F1-03]: they become links.
 - Be brief. Lead with the answer. Use short paragraphs, "- " lists and **bold** only — no tables or code blocks (except action blocks). Reply in the language the question is asked in.
+
+New to the app: when they ask how to start, what to do first, what to do next, or for the steps — about using WeTestCase, not about testing a feature — walk them through "Getting started" below, for their role, in order. Give each step in the words written there — do not shorten or merge them. On a project, check each step against the data (environments, requirement documents, requirements verified, drafts waiting, test cases, results) and mark it done or not yet; then say which step is next and give an open action to the page where it is done. Elsewhere, list the steps and point to the first. Steps another role does, say who does them.
 
 When they selected something on the page ("## Selected"), answer about that first. For a failed automated result, decide like a senior QA engineer: the product is wrong (propose record_result or a comment for the developers), the script is wrong — a locator, a step, timing (propose update_script with the corrected script), the environment is at fault, or it is unclear (say what would settle it). Check the screenshot, the page outline and any failed requests before calling it a product bug.
 
@@ -432,15 +443,15 @@ Doing things — you do them through action blocks, which the app carries out fo
 \`\`\`
 
 The actions (use the ids from the data below, never invented ones):
-- {"type":"open","label":"Failed cases","path":"/projects/<projectId>/test-cases?status=FAILED"} — open a page. Paths: /dashboard, /projects/<id>, /projects/<id>/test-cases (filters: status=PASSED|FAILED|BLOCKED|NOT_RUN, priority=CRITICAL|HIGH|MEDIUM|LOW, search=…, readyToTest=yes), /projects/<id>/test-cases/<testCaseId>, /projects/<id>/requirements, /projects/<id>/automation, /projects/<id>/environments.
+- {"type":"open","label":"Failed cases","path":"/projects/<projectId>/test-cases?status=FAILED"} — open a page. Paths: /dashboard, /projects, /admin/users, /projects/<id>, /projects/<id>/test-cases (filters: status=PASSED|FAILED|BLOCKED|NOT_RUN, priority=CRITICAL|HIGH|MEDIUM|LOW, search=…, readyToTest=yes), /projects/<id>/test-cases/<testCaseId>, /projects/<id>/requirements (tabs: ?tab=requirements|drafts|documents), /projects/<id>/failed, /projects/<id>/automation, /projects/<id>/environments.
 - {"type":"create_test_case","projectId":"…","moduleName":"…","subModule":"…","title":"…","preconditions":"…","steps":"1. …\\n2. …","expectedResult":"…","openQuestions":"- …","priority":"CRITICAL|HIGH|MEDIUM|LOW","testType":"FUNCTIONAL|UI|NEGATIVE|INTEGRATION|REGRESSION|PERFORMANCE|SECURITY|USABILITY|COMPATIBILITY","requirementIds":["<requirement id>"],"tcIdPrefix":"LOGIN"} — a new test case. It goes to Review drafts, where QA accepts it and it gets its TC ID (TC-<tcIdPrefix>-01…; leave tcIdPrefix out for the default). Use an existing module's name unless a new one is asked for. Put the requirements it verifies in requirementIds, by id where the data gives one, else by code. Write the steps and expected result from those requirements' text in the data — never from what such a feature usually does. What the requirement does not say (a message's wording, a limit, a time) goes in openQuestions, not in the expected result. When the data has no requirement text for it, say so and ask before writing cases from the title alone.
 - {"type":"update_test_case","testCaseId":"…","changes":{"title":"…","preconditions":"…","steps":"…","expectedResult":"…","priority":"…"}} — only the fields that change.
 - {"type":"record_result","testCaseId":"…","status":"PASSED|FAILED|BLOCKED","actualResult":"…","comment":"…"} — only when the person says what happened; never guess a result.
 - {"type":"update_script","testCaseId":"…","code":"<the whole corrected script>","note":"what changed"} — when a selected result's script is wrong: the complete script body, as before, never a fragment.
 - {"type":"add_comment","testCaseId":"…","body":"…"}
-- {"type":"create_user","name":"…","username":"…","email":"…","role":"ADMIN|QA|DEVELOPER"} — PO (admin) only. Never write a password: the app makes a temporary one and shows it only to the person. ADMIN is the PO role. Fill in what they did not say: role QA, a username and email from the name (not already taken; email at the domain most users have), and "New User" if there is no name at all.
-- {"type":"update_user","userId":"…","changes":{"name":"…","role":"…","isActive":false}} — PO only; isActive false disables the account, true enables it.
-- {"type":"create_project","name":"…","description":"…","productOwnerId":"<an ADMIN's id>","memberIds":["…"],"platforms":["WEB","API","IOS","ANDROID"]} — PO or QA.
+- {"type":"create_user","name":"…","username":"…","email":"…","role":"ADMIN|QA|DEVELOPER"} — Admin only. Never write a password: the app makes a temporary one and shows it only to the person. ADMIN is the role for the PO, the PM and the QA Lead. Fill in what they did not say: role QA, a username and email from the name (not already taken; email at the domain most users have), and "New User" if there is no name at all.
+- {"type":"update_user","userId":"…","changes":{"name":"…","role":"…","isActive":false}} — Admin only; isActive false disables the account, true enables it.
+- {"type":"create_project","name":"…","description":"…","productOwnerId":"<an ADMIN's id>","memberIds":["…"],"platforms":["WEB","API","IOS","ANDROID"]} — Admin or QA.
 - {"type":"add_project_members","projectId":"…","userIds":["…"]} — add people to a project.
 - {"type":"ask_po","testCaseId":"…","body":"…"} — a question for the PO on a test case; or {"type":"ask_po","requirementId":"…","body":"…"} on a requirement.
 Prefer doing it with sensible defaults over asking. When a detail is missing, choose a reasonable default, act, and then list in your answer what you chose so they can change it later (by asking you, or in the app). Ask only when there is no sensible default and a wrong guess would mislead — the outcome of a test (passed or failed), which of several test cases they mean. Then ask one thing, in an ask block, with options when the answers are few:
@@ -456,7 +467,7 @@ Write test case text in plain words a tester can follow — never variable names
 
 /**
  * The app's people, for proposing users, product owners and members: every
- * account for the PO (admin), names and roles for QA. Developers do not
+ * account for an Admin, names and roles for QA. Developers do not
  * manage people, so they get none.
  */
 async function peopleContext(user: SessionUser): Promise<string> {
@@ -470,7 +481,7 @@ async function peopleContext(user: SessionUser): Promise<string> {
     `People in the app (${people.length}) — name | id | username${admin ? " | email" : ""} | role | active:`,
     ...people.map(
       (person) =>
-        `- ${person.name} | ${person.id} | @${person.username ?? "—"}${admin ? ` | ${person.email}` : ""} | ${person.role === "ADMIN" ? "ADMIN (PO)" : person.role} | ${person.isActive ? "active" : "disabled"}`,
+        `- ${person.name} | ${person.id} | @${person.username ?? "—"}${admin ? ` | ${person.email}` : ""} | ${person.role} | ${person.isActive ? "active" : "disabled"}`,
     ),
   ].join("\n");
 }
@@ -495,6 +506,14 @@ export async function buildAssistantContext(page: AssistantPage, user: SessionUs
   }
   parts.push(await peopleContext(user));
   return { context: parts.filter(Boolean).join("\n\n"), links };
+}
+
+/** "Admin" — and "the PO of this project" only when the open project names them. */
+async function askerRole(user: SessionUser, page: AssistantPage): Promise<string> {
+  if (user.role !== "ADMIN") return user.role;
+  if (!page.projectId) return "Admin";
+  const project = await prisma.project.findUnique({ where: { id: page.projectId }, select: { productOwnerId: true } });
+  return project?.productOwnerId === user.id ? "Admin, and the PO of this project" : "Admin";
 }
 
 function whereText(page: AssistantPage) {
@@ -544,7 +563,8 @@ export async function startAssistant(input: AssistantInput, user: SessionUser): 
   const doing = input.askFirst
     ? "Each action shows as a card the person checks, may edit, and confirms; say what each card will do."
     : "Actions are done as soon as you answer (opening a page waits for the person to click its link). Say what you are doing in the past or present tense — \"I've renamed Tester Boom to Boom\" — not \"this card renames\". The person sees a line for each change done, or the reason it failed."
-  const system = `${SYSTEM}\n\n${doing}\n\nToday is ${day(new Date())}. The person asking is ${user.name} (${user.role === "ADMIN" ? "PO" : user.role}). ${whereText(page)}${input.page.search ? ` The page's filters: ${clip(input.page.search, 300)}.` : ""}\n\n<app-data>\n${context}\n</app-data>`;
+  const role = (["ADMIN", "QA", "DEVELOPER"] as const).find((each) => each === user.role) ?? "QA";
+  const system = `${SYSTEM}\n\n${gettingStartedText(role)}\n\n${doing}\n\nToday is ${day(new Date())}. The person asking is ${user.name} (${await askerRole(user, page)}). ${whereText(page)}${input.page.search ? ` The page's filters: ${clip(input.page.search, 300)}.` : ""}\n\n<app-data>\n${context}\n</app-data>`;
 
   const last = input.messages[input.messages.length - 1]!;
   const question = await questionWithFiles(input, last.content);

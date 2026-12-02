@@ -89,7 +89,7 @@ describe("Ask AI's view of the app", () => {
     const forAdmin = (await buildAssistantContext(page, asSession(admin))).context;
     expect(forAdmin).toContain(`${qa.name} | ${qa.id}`);
     expect(forAdmin).toContain(qa.email);
-    expect(forAdmin).toContain("ADMIN (PO)");
+    expect(forAdmin).toContain(`| ADMIN | active`);
 
     const forQa = (await buildAssistantContext(page, asSession(qa))).context;
     expect(forQa).toContain(`${admin.name} | ${admin.id}`);

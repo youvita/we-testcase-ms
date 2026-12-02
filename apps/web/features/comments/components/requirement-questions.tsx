@@ -57,6 +57,8 @@ export function RequirementQuestionItem({
   const resolved = question.status === "resolved";
   const canReply = (po.canAsk || po.canAnswer) && !resolved;
   const canSettle = po.canAnswer || question.asker.id === po.currentUserId;
+  // An admin answers — but not the admin who asked: they follow up.
+  const answering = po.canAnswer && question.asker.id !== po.currentUserId;
 
   async function reply() {
     if (!draft.trim() || busy) return;
@@ -95,7 +97,7 @@ export function RequirementQuestionItem({
             {resolved && question.resolvedBy && ` by ${question.resolvedBy.name}`}
           </p>
           {canReply && !replying && question.replies.length === 0 && (
-            <ReplyButton onClick={() => setReplying(true)} answer={po.canAnswer} />
+            <ReplyButton onClick={() => setReplying(true)} answer={answering} />
           )}
         </div>
       </li>
@@ -140,7 +142,7 @@ export function RequirementQuestionItem({
             onCancel={() => setReplying(false)}
             sending={busy === "reply"}
             replyTo={(question.replies.at(-1)?.author ?? question.asker).name}
-            ariaLabel={po.canAnswer ? "Answer the question" : "Follow up on the question"}
+            ariaLabel={answering ? "Answer the question" : "Follow up on the question"}
           />
         </li>
       )}

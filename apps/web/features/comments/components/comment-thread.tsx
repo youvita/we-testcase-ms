@@ -301,7 +301,7 @@ export function CommentThread({
             note={openQuestions.note}
             canEdit={openQuestions.canEdit}
             forPo={canAnswer}
-            onAsk={canComment && !canAnswer ? askOpenQuestions : undefined}
+            onAsk={canComment && (askOn || !canAnswer) ? askOpenQuestions : undefined}
           />
         )}
         {total === 0 ? (
@@ -446,11 +446,11 @@ export function CommentThread({
                         {comment.settledChangedCase ? "Answer added to the case" : "No change to the case"}
                       </p>
                     )}
-                    {!withdrawn && !isEditing && (canComment || (question && canAnswer)) && answering !== comment.id && (
+                    {!withdrawn && !isEditing && (canComment || (question && canAnswer && !mine)) && answering !== comment.id && (
                       <Button
-                        variant={question && canAnswer ? "outline" : "ghost"}
+                        variant={question && canAnswer && !mine ? "outline" : "ghost"}
                         size="sm"
-                        className={cn("mt-1 h-7", !(question && canAnswer) && "-ml-2 px-2 text-muted-foreground")}
+                        className={cn("mt-1 h-7", !(question && canAnswer && !mine) && "-ml-2 px-2 text-muted-foreground")}
                         onClick={() => {
                           setAnswering(comment.id);
                           setAnswer("");
@@ -458,7 +458,7 @@ export function CommentThread({
                         }}
                       >
                         <CornerDownRight className="mr-1.5 size-3.5" />
-                        {question && canAnswer ? "Answer" : "Reply"}
+                        {question && canAnswer && !mine ? "Answer" : "Reply"}
                       </Button>
                     )}
                   </div>
@@ -509,7 +509,7 @@ export function CommentThread({
                       onFilesChange={setAnswerFiles}
                       replyTo={comment.author.name}
                       people={others}
-                      ariaLabel={question && canAnswer ? "Write the answer" : "Write a reply"}
+                      ariaLabel={question && canAnswer && !mine ? "Write the answer" : "Write a reply"}
                     />
                   </li>
                 )}

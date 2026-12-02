@@ -86,17 +86,23 @@ function readPath(pathname: string) {
 
 const SUGGESTIONS: Record<string, string[]> = {
   dashboard: [
+    "I'm new here — how do I get started, step by step?",
     "Which of my projects needs attention first, and why?",
     "Summarise testing progress across my projects.",
     "How do I send the UAT checklist to a client?",
   ],
-  projects: ["Which project has the most failed test cases?", "Create a new project"],
+  projects: [
+    "I'm new here — how do I get started, step by step?",
+    "Which project has the most failed test cases?",
+    "Create a new project",
+  ],
   users: [
     "Create a new user",
     "Who has not been added to any project?",
     "Disable the account of someone who left.",
   ],
   project: [
+    "What's the next step for this project?",
     "What is the state of testing in this project?",
     "Which high-priority cases have failed?",
     "What should I test next?",
