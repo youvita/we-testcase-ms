@@ -323,7 +323,13 @@ export async function copyToProject(
       const fresh = plan.writes.filter((w) => !w.existing);
       const created = fresh.length
         ? await tx.testCase.createManyAndReturn({
-            data: fresh.map((w) => ({ projectId: targetProjectId, tcId: w.source.tcId, ...fields(w.source) })),
+            data: fresh.map((w) => ({
+              projectId: targetProjectId,
+              tcId: w.source.tcId,
+              ...fields(w.source),
+              origin: "COPY" as const,
+              createdById: userId,
+            })),
             select: { id: true, tcId: true },
           })
         : [];

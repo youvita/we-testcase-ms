@@ -39,7 +39,7 @@ export const POST = route<Ctx>(
     const { projectId } = await params;
     await assertProjectAccess(projectId, user);
     const body = testCaseSchema.parse(await readJson(request));
-    return ok(await createTestCase(projectId, body), 201);
+    return ok(await createTestCase(projectId, body, user.id), 201);
   },
 );
 

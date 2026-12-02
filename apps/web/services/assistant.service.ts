@@ -36,6 +36,8 @@ const day = (date: Date | null | undefined) => (date ? date.toISOString().slice(
 const CASE_INDEX_LIMIT = 800;
 /** Requirements listed when not on the Requirements page. */
 const REQUIREMENT_INDEX_LIMIT = 400;
+/** Requirements' text goes in with them up to this size; past it, titles only. */
+const REQUIREMENT_TEXT_CHARS = 60_000;
 
 /** Where the person is, read from the page's path. */
 export type AssistantPage = {
@@ -179,7 +181,16 @@ async function projectContext(projectId: string, page: AssistantPage, links: Lin
   const requirements = await prisma.requirement.findMany({
     where: { projectId, status: "ACTIVE" },
     orderBy: [{ docId: "asc" }, { position: "asc" }],
-    select: { id: true, code: true, title: true, verifiedAt: true, _count: { select: { testCases: true } } },
+    select: {
+      id: true,
+      code: true,
+      title: true,
+      description: true,
+      acceptanceCriteria: true,
+      openQuestions: true,
+      verifiedAt: true,
+      _count: { select: { testCases: true } },
+    },
   });
   for (const requirement of requirements) {
     links[requirement.code] ??= `${base}/requirements?tab=requirements&focus=${requirement.id}`;
@@ -187,15 +198,28 @@ async function projectContext(projectId: string, page: AssistantPage, links: Lin
   if (page.section === "requirements") {
     out.push("", await buildChatContext(projectId));
   } else if (requirements.length) {
+    const shown = requirements.slice(0, REQUIREMENT_INDEX_LIMIT);
+    const index = shown.map(
+      (req) =>
+        `- ${req.code} | ${req.id} | ${clip(req.title, 120)} | ${req.verifiedAt ? "verified" : "not verified"} | ${req._count.testCases}`,
+    );
+    // Their text too when it fits, so test cases written here come from what
+    // the requirement says rather than from the title alone.
+    const withText = shown.map((req, i) =>
+      [
+        index[i],
+        req.description ? `    Description: ${clip(req.description, 1500)}` : "",
+        req.acceptanceCriteria ? `    Acceptance criteria: ${clip(req.acceptanceCriteria, 1500)}` : "",
+        req.openQuestions?.trim() ? `    Open questions: ${clip(req.openQuestions, 600)}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    );
+    const full = withText.join("\n").length <= REQUIREMENT_TEXT_CHARS;
     out.push(
       "",
-      `Requirements (${requirements.length}) — code | id | title | verified | test cases${requirements.length > REQUIREMENT_INDEX_LIMIT ? ` (first ${REQUIREMENT_INDEX_LIMIT})` : ""}:`,
-      ...requirements
-        .slice(0, REQUIREMENT_INDEX_LIMIT)
-        .map(
-          (req) =>
-            `- ${req.code} | ${req.id} | ${clip(req.title, 120)} | ${req.verifiedAt ? "verified" : "not verified"} | ${req._count.testCases}`,
-        ),
+      `Requirements (${requirements.length}) — code | id | title | verified | test cases${requirements.length > REQUIREMENT_INDEX_LIMIT ? ` (first ${REQUIREMENT_INDEX_LIMIT})` : ""}${full ? ", each with its text" : " (titles only: the text is too long to include here — it is on the Requirements page)"}:`,
+      ...(full ? withText : index),
     );
   }
   return out.filter((line) => line !== "").join("\n").replace(/\n(?=## |Modules|Test cases|Recent|Requirements)/g, "\n\n");
@@ -409,7 +433,7 @@ Doing things — you do them through action blocks, which the app carries out fo
 
 The actions (use the ids from the data below, never invented ones):
 - {"type":"open","label":"Failed cases","path":"/projects/<projectId>/test-cases?status=FAILED"} — open a page. Paths: /dashboard, /projects/<id>, /projects/<id>/test-cases (filters: status=PASSED|FAILED|BLOCKED|NOT_RUN, priority=CRITICAL|HIGH|MEDIUM|LOW, search=…, readyToTest=yes), /projects/<id>/test-cases/<testCaseId>, /projects/<id>/requirements, /projects/<id>/automation, /projects/<id>/environments.
-- {"type":"create_test_case","projectId":"…","moduleId":"…","tcId":"TC-…","title":"…","preconditions":"…","steps":"1. …\\n2. …","expectedResult":"…","priority":"CRITICAL|HIGH|MEDIUM|LOW","testType":"FUNCTIONAL|UI|NEGATIVE|INTEGRATION|REGRESSION|PERFORMANCE|SECURITY|USABILITY|COMPATIBILITY"} — pick a TC ID not already used, following the project's pattern.
+- {"type":"create_test_case","projectId":"…","moduleName":"…","subModule":"…","title":"…","preconditions":"…","steps":"1. …\\n2. …","expectedResult":"…","openQuestions":"- …","priority":"CRITICAL|HIGH|MEDIUM|LOW","testType":"FUNCTIONAL|UI|NEGATIVE|INTEGRATION|REGRESSION|PERFORMANCE|SECURITY|USABILITY|COMPATIBILITY","requirementIds":["<requirement id>"],"tcIdPrefix":"LOGIN"} — a new test case. It goes to Review drafts, where QA accepts it and it gets its TC ID (TC-<tcIdPrefix>-01…; leave tcIdPrefix out for the default). Use an existing module's name unless a new one is asked for. Put the requirements it verifies in requirementIds, by id where the data gives one, else by code. Write the steps and expected result from those requirements' text in the data — never from what such a feature usually does. What the requirement does not say (a message's wording, a limit, a time) goes in openQuestions, not in the expected result. When the data has no requirement text for it, say so and ask before writing cases from the title alone.
 - {"type":"update_test_case","testCaseId":"…","changes":{"title":"…","preconditions":"…","steps":"…","expectedResult":"…","priority":"…"}} — only the fields that change.
 - {"type":"record_result","testCaseId":"…","status":"PASSED|FAILED|BLOCKED","actualResult":"…","comment":"…"} — only when the person says what happened; never guess a result.
 - {"type":"update_script","testCaseId":"…","code":"<the whole corrected script>","note":"what changed"} — when a selected result's script is wrong: the complete script body, as before, never a fragment.

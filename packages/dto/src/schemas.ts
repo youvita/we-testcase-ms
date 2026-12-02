@@ -573,6 +573,14 @@ export const testCaseDraftSchema = z.object({
 
 export type TestCaseDraftInput = z.input<typeof testCaseDraftSchema>;
 
+/** A draft Ask AI writes: it waits in Review drafts like the AI's other drafts. */
+export const newTestCaseDraftSchema = testCaseDraftSchema.extend({
+  /** The requirements it verifies; on accept it is linked to them. */
+  requirementIds: z.array(z.string().min(1)).max(20).default([]),
+});
+
+export type NewTestCaseDraftInput = z.input<typeof newTestCaseDraftSchema>;
+
 /** One TC ID prefix for several drafts — a module's, say. Blank: the default. */
 export const draftPrefixSchema = z.object({
   ids: z.array(z.string().min(1)).min(1).max(500),
@@ -875,8 +883,10 @@ export const testCaseQuerySchema = z.object({
   fixStatus: z.enum(["NONE", ...FIX_STATUSES]).optional(),
   platform: platformSchema.optional(),
   automated: z.enum(["yes", "no"]).optional(),
-  /** Where the case came from: AI drafts from requirements, exploring the app, or neither. */
+  /** How the case was made (see TEST_CASE_SOURCES). */
   source: z.enum(TEST_CASE_SOURCES).optional(),
+  /** Only cases this person made. The list page passes the viewer's id for "Me". */
+  createdById: z.string().min(1).optional(),
   /** "yes": a requirement it verifies changed since — the case may need updating. */
   requirementChanged: z.enum(["yes"]).optional(),
   /** "yes": approved by the QA Lead and not run yet — the cases ready for PMs to test. */
@@ -990,16 +1000,20 @@ export const assistantActionSchema = z
     path: z.string().trim().regex(/^\/(dashboard|projects)(\/|$|\?)/, "Only app pages"),
   }),
   z.object({
+    // Written as a draft: it becomes a test case when QA accepts it in Review drafts.
     type: z.literal("create_test_case"),
     projectId: z.string().min(1),
-    moduleId: z.string().min(1),
-    tcId: z.string().trim().min(1).max(60),
+    moduleName: z.string().trim().min(1).max(120),
+    subModule: actionText(120),
     title: z.string().trim().min(3).max(500),
     preconditions: actionText(4000),
     steps: actionText(8000),
     expectedResult: actionText(4000),
+    openQuestions: actionText(4000),
     priority: prioritySchema.optional(),
     testType: testTypeSchema.optional(),
+    requirementIds: z.array(z.string().min(1)).max(20).optional(),
+    tcIdPrefix: z.string().trim().max(60).optional(),
   }),
   z.object({
     type: z.literal("update_test_case"),

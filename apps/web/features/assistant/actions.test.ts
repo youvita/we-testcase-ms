@@ -44,6 +44,20 @@ group("reading Ask AI's answer", () => {
     );
   });
 
+  it("sends a new test case to Review drafts, naming the requirements it verifies", () => {
+    const action = {
+      type: "create_test_case" as const,
+      projectId: "p1",
+      moduleName: "Login",
+      title: "A wrong code is rejected",
+      requirementIds: ["r3", "F1-03"],
+    };
+    expect(describe(action, links)).toMatchObject({ title: "Draft a test case", confirm: "Send to Review drafts" });
+    expect(summarise(action, links)).toBe(
+      "Drafted a test case — Title: A wrong code is rejected · Module: Login · Verifies: F1-03, F1-03",
+    );
+  });
+
   it("lets every field be changed before confirming, and asks the person for a new user's password", () => {
     const action = { type: "create_user" as const, name: "Tester Boom", username: "tboom", email: "tboom@example.com", role: "QA" as const };
     const card = describe(action, {}, []);

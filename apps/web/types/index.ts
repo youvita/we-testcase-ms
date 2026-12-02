@@ -125,7 +125,7 @@ export type TestCaseListItem = Pick<
   script: { updatedAt: Date } | null;
   /** No script saved yet, but the AI has started one. */
   aiScriptStarted: boolean;
-  /** Where it came from: AI drafts from requirements, exploring, or neither. */
+  /** How it was made; "earlier" when made before that was recorded. */
   source: TestCaseSource;
   /** A requirement it verifies changed since; it may need updating. */
   requirementChanged: boolean;
@@ -160,6 +160,8 @@ export type TestCaseWithDetails = TestCase & {
   module: Pick<Module, "id" | "name">;
   /** Who signed it off for PMs; null while waiting, or for a case signed off before sign-off was recorded. */
   signedOffBy: Pick<User, "id" | "name"> | null;
+  /** Who made it; null for a case made before that was recorded. */
+  createdBy: Pick<User, "id" | "name"> | null;
   project: Pick<Project, "id" | "name" | "version" | "environment">;
   executions: ExecutionWithDetails[];
   fixStatusBy: Pick<User, "id" | "name"> | null;

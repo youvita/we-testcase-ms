@@ -301,6 +301,7 @@ ${p.outline.replace(/^URL: .*\nTitle: .*\n\n/, "").slice(0, OUTLINE_CHARS)}
         platform: "WEB" as const,
         site,
         requirementIds: [],
+        origin: "EXPLORE" as const,
       })),
     });
     result.drafted = cases.length;

@@ -1,3 +1,5 @@
+import type { TestCaseOrigin } from "@prisma/client";
+
 import { includingTrash, prisma, type Tx } from "@/lib/prisma";
 import { badRequest, notFound } from "@/lib/api";
 import { splitOpenQuestions } from "@/utils/open-questions";
@@ -5,6 +7,8 @@ import {
   defaultTcIdPrefix,
   normalizeTcIdPrefix,
   type DraftReviewInput,
+  type DraftSource,
+  type NewTestCaseDraftInput,
   type DraftReviewResult,
   type TestCaseDraftDto,
   type TestCaseDraftInput,
@@ -31,7 +35,10 @@ export async function listPendingDrafts(
       { subModule: { sort: "asc", nulls: "first" } },
       { createdAt: "asc" },
     ],
-    include: { job: { select: { id: true, kind: true, createdAt: true, input: true } } },
+    include: {
+      job: { select: { id: true, kind: true, createdAt: true, input: true } },
+      createdBy: { select: { name: true } },
+    },
   });
 
   const requirementIds = Array.from(new Set(drafts.flatMap((d) => d.requirementIds)));
@@ -42,11 +49,20 @@ export async function listPendingDrafts(
   const byId = new Map(requirements.map((req) => [req.id, req]));
 
   function sourceOf(draft: (typeof drafts)[number]): TestCaseDraftDto["source"] {
+    const kind = draftSource(draft);
+    if (kind === "assistant") {
+      return {
+        kind,
+        runId: null,
+        runAt: draft.createdAt.toISOString(),
+        detail: draft.createdBy ? `Ask AI, for ${draft.createdBy.name}` : "Ask AI",
+      };
+    }
     const docs = [...new Set(draft.requirementIds.flatMap((id) => byId.get(id)?.doc.title ?? []))];
-    const fromRequirements = draft.job?.kind === "GENERATE_TEST_CASES" || draft.requirementIds.length > 0;
+    const fromRequirements = kind === "requirements";
     const paths = (draft.job?.input as { paths?: unknown } | null)?.paths;
     return {
-      kind: fromRequirements ? "requirements" : "explore",
+      kind,
       runId: draft.job?.id ?? null,
       runAt: (draft.job?.createdAt ?? draft.createdAt).toISOString(),
       detail: fromRequirements
@@ -85,6 +101,71 @@ export async function listPendingDrafts(
     source: sourceOf(draft),
     createdAt: draft.createdAt.toISOString(),
   }));
+}
+
+/**
+ * What wrote a draft. Drafts from before this was recorded have no origin:
+ * generating (or citing a requirement) means requirements, else exploring.
+ */
+function draftSource(draft: {
+  origin: TestCaseOrigin | null;
+  requirementIds: string[];
+  job: { kind: string } | null;
+}): DraftSource {
+  if (draft.origin === "ASSISTANT") return "assistant";
+  if (draft.origin === "EXPLORE") return "explore";
+  if (draft.origin === "REQUIREMENTS") return "requirements";
+  return draft.job?.kind === "GENERATE_TEST_CASES" || draft.requirementIds.length > 0 ? "requirements" : "explore";
+}
+
+const ORIGIN_OF: Record<DraftSource, TestCaseOrigin> = {
+  assistant: "ASSISTANT",
+  explore: "EXPLORE",
+  requirements: "REQUIREMENTS",
+};
+
+/**
+ * A draft Ask AI wrote for this person. Like the AI's other drafts it waits in
+ * Review drafts; accepting it there makes the test case.
+ */
+export async function createAssistantDraft(
+  projectId: string,
+  createdById: string,
+  input: NewTestCaseDraftInput,
+): Promise<{ id: string }> {
+  const platform = await resolveProjectPlatform(projectId, input.platform);
+  // Only this project's requirements, by id or by code (the Requirements
+  // page shows Ask AI codes); anything else the model named is dropped.
+  const named = input.requirementIds ?? [];
+  const requirements = named.length
+    ? await prisma.requirement.findMany({
+        where: {
+          projectId,
+          OR: [{ id: { in: named } }, { code: { in: named }, status: "ACTIVE" }],
+        },
+        select: { id: true },
+      })
+    : [];
+  return prisma.testCaseDraft.create({
+    data: {
+      projectId,
+      origin: "ASSISTANT",
+      createdById,
+      moduleName: input.moduleName.trim(),
+      subModule: input.subModule ?? null,
+      title: input.title.trim(),
+      preconditions: input.preconditions ?? null,
+      steps: input.steps ?? null,
+      expectedResult: input.expectedResult ?? null,
+      openQuestions: input.openQuestions ?? null,
+      testType: input.testType ?? "FUNCTIONAL",
+      priority: input.priority ?? "MEDIUM",
+      platform,
+      requirementIds: [...new Set(requirements.map((req) => req.id))],
+      tcIdPrefix: normalizeTcIdPrefix(input.tcIdPrefix),
+    },
+    select: { id: true },
+  });
 }
 
 export async function updateDraft(draftId: string, input: TestCaseDraftInput) {
@@ -181,6 +262,7 @@ export async function reviewDrafts(
   const drafts = await prisma.testCaseDraft.findMany({
     where: { projectId, id: { in: input.ids }, status: "PENDING" },
     orderBy: { createdAt: "asc" },
+    include: { job: { select: { kind: true } } },
   });
   const skipped = input.ids.length - drafts.length;
 
@@ -293,6 +375,9 @@ export async function reviewDrafts(
             // Accepting is the QA Lead's sign-off.
             signedOffAt: new Date(),
             signedOffById: reviewerId,
+            // The AI wrote it; the person accepting it made it a test case.
+            origin: ORIGIN_OF[draftSource(draft)],
+            createdById: reviewerId,
             requirements: {
               create: linkedIds.map((requirementId) => ({ requirementId })),
             },

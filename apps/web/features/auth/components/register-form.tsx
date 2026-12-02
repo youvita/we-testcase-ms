@@ -127,6 +127,7 @@ export function RegisterForm() {
           <PasswordInput
             id="password"
             autoComplete="new-password"
+            placeholder="At least 8 characters"
             aria-invalid={Boolean(errors.password)}
             {...register("password")}
           />
@@ -140,6 +141,7 @@ export function RegisterForm() {
           <PasswordInput
             id="confirmPassword"
             autoComplete="new-password"
+            placeholder="Enter the password again"
             aria-invalid={Boolean(errors.confirmPassword)}
             {...register("confirmPassword")}
           />

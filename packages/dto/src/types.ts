@@ -11,7 +11,7 @@ import type {
   RequirementStatus,
   Role,
   RunItemStatus,
-  TestCaseSource,
+  DraftSource,
   TestRunPurpose,
   TestRunStatus,
   TestType,
@@ -302,7 +302,7 @@ export type TestCaseDraftDto = {
    * The AI run that wrote it. `runId` is null when that run is gone; `detail`
    * names what it read — the documents, or the pages explored.
    */
-  source: { kind: TestCaseSource; runId: string | null; runAt: string; detail: string };
+  source: { kind: DraftSource; runId: string | null; runAt: string; detail: string };
   createdAt: string;
 };
 

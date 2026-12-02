@@ -43,6 +43,7 @@ export const POST = route<Ctx>(
       projectId,
       { buffer: Buffer.from(await file.arrayBuffer()), fileName: file.name },
       mode,
+      user.id,
     );
 
     return ok(summary, 201);

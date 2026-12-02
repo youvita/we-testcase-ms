@@ -49,11 +49,14 @@ export function TestCaseFilters({
   modules,
   subModules,
   platforms,
+  viewerId,
 }: {
   modules: ModuleOption[];
   subModules: SubModuleOption[];
   /** The project's platforms. The filter is hidden when there is only one. */
   platforms: Platform[];
+  /** The person looking, for "Created by: Me". */
+  viewerId: string;
 }) {
   const { get, setParams, isPending } = useQueryParams({ rememberAs: LIST_QUERY_COOKIE });
 
@@ -77,12 +80,13 @@ export function TestCaseFilters({
   const platform = get("platform", "ALL");
   const automated = get("automated", "ALL");
   const source = get("source", "ALL");
+  const createdById = get("createdById", "ALL");
   const requirementChanged = get("requirementChanged", "ALL");
   const clientFeedback = get("clientFeedback", "ALL");
   // Quick filter: signed off and still Not Run — what PMs test with.
   const readyToTest = get("readyToTest") === "yes";
 
-  const moreActive = [platform, automated, source, requirementChanged, clientFeedback, testType, priority, fixStatus].filter(
+  const moreActive = [platform, automated, source, createdById, requirementChanged, clientFeedback, testType, priority, fixStatus].filter(
     (value) => value !== "ALL",
   ).length;
   const hasFilters =
@@ -247,6 +251,23 @@ export function TestCaseFilters({
             </div>
 
             <div className="space-y-1.5">
+              <Label htmlFor="filter-created-by">Created by</Label>
+              <Select value={createdById} onValueChange={(value) => setParams({ createdById: value })}>
+                <SelectTrigger id="filter-created-by">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ALL">Anyone</SelectItem>
+                  <SelectItem value={viewerId}>Me</SelectItem>
+                  {/* From a link someone else shared: their own "Me". */}
+                  {createdById !== "ALL" && createdById !== viewerId && (
+                    <SelectItem value={createdById}>Someone else</SelectItem>
+                  )}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
               <Label htmlFor="filter-requirement-changed">Requirements</Label>
               <Select
                 value={requirementChanged}
@@ -365,6 +386,7 @@ export function TestCaseFilters({
               platform: null,
               automated: null,
               source: null,
+              createdById: null,
               requirementChanged: null,
               clientFeedback: null,
               readyToTest: null,
