@@ -5,10 +5,12 @@ import { useRouter } from "next/navigation";
 import {
   Check,
   ChevronDown,
+  Braces,
   ChevronRight,
   Download,
   Eye,
   FilePlus2,
+  FileSpreadsheet,
   FileText,
   Folder,
   FolderInput,
@@ -81,6 +83,16 @@ import { StoryboardDialog } from "./storyboard-dialog";
 const ACCEPT = ".pdf,.docx,.md,.markdown,.txt,.html,.htm,.json,.yaml,.yml,.xlsx,.xls,.csv";
 /** Swagger / OpenAPI specs and Postman collections come as JSON or YAML. */
 const isSpecFile = (name: string) => /\.(json|ya?ml)$/i.test(name);
+
+/** What to know about the file just chosen, by its type; nothing for most. */
+function fileHint(name: string): string | null {
+  if (isSpecFile(name))
+    return "Each endpoint becomes its own section with its fields, responses and checks — reading it gives one requirement per endpoint. Variable values and credentials are not copied.";
+  if (/\.xlsx$/i.test(name))
+    return "Save the sheet in Excel before uploading: formula cells such as the IA template's Item IDs are read as Excel last saved them.";
+  if (/\.pdf$/i.test(name)) return "A scanned PDF has no text to read; if nothing is found, export the original document instead.";
+  return null;
+}
 
 const FOLDER_HELP =
   "Keeps one feature's documents together, e.g. its PRD, FRD and IA sheet under \"Billing\". The Documents and Requirements lists are grouped by folder. Leave it empty if you don't need it.";
@@ -700,19 +712,12 @@ function UploadDialog({
                     <Upload className="size-5" />
                     <span className="font-medium text-foreground">Choose a file</span>
                     <span className="text-xs">
-                      PDF, Word (.docx), Excel (.xlsx, .csv), Markdown, text, HTML, or a Swagger / OpenAPI
-                      spec or Postman collection (.json, .yaml) — up to 20 MB
+                      PDF, Word, Excel, CSV, Markdown, text, HTML, Swagger / OpenAPI or Postman — up to 20 MB
                     </span>
                   </>
                 )}
               </button>
-              <p className="text-xs text-muted-foreground">
-                {file && isSpecFile(file.name)
-                  ? "Each endpoint becomes its own section with its fields, responses and checks — reading it gives one requirement per endpoint. Variable values and credentials are not copied."
-                  : file && /\.xlsx$/i.test(file.name)
-                    ? "Save the sheet in Excel before uploading: formula cells such as the IA template's Item IDs are read as Excel last saved them."
-                    : "Scanned PDFs have no text to read; export the original document instead."}
-              </p>
+              {file && fileHint(file.name) && <p className="text-xs text-muted-foreground">{fileHint(file.name)}</p>}
               {mode === "file" && versionDiffers(sheetVersion, projectVersion) && (
                 <label className="flex items-start gap-2.5 rounded-md border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200">
                   <Checkbox
@@ -730,20 +735,33 @@ function UploadDialog({
                   </span>
                 </label>
               )}
-              {!newVersionOf && (
-                <p className="text-xs text-muted-foreground">
-                  No PRD or FRD?{" "}
-                  <a
-                    // Filled in with the project's name and version.
-                    href={withBasePath(`/api/projects/${projectId}/ia-template`)}
-                    download
-                    className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-2"
-                  >
-                    <Download className="size-3" />
-                    Download the IA template (.xlsx)
-                  </a>{" "}
-                  — one sheet instead of both: the PM fills it in, and you upload it here.
-                </p>
+              {!newVersionOf && !file && (
+                <div className="space-y-2.5 rounded-md border bg-muted/40 px-3 py-2.5 text-xs text-muted-foreground">
+                  <p className="font-medium text-foreground">Not sure what to upload?</p>
+                  <div className="flex items-start gap-2">
+                    <FileSpreadsheet className="mt-px size-4 shrink-0" />
+                    <p>
+                      <span className="text-foreground">No PRD or FRD:</span>{" "}
+                      <a
+                        // Filled in with the project's name and version.
+                        href={withBasePath(`/api/projects/${projectId}/ia-template`)}
+                        download
+                        className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-2"
+                      >
+                        <Download className="size-3" />
+                        download the IA template
+                      </a>
+                      . The PM fills it in, and you upload it here.
+                    </p>
+                  </div>
+                  <div className="flex items-start gap-2">
+                    <Braces className="mt-px size-4 shrink-0" />
+                    <p>
+                      <span className="text-foreground">Testing an API:</span> upload its Swagger / OpenAPI file or
+                      Postman collection. Each endpoint becomes a requirement.
+                    </p>
+                  </div>
+                </div>
               )}
             </TabsContent>
 
