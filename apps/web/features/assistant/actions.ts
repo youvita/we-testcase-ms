@@ -202,6 +202,19 @@ export function describe(action: AssistantAction, links: Record<string, string>,
         fields: changed(Object.keys(labels), action.changes).map((key) => labels[key]!),
       };
     }
+    case "update_requirement": {
+      const labels: Record<string, Field> = {
+        title: { key: "changes.title", label: "Title", kind: "text", required: true },
+        description: { key: "changes.description", label: "Description", kind: "textarea" },
+        acceptanceCriteria: { key: "changes.acceptanceCriteria", label: "Acceptance criteria", kind: "textarea" },
+        openQuestions: { key: "changes.openQuestions", label: "Open questions", kind: "textarea" },
+      };
+      return {
+        title: `Edit ${labelFor(action.requirementId, links) ?? "the requirement"}`,
+        confirm: "Save changes",
+        fields: changed(Object.keys(labels), action.changes).map((key) => labels[key]!),
+      };
+    }
     case "update_script":
       return {
         title: `Save the fixed script to ${tc(action.testCaseId)}`,
@@ -373,6 +386,14 @@ type CaseForEdit = {
   platform: string;
   site: string | null;
 };
+type RequirementForEdit = {
+  code: string;
+  title: string;
+  description: string | null;
+  acceptanceCriteria: string | null;
+  openQuestions: string | null;
+  section: string | null;
+};
 type ProjectForEdit = {
   name: string;
   description: string | null;
@@ -425,6 +446,21 @@ export async function runAction(
         ...action.changes,
       });
       return { done: "Saved" };
+    }
+    case "update_requirement": {
+      // The route takes the whole requirement: what it has now, with the changes.
+      // New text takes its Verified mark off, for the PO to check again.
+      const current = await api.get<RequirementForEdit>(`/api/requirements/${action.requirementId}`);
+      await api.patch(`/api/requirements/${action.requirementId}`, {
+        code: current.code,
+        title: current.title,
+        description: current.description ?? "",
+        acceptanceCriteria: current.acceptanceCriteria ?? "",
+        openQuestions: current.openQuestions ?? "",
+        section: current.section ?? "",
+        ...action.changes,
+      });
+      return { done: "Saved", path: projectId ? `/projects/${projectId}/requirements?tab=requirements&focus=${action.requirementId}` : undefined };
     }
     case "update_script":
       // Saved as a draft: it counts once a run of it passes.

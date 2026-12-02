@@ -155,7 +155,7 @@ function render(snapshot: Snapshot, full: boolean): string {
           : "NOT verified",
         req.change && req.change !== "UNCHANGED" ? `latest reading: ${req.change}` : null,
       ].filter(Boolean);
-      out.push(`[${req.code}] ${req.title} — ${flags.join("; ")}`);
+      out.push(`[${req.code}] (id ${req.id}) ${req.title} — ${flags.join("; ")}`);
       if (full && req.description) out.push(`    Description: ${indent(clip(req.description, 1500))}`);
       if (full && req.acceptanceCriteria) out.push(`    Acceptance criteria: ${indent(clip(req.acceptanceCriteria, 1500))}`);
       if (req.openQuestions?.trim()) out.push(`    Open questions: ${indent(clip(req.openQuestions, full ? 1500 : 400))}`);
