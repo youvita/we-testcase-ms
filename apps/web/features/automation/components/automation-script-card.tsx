@@ -36,6 +36,8 @@ import { NewRunDialog } from "./new-run-dialog";
 import { RunStatusBadge } from "./run-status-badge";
 import { ScriptEditor } from "./script-editor";
 import { ScriptExplainPanel, type ScriptLines } from "./script-explain-panel";
+import type { SuggestedVariable } from "@/utils/case-variables";
+
 import { ScriptWritingPanel, WriteWithClaudeDialog } from "./script-writer";
 
 const EXAMPLES: Record<"WEB" | "API", string> = {
@@ -101,6 +103,7 @@ export function AutomationScriptCard({
   site = "WEB",
   script,
   environments,
+  suggestedVariables,
   lastResult,
   latestWriteJob,
   lastFinishedWriteJobId = null,
@@ -114,6 +117,8 @@ export function AutomationScriptCard({
   site?: WebSite;
   script: ScriptState;
   environments: RunEnvironmentDto[];
+  /** What this case needs from an environment, offered when one is added from here. */
+  suggestedVariables?: SuggestedVariable[];
   lastResult: LastAutomatedResult;
   /** The newest "write with AI" job for this case, finished or not. */
   latestWriteJob: AiJobDto | null;
@@ -543,6 +548,7 @@ export function AutomationScriptCard({
         platform={platform}
         site={site}
         environments={environments}
+        suggestedVariables={suggestedVariables}
         open={writeOpen}
         onOpenChange={setWriteOpen}
         onStarted={(job) => {

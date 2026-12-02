@@ -54,6 +54,7 @@ import { diffLines } from "@/utils/line-diff";
 import { CodeView } from "@/components/shared/code-view";
 import { errorHeadline, findErrorLine } from "@/utils/error-line";
 import { NoEnvironmentHint } from "@/features/environments/components/no-environment-hint";
+import type { SuggestedVariable } from "@/utils/case-variables";
 
 /**
  * Ask Claude to write the script. It tries each draft against the chosen
@@ -65,6 +66,7 @@ export function WriteWithClaudeDialog({
   platform,
   site = "WEB",
   environments,
+  suggestedVariables,
   open,
   onOpenChange,
   onStarted,
@@ -76,6 +78,8 @@ export function WriteWithClaudeDialog({
   /** Web cases: the site its pages open on. */
   site?: WebSite;
   environments: RunEnvironmentDto[];
+  /** What this case needs from an environment, offered when one is added here. */
+  suggestedVariables?: SuggestedVariable[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onStarted: (job: AiJobDto) => void;
@@ -136,7 +140,12 @@ export function WriteWithClaudeDialog({
         </DialogHeader>
 
         {environments.length === 0 ? (
-          <NoEnvironmentHint projectId={projectId}>
+          <NoEnvironmentHint
+            projectId={projectId}
+            platforms={[platform]}
+            suggestedVariables={suggestedVariables}
+            onAdded={(environment) => setEnvironmentId(environment.id)}
+          >
             , with the base URL and the test account variables
           </NoEnvironmentHint>
         ) : (

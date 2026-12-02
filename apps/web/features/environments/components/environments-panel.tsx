@@ -50,6 +50,7 @@ import {
   type RunVariableGroup,
 } from "@wetestcase/dto";
 import { api, errorMessage } from "@/utils/api-client";
+import type { SuggestedVariable } from "@/utils/case-variables";
 import { missingVariables } from "@/utils/environment-variables";
 
 /**
@@ -283,6 +284,7 @@ export function EnvironmentDialog({
   suggestedName = "SIT",
   platforms,
   otherEnvironments = [],
+  suggestedVariables = [],
 }: {
   projectId?: string;
   environment: RunEnvironmentDto | "new" | null;
@@ -296,6 +298,8 @@ export function EnvironmentDialog({
   platforms?: Platform[];
   /** The project's other environments, to point out variables this one lacks. */
   otherEnvironments?: RunEnvironmentDto[];
+  /** What the test case it is added for needs, to add with a click. */
+  suggestedVariables?: SuggestedVariable[];
 }) {
   const router = useRouter();
   const [openFor, setOpenFor] = useState<RunEnvironmentDto | "new" | null>(null);
@@ -340,6 +344,9 @@ export function EnvironmentDialog({
 
   const others = otherEnvironments.filter((env) => environment === "new" || env.id !== environment?.id);
   const missing = missingVariables(variables.filter((v) => v.key.trim()), others);
+  // Not offered twice: once added, or already offered as missing.
+  const haveKeys = new Set([...variables.map((v) => v.key.trim().toUpperCase()), ...missing.map((m) => m.key)]);
+  const suggested = suggestedVariables.filter((v) => !haveKeys.has(v.key));
 
   const tested = (platform: Platform) => !platforms || platforms.includes(platform);
   const shown: Record<SectionKey, boolean> = {
@@ -442,6 +449,7 @@ export function EnvironmentDialog({
               .map((row, index) => ({ row, index }))
               .filter(({ row }) => row.group === groupOf(section.key));
             const missingHere = missing.filter((m) => m.group === groupOf(section.key));
+            const suggestedHere = suggested.filter((v) => v.group === groupOf(section.key));
             return (
               <section key={section.key} className="space-y-3 rounded-lg border p-3">
                 <div className="flex items-start gap-2">
@@ -502,6 +510,32 @@ export function EnvironmentDialog({
                         sections={visibleSections}
                       />
                     ))}
+                  </div>
+                )}
+
+                {suggestedHere.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 rounded-md bg-primary/5 px-2 py-1.5 text-xs">
+                    <span className="text-muted-foreground">This test case needs:</span>
+                    {suggestedHere.map((v) => (
+                      <button
+                        key={v.key}
+                        type="button"
+                        className="rounded border border-primary/30 bg-background px-1.5 py-0.5 font-mono hover:bg-muted"
+                        title={`${v.why} Add ${v.key}${v.secret ? " as a secret" : ""}.`}
+                        onClick={() => add({ key: v.key, secret: v.secret, group: v.group })}
+                      >
+                        + {v.key}
+                      </button>
+                    ))}
+                    {suggestedHere.length > 1 && (
+                      <button
+                        type="button"
+                        className="px-1 font-medium text-primary hover:underline"
+                        onClick={() => suggestedHere.forEach((v) => add({ key: v.key, secret: v.secret, group: v.group }))}
+                      >
+                        Add all
+                      </button>
+                    )}
                   </div>
                 )}
 

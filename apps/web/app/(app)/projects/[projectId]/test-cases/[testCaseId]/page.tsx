@@ -63,6 +63,7 @@ import { TEST_CASE_SOURCE_LABELS, sourceOfOrigin } from "@wetestcase/dto";
 import { caseQuestions, keptOnNote, questionLines, splitOpenQuestions } from "@/utils/open-questions";
 import { answersToApply } from "@/utils/po-answers";
 import { readableVars } from "@/utils/readable-vars";
+import { suggestCaseVariables } from "@/utils/case-variables";
 
 export async function generateMetadata({
   params,
@@ -123,6 +124,19 @@ export default async function TestCaseDetailPage({
     listMentionable(projectId),
   ]);
   const requirementQuestions = await listRequirementQuestionsForCase(testCaseId);
+  // Only needed to add a first environment from the Automation card.
+  const suggestedVariables =
+    environments.length === 0 && canManageTestCases(user.role)
+      ? suggestCaseVariables(
+          testCase,
+          (
+            await prisma.automationScript.findMany({
+              where: { testCase: { projectId } },
+              select: { code: true },
+            })
+          ).map((row) => row.code),
+        )
+      : [];
   const admins = requirementQuestions.length ? await listAdmins() : [];
   const latestWriteJob = latestWrite ? await getJob(latestWrite.id) : null;
   // What the edit form offers; only for those who may edit.
@@ -402,6 +416,7 @@ export default async function TestCaseDetailPage({
               site={testCase.site}
               canManage={canManageTestCases(user.role)}
               environments={environments}
+              suggestedVariables={suggestedVariables}
               script={
                 script && {
                   code: script.code,
