@@ -110,10 +110,16 @@ describe("asking the PO on a case", () => {
     expect(asked.answeredAt).not.toBeNull();
   });
 
-  it("keeps an admin's post a comment: the PO answers, not asks", async () => {
-    const { testCase, po } = await setUp();
-    const comment = await post(testCase.id, po, { body: "Note", question: true });
-    expect(comment.kind).toBe("COMMENT");
+  it("lets an admin ask too: the project's PO, or the other admins when the PO asks", async () => {
+    const { testCase, po, otherPo } = await setUp();
+    const fromOther = await post(testCase.id, otherPo, { body: "Which roles?", question: true });
+    expect(fromOther.kind).toBe("QUESTION");
+    expect(await notified("QUESTION_ASKED")).toEqual([po.id]);
+
+    await prisma.notification.deleteMany();
+    const fromPo = await post(testCase.id, po, { body: "Still right?", question: true });
+    expect(fromPo.kind).toBe("QUESTION");
+    expect(await notified("QUESTION_ASKED")).toEqual([otherPo.id]);
   });
 });
 

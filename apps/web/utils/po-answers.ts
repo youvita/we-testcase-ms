@@ -1,4 +1,4 @@
-import { isAdmin } from "@/lib/permissions";
+import { answersQuestion, isAdmin } from "@/lib/permissions";
 
 /**
  * What the PO has answered on a case, and what is still to be put into it.
@@ -18,7 +18,7 @@ type ThreadComment = {
   editedAt?: Date | string | null;
   deletedAt: Date | string | null;
   settledAt: Date | string | null;
-  author: { role: string };
+  author: { id: string; role: string };
 };
 
 const time = (value: Date | string) => new Date(value).getTime();
@@ -35,7 +35,8 @@ export function poAnswers<T extends ThreadComment>(comments: T[]): Map<string, T
   const answers = new Map<string, T[]>();
   for (const comment of comments) {
     if (!comment.answerToId || comment.deletedAt || !roots.has(comment.answerToId)) continue;
-    if (comment.kind !== "ANSWER" && !isAdmin(comment.author.role)) continue;
+    // The PO's: an admin's, other than the one who asked.
+    if (comment.kind !== "ANSWER" && !answersQuestion(comment.author, roots.get(comment.answerToId)!.author.id)) continue;
     answers.set(comment.answerToId, [...(answers.get(comment.answerToId) ?? []), comment]);
   }
   for (const list of answers.values()) list.sort((a, b) => time(a.createdAt) - time(b.createdAt));

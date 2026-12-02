@@ -47,11 +47,17 @@ export function canComment(role: Role | string | undefined | null) {
 }
 
 /**
- * Ask the PO to clarify a requirement or draft — QA only. Admins are the POs
- * here: they answer questions rather than ask them (they can still reply).
+ * Ask the PO to clarify a requirement, draft or case — QA, and admins too:
+ * admins are the POs, and one asks another (the project's PO, say). A
+ * question is answered by an admin other than the one who asked it.
  */
 export function canAskPo(role: Role | string | undefined | null) {
-  return isQA(role);
+  return isQA(role) || isAdmin(role);
+}
+
+/** Whether a reply answers a question: from an admin, not the one who asked. */
+export function answersQuestion(author: { id: string; role: Role | string }, askerId: string) {
+  return isAdmin(author.role) && author.id !== askerId;
 }
 
 /** Answer such a question. POs are admins. */

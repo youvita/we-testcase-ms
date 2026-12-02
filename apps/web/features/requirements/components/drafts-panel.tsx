@@ -657,7 +657,7 @@ function DraftQuestions({
       ask={{ url: `/api/projects/${projectId}/po-questions`, extra: { draftId: draft.id } }}
       where="under this draft, and moves to the test case's discussion when the draft is accepted"
       label={questions.length ? "New question" : undefined}
-      admins={po.admins}
+      admins={po.admins.filter((admin) => admin.id !== po.currentUserId)}
       currentUserId={po.currentUserId}
       openQuestions={draft.openQuestions}
     />

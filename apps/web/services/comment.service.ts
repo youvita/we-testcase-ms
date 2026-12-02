@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { badRequest, forbidden, notFound } from "@/lib/api";
-import { isAdmin } from "@/lib/permissions";
+import { answersQuestion, isAdmin } from "@/lib/permissions";
 import type { Role } from "@/lib/constants";
 import type { CommentWithAuthor } from "@/types";
 import type { CommentEditInput, CommentInput } from "@wetestcase/dto";
@@ -51,14 +51,15 @@ const postInclude = {
 /**
  * Post to a case's discussion — kept to one box:
  *
- *  - A question for the PO (`question`) goes to the same people as a
- *    comment; the PO's reply to it is its answer.
+ *  - A question for the PO (`question`), from QA or from an admin, goes to
+ *    the project's PO — or, when the PO is asking, to the other admins. An
+ *    admin's reply to it, other than the asker's, is its answer.
  *  - A new comment goes to the project's product owner — or, for a project
  *    without one yet, to every active admin. One from an admin goes the
  *    other way, to the people working on the case (see `workingOn`).
  *  - A reply sits under the comment it answers — one level: replying to a
  *    reply puts it under the same comment — and everyone already in that
- *    thread is notified. An admin replying to a question is its answer.
+ *    thread is notified.
  */
 export async function postComment(
   testCaseId: string,
@@ -82,13 +83,18 @@ export async function postComment(
     return reply(testCaseId, testCase.projectId, author, input.replyToId, input.body, files);
   }
 
-  const recipients = isAdmin(author.role)
-    ? workingOn(testCase)
-    : testCase.project.productOwnerId
-      ? [testCase.project.productOwnerId]
-      : (await listAdmins()).map((admin) => admin.id);
-  // A question is for the PO: an admin is the one who answers, not asks.
-  const question = Boolean(input.question) && !isAdmin(author.role);
+  // A question is for the PO — from QA, or from another admin.
+  const question = Boolean(input.question);
+  // The project's PO, unless that is who is writing: then the other admins.
+  const toPo = async () => {
+    const po = testCase.project.productOwnerId;
+    if (po && po !== author.id) return [po];
+    return (await listAdmins()).map((admin) => admin.id).filter((id) => id !== author.id);
+  };
+  const recipients = question || !isAdmin(author.role) ? await toPo() : workingOn(testCase);
+  if (question && isAdmin(author.role) && recipients.length === 0) {
+    throw badRequest("There is no other admin to ask. Add the PO as an admin user first.");
+  }
   const saved = await withFiles(testCase.projectId, files, (attachments) => prisma.$transaction(async (tx) => {
     const comment = await tx.comment.create({
       data: {
@@ -161,8 +167,9 @@ async function reply(
   });
   if (root.deletedAt) throw badRequest("That comment was deleted — post a new one instead.");
 
-  // The PO replying to a question answers it, with the answer's own flow.
-  if (root.kind === "QUESTION" && isAdmin(author.role)) {
+  // The PO replying to a question answers it, with the answer's own flow —
+  // an admin who asked it is following up instead.
+  if (root.kind === "QUESTION" && answersQuestion(author, root.authorId)) {
     const answer = await answerQuestion(root.id, author, body, files);
     await notifyMentions(answer.id);
     telegramCommentPosted(answer.id);

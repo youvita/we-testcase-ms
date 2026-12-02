@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 
 import { prisma, type Tx } from "@/lib/prisma";
 import { badRequest, forbidden, notFound } from "@/lib/api";
-import { isAdmin } from "@/lib/permissions";
+import { answersQuestion, isAdmin } from "@/lib/permissions";
 import type { Role } from "@/lib/constants";
 import type { CommentWithAuthor } from "@/types";
 import { withoutQuestions } from "@/utils/open-questions";
@@ -20,7 +20,8 @@ import type {
 /**
  * Asking the PO, and the answer coming back.
  *
- * POs are admins here. QA asks about a requirement or a review draft, which
+ * POs are admins here. QA — or an admin, of another admin such as the
+ * project's PO — asks about a requirement or a review draft, which
  * have no discussion of their own, so the questions are PoQuestions answered
  * in place. Accepting a draft copies its questions into the case's
  * discussion as comments of their own kind, still answerable there. The
@@ -91,6 +92,9 @@ export async function answerQuestion(
   });
   if (!question || question.kind !== "QUESTION" || question.deletedAt) throw notFound("Question");
   assertCanAnswer(answerer.role);
+  if (question.authorId === answerer.id) {
+    throw badRequest("You asked this question: another admin — the PO — answers it. Reply to add to it.");
+  }
 
   const saved = await withFiles(question.testCase.projectId, files, (attachments) => prisma.$transaction(async (tx) => {
     const answer = await tx.comment.create({
@@ -146,7 +150,8 @@ export async function settleAnswer(
       deletedAt: true,
       answerToId: true,
       answeredAt: true,
-      answers: { where: { deletedAt: null }, select: { kind: true, author: { select: { role: true } } } },
+      authorId: true,
+      answers: { where: { deletedAt: null }, select: { kind: true, author: { select: { id: true, role: true } } } },
     },
   });
   // A question, or a comment the PO replied to.
@@ -155,7 +160,7 @@ export async function settleAnswer(
   }
   const answered =
     question.answeredAt ||
-    question.answers.some((reply) => reply.kind === "ANSWER" || isAdmin(reply.author.role));
+    question.answers.some((reply) => reply.kind === "ANSWER" || answersQuestion(reply.author, question.authorId));
   if (!answered) throw badRequest("The PO has not answered this yet.");
 
   return prisma.$transaction(async (tx) => {
@@ -208,7 +213,7 @@ function toPoQuestionDto(row: PoQuestionRow): PoQuestionDto {
       id: reply.author.id,
       name: reply.author.name,
       image: reply.author.image,
-      isPo: isAdmin(reply.author.role),
+      isPo: answersQuestion(reply.author, row.askerId),
     },
   }));
   const last = replies.at(-1);
@@ -343,14 +348,15 @@ export async function replyToPoQuestion(
   });
   if (!question) throw notFound("Question");
 
-  const fromPo = isAdmin(author.role);
+  // An admin answers — unless it is the admin who asked, following up.
+  const fromPo = answersQuestion(author, question.askerId);
   const repliers = question.replies.map((reply) => reply.author);
   let recipients: string[];
   if (fromPo) {
-    recipients = [question.askerId, ...repliers.filter((r) => !isAdmin(r.role)).map((r) => r.id)];
+    recipients = [question.askerId, ...repliers.filter((r) => !answersQuestion(r, question.askerId)).map((r) => r.id)];
   } else {
     const admins = [
-      ...repliers.filter((r) => isAdmin(r.role)).map((r) => r.id),
+      ...repliers.filter((r) => answersQuestion(r, question.askerId)).map((r) => r.id),
       ...(question.questionToId ? [question.questionToId] : []),
     ];
     recipients = admins.length ? admins : (await listAdmins()).map((admin) => admin.id);
@@ -450,7 +456,7 @@ export async function copyDraftQuestionsToCase(tx: Tx, draftId: string, testCase
   const questions = await tx.poQuestion.findMany({
     where: { draftId },
     orderBy: { createdAt: "asc" },
-    include: { replies: { orderBy: { createdAt: "asc" }, include: { author: { select: { role: true } } } } },
+    include: { replies: { orderBy: { createdAt: "asc" }, include: { author: { select: { id: true, role: true } } } } },
   });
   for (const question of questions) {
     const comment = await tx.comment.create({
@@ -470,7 +476,7 @@ export async function copyDraftQuestionsToCase(tx: Tx, draftId: string, testCase
         testCaseId,
         authorId: reply.authorId,
         body: reply.body,
-        kind: isAdmin(reply.author.role) ? ("ANSWER" as const) : ("COMMENT" as const),
+        kind: answersQuestion(reply.author, question.askerId) ? ("ANSWER" as const) : ("COMMENT" as const),
         answerToId: comment.id,
         createdAt: reply.createdAt,
       })),

@@ -798,7 +798,7 @@ export function RequirementsPanel({
                                 ask={{ url: `/api/projects/${projectId}/po-questions`, extra: { requirementId: req.id } }}
                                 where="under this requirement"
                                 label={questionsFor(req.id).length ? "New question" : undefined}
-                                admins={po.admins}
+                                admins={po.admins.filter((admin) => admin.id !== po.currentUserId)}
                                 currentUserId={po.currentUserId}
                                 openQuestions={req.openQuestions}
                               />
