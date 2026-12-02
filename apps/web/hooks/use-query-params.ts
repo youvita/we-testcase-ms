@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useTransition } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
+import { withBasePath } from "@/lib/base-path";
+
 /**
  * Read and write list state (filters, sort, page) through the URL.
  *
@@ -70,8 +72,11 @@ export function useQueryParams({ rememberAs }: { rememberAs?: string } = {}) {
 /**
  * Keep a list's query in a cookie for the browser session (no expiry), sent
  * only to that list's path — so its server page can reopen it as it was.
+ * `usePathname()` leaves out the basePath (/cases in production), but the
+ * browser matches a cookie's path against the real URL, so it goes back on.
  */
-function rememberQuery(name: string, path: string, query: string) {
+function rememberQuery(name: string, pathname: string, query: string) {
+  const path = withBasePath(pathname);
   document.cookie = query
     ? `${name}=${encodeURIComponent(query)}; path=${path}; samesite=lax`
     : `${name}=; path=${path}; max-age=0; samesite=lax`;
