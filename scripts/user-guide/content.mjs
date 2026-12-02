@@ -9,11 +9,14 @@
  * {project} the demo project, {case} a failed case in it.
  */
 
+// The same steps Ask AI walks new people through (run with tsx, which reads the .ts).
+export { GETTING_STARTED } from "../../packages/dto/src/getting-started.ts";
+
 export const TITLE = "WeTestCase";
 export const SUBTITLE = "User guide";
 
 export const ROLES = [
-  { role: "Admin", can: "Manages users and every project. Also the product owner (PO) who answers questions about requirements." },
+  { role: "Admin", can: "Manages users and every project. Also the product owner (PO) and the PM: verifies requirements, answers questions about them, and accepts test cases. A project's PO must be an Admin." },
   { role: "QA", can: "Creates projects, writes and imports test cases, runs them and records results, reviews AI drafts." },
   { role: "Developer", can: "Reviews failures, joins the discussion on a case and marks fixes ready for retest." },
 ];

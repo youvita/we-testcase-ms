@@ -145,7 +145,7 @@ export type Field =
 const titleCase = (value: string) => value.charAt(0) + value.slice(1).toLowerCase().replace(/_/g, " ");
 const options = (values: readonly string[], label: (value: string) => string = titleCase): Option[] =>
   values.map((value) => ({ value, label: label(value) }));
-const ROLE_OPTIONS = options(["ADMIN", "QA", "DEVELOPER"], (role) => (role === "ADMIN" ? "Admin (PO)" : role === "QA" ? "QA" : "Developer"));
+const ROLE_OPTIONS = options(["ADMIN", "QA", "DEVELOPER"], (role) => (role === "ADMIN" ? "Admin" : role === "QA" ? "QA" : "Developer"));
 
 /** A field's value on the action: "title", or "changes.title". */
 export function getField(action: AssistantAction, key: string): unknown {

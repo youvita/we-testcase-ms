@@ -42,7 +42,7 @@ export const ROLE_DESCRIPTIONS: Record<
   import("@wetestcase/dto").Role,
   string
 > = {
-  ADMIN: "Manages users and all projects",
+  ADMIN: "For the PO, PM and QA Lead: manages users and all projects, verifies requirements",
   QA: "Creates projects, imports and executes test cases",
   DEVELOPER: "Reviews failures, comments and flags fixes for retest",
 };
