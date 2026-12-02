@@ -4,10 +4,17 @@ import { assertRequirementAccess } from "@/lib/project-access";
 import { requirementSchema } from "@/lib/validations";
 import {
   deleteRequirement,
+  getRequirement,
   updateRequirement,
 } from "@/services/requirement.service";
 
 type Ctx = { params: Promise<{ requirementId: string }> };
+
+export const GET = route<Ctx>({}, async (_request, { params, user }) => {
+  const { requirementId } = await params;
+  await assertRequirementAccess(requirementId, user);
+  return ok(await getRequirement(requirementId));
+});
 
 export const PATCH = route<Ctx>(
   { roles: [ROLES.ADMIN, ROLES.QA] },

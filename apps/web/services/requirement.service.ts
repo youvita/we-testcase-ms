@@ -467,6 +467,24 @@ export async function createRequirement(
   });
 }
 
+/** One requirement's editable fields, as the edit form and Ask AI's edit start from. */
+export async function getRequirement(requirementId: string) {
+  const requirement = await prisma.requirement.findUnique({
+    where: { id: requirementId },
+    select: {
+      id: true,
+      code: true,
+      title: true,
+      description: true,
+      acceptanceCriteria: true,
+      openQuestions: true,
+      section: true,
+    },
+  });
+  if (!requirement) throw notFound("Requirement");
+  return requirement;
+}
+
 export async function updateRequirement(
   requirementId: string,
   input: RequirementInput,

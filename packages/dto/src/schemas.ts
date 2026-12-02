@@ -1029,6 +1029,19 @@ export const assistantActionSchema = z
       .refine((changes) => Object.keys(changes).length > 0, "Nothing to change"),
   }),
   z.object({
+    // Through the edit form's route: new text un-verifies it for the PO to check.
+    type: z.literal("update_requirement"),
+    requirementId: z.string().min(1),
+    changes: z
+      .object({
+        title: z.string().trim().min(3).max(500).optional(),
+        description: actionText(8000),
+        acceptanceCriteria: actionText(8000),
+        openQuestions: z.string().trim().max(4000).optional(),
+      })
+      .refine((changes) => Object.keys(changes).length > 0, "Nothing to change"),
+  }),
+  z.object({
     type: z.literal("create_user"),
     name: z.string().trim().min(2).max(120),
     username: z.string().trim().min(3).max(30),

@@ -29,6 +29,20 @@ group("reading Ask AI's answer", () => {
     expect(parts.map((part) => part.kind)).toEqual(["invalid", "invalid", "invalid"]);
   });
 
+  it("edits a requirement with only the fields it changes, open questions emptied when all are answered", () => {
+    const [part] = splitReply(
+      '```action\n{"type":"update_requirement","requirementId":"r3","changes":{"acceptanceCriteria":"- 200 with access_token","openQuestions":""}}\n```',
+    );
+    expect(part).toMatchObject({ kind: "action", action: { type: "update_requirement", changes: { openQuestions: "" } } });
+    const card = describe(
+      { type: "update_requirement", requirementId: "r3", changes: { acceptanceCriteria: "- 200 with access_token", openQuestions: "" } },
+      links,
+    );
+    expect(card.title).toBe("Edit F1-03");
+    expect(card.fields.map((field) => field.key)).toEqual(["changes.acceptanceCriteria", "changes.openQuestions"]);
+    expect(splitReply('```action\n{"type":"update_requirement","requirementId":"r3","changes":{}}\n```')[0]?.kind).toBe("invalid");
+  });
+
   it("hides a block still being written instead of showing raw JSON", () => {
     expect(splitReply('Here it is:\n```action\n{"type":"add_com', true)).toEqual([{ kind: "text", text: "Here it is:" }]);
   });
