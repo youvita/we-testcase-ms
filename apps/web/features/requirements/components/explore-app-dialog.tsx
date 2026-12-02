@@ -150,7 +150,11 @@ export function ExploreAppDialog({
         )}
 
         {webEnvironments.length === 0 ? (
-          <NoEnvironmentHint projectId={projectId}>
+          <NoEnvironmentHint
+            projectId={projectId}
+            platforms={["WEB"]}
+            onAdded={(environment) => setEnvironmentId(environment.id)}
+          >
             {` with ${site === "ADMIN" ? "an Admin" : "a Web"} base URL`}
           </NoEnvironmentHint>
         ) : (

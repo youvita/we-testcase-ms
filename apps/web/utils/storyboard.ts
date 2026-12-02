@@ -1,5 +1,5 @@
 /**
- * The storyboard of an IA sheet (public/templates/IA_Template_FRD.xlsx): one
+ * The storyboard of an IA sheet (public/templates/IA_Template.xlsx): one
  * card per screen, arrows for how the user moves between them. Read from the
  * document's stored text (utils/excel-document.ts writes each IA row as
  * "Row 11:" and "- Column: value" lines), so it is exactly what the PM wrote —

@@ -118,6 +118,7 @@ export default async function RequirementsPage({
 
       <RequirementsWorkspace
         projectId={projectId}
+        projectVersion={project.version}
         docs={docs}
         requirements={requirements}
         drafts={drafts}

@@ -50,6 +50,34 @@ describe("detectDocKind", () => {
   });
 });
 
+describe("the IA template", () => {
+  // As the upload reads a filled-in sheet: its title, its instructions (which
+  // name a PRD before an FRD), then one block per row.
+  const sheet = [
+    "## IA",
+    "",
+    "REQUIREMENTS SHEET",
+    "Fill in this sheet instead of writing a PRD and an FRD. The PM / Product Owner fills it in and approves it.",
+    "",
+    "### 1 Payments",
+    "- Level: Module",
+    "- Navigation Path: Home > Payments",
+    "- Next Screen / Page / Dialog: Payment History",
+  ].join("\n");
+
+  it("is an FRD by its columns, whatever its title and name say", () => {
+    expect(detectDocKind({ fileName: "Weloan365_Mobile_Banking_IA_Template.xlsx", content: sheet })).toBe("FRD");
+    expect(detectDocKind({ fileName: "Loan PRD_IA_Template.xlsx", content: sheet })).toBe("FRD");
+  });
+
+  it("is an FRD by its header too, before any row is filled in", () => {
+    const empty = "## IA\n\nREQUIREMENTS SHEET\nFill in this sheet instead of writing a PRD and an FRD.\nProduct / Project Target Version\n";
+    expect(detectDocKind({ fileName: "Loan PRD_IA_Template.xlsx", content: empty })).toBe("FRD");
+    // Another sheet that happens to be called IA is not taken for it.
+    expect(detectDocKind({ fileName: "notes.xlsx", content: "## IA\n\nProduct requirements for the IA rework" })).toBe("PRD");
+  });
+});
+
 describe("kindNamedIn", () => {
   it("tells the kind from the name alone, or nothing", () => {
     expect(kindNamedIn({ fileName: "IA_Template_FRD.xlsx" })).toBe("FRD");

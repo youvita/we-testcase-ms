@@ -44,6 +44,7 @@ function isActive(job: AiJobDto) {
  */
 export function RequirementsWorkspace({
   projectId,
+  projectVersion,
   docs,
   requirements,
   drafts,
@@ -62,6 +63,8 @@ export function RequirementsWorkspace({
   moduleNames = [],
 }: {
   projectId: string;
+  /** To tell when an uploaded IA sheet is for another version. */
+  projectVersion: string | null;
   docs: RequirementDocDto[];
   requirements: RequirementDto[];
   drafts: TestCaseDraftDto[];
@@ -278,6 +281,7 @@ export function RequirementsWorkspace({
         <TabsContent value="documents" className="mt-4">
           <DocumentsPanel
             projectId={projectId}
+            projectVersion={projectVersion}
             docs={docs}
             canManage={canManage}
             activeDocIds={activeDocIds}

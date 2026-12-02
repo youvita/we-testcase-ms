@@ -131,7 +131,7 @@ export function NewRunDialog({
         </DialogHeader>
 
         {environments.length === 0 ? (
-          <NoEnvironmentHint projectId={projectId} />
+          <NoEnvironmentHint projectId={projectId} onAdded={(environment) => setEnvironmentId(environment.id)} />
         ) : (
           <div className="space-y-4">
             <div className="space-y-2">

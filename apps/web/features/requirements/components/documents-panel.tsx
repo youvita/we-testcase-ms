@@ -27,6 +27,7 @@ import {
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
@@ -68,6 +69,7 @@ import {
 import { SCROLL_BOX } from "@/components/ui/table";
 import { withBasePath } from "@/lib/base-path";
 import { cn } from "@/lib/utils";
+import { iaTargetVersion, versionDiffers } from "@/utils/ia-sheet";
 import { useClientPagination } from "@/hooks/use-client-pagination";
 import { api, downloadFile, errorMessage } from "@/utils/api-client";
 import { formatRelative } from "@/utils/format";
@@ -77,8 +79,6 @@ import type { StartAi } from "./requirements-workspace";
 import { StoryboardDialog } from "./storyboard-dialog";
 
 const ACCEPT = ".pdf,.docx,.md,.markdown,.txt,.html,.htm,.json,.yaml,.yml,.xlsx,.xls,.csv";
-/** An Excel sheet a PM fills in instead of writing a PRD and FRD; read as an FRD. */
-const IA_TEMPLATE_URL = "/templates/IA_Template_FRD.xlsx";
 /** Swagger / OpenAPI specs and Postman collections come as JSON or YAML. */
 const isSpecFile = (name: string) => /\.(json|ya?ml)$/i.test(name);
 
@@ -89,12 +89,14 @@ const KIND_LABELS: Record<RequirementDocKind, string> = { PRD: "PRD", FRD: "FRD"
 
 export function DocumentsPanel({
   projectId,
+  projectVersion,
   docs,
   canManage,
   activeDocIds,
   startAi,
 }: {
   projectId: string;
+  projectVersion: string | null;
   docs: RequirementDocDto[];
   canManage: boolean;
   activeDocIds: Set<string>;
@@ -426,6 +428,7 @@ export function DocumentsPanel({
 
       <UploadDialog
         projectId={projectId}
+        projectVersion={projectVersion}
         folders={folders}
         open={uploadOpen}
         onOpenChange={setUploadOpen}
@@ -437,6 +440,7 @@ export function DocumentsPanel({
 
       <UploadDialog
         projectId={projectId}
+        projectVersion={projectVersion}
         folders={folders}
         newVersionOf={newVersionOf}
         open={newVersionOf !== null}
@@ -515,6 +519,7 @@ function StepHeading({
 
 function UploadDialog({
   projectId,
+  projectVersion,
   folders,
   newVersionOf,
   open,
@@ -522,6 +527,7 @@ function UploadDialog({
   onUploaded,
 }: {
   projectId: string;
+  projectVersion: string | null;
   /** The project's folders, to pick one. */
   folders: string[];
   newVersionOf?: RequirementDocDto | null;
@@ -533,6 +539,9 @@ function UploadDialog({
   const fileRef = useRef<HTMLInputElement>(null);
   const [mode, setMode] = useState<"file" | "paste">("file");
   const [file, setFile] = useState<File | null>(null);
+  /** The chosen IA sheet's Target Version, read as soon as it is picked. */
+  const [sheetVersion, setSheetVersion] = useState<string | null>(null);
+  const [updateVersion, setUpdateVersion] = useState(false);
   const [title, setTitle] = useState("");
   const [folder, setFolder] = useState("");
   // Detected from the document unless chosen: a PRD is background, an FRD
@@ -543,11 +552,25 @@ function UploadDialog({
 
   function reset() {
     setFile(null);
+    setSheetVersion(null);
+    setUpdateVersion(false);
     setTitle("");
     setFolder("");
     setContent("");
     setKind("AUTO");
     if (fileRef.current) fileRef.current.value = "";
+  }
+
+  /** An IA sheet's Target Version, to compare with the project's before adding it. */
+  async function readSheetVersion(picked: File) {
+    try {
+      const XLSX = await import("xlsx");
+      const book = XLSX.read(await picked.arrayBuffer(), { sheets: "IA" });
+      // A newer pick may have replaced it meanwhile.
+      if (fileRef.current?.files?.[0] === picked) setSheetVersion(iaTargetVersion(book));
+    } catch {
+      // Not readable here: the upload reads it as usual, without the version check.
+    }
   }
 
   async function handleSave() {
@@ -556,7 +579,10 @@ function UploadDialog({
       const url = newVersionOf
         ? `/api/requirement-docs/${newVersionOf.id}/versions`
         : `/api/projects/${projectId}/requirement-docs`;
-      let created: { id: string; kind?: RequirementDocKind };
+      let created: {
+        id: string;
+        kind?: RequirementDocKind;
+      };
       const chosen = kind === "AUTO" ? undefined : kind;
       if (mode === "file") {
         if (!file) throw new Error("Choose a file to upload");
@@ -574,6 +600,13 @@ function UploadDialog({
         description:
           savedKind === "PRD" ? "The AI uses it as product background whenever it drafts test cases." : undefined,
       });
+      // Asked in the dialog, never done unasked: the version is on client documents.
+      if (updateVersion && versionDiffers(sheetVersion, projectVersion)) {
+        await api
+          .patch(`/api/projects/${projectId}/version`, { version: sheetVersion })
+          .then(() => toast.success(`Project version is now ${sheetVersion}`))
+          .catch((error) => toast.error(`Added, but the version was not updated: ${errorMessage(error)}`));
+      }
       reset();
       onOpenChange(false);
       onUploaded(created.id, savedKind);
@@ -643,6 +676,9 @@ function UploadDialog({
                 onChange={(event) => {
                   const picked = event.target.files?.[0] ?? null;
                   setFile(picked);
+                  setSheetVersion(null);
+                  setUpdateVersion(false);
+                  if (picked && /\.xlsx$/i.test(picked.name)) void readSheetVersion(picked);
                 }}
               />
               <button
@@ -677,18 +713,36 @@ function UploadDialog({
                     ? "Save the sheet in Excel before uploading: formula cells such as the IA template's Item IDs are read as Excel last saved them."
                     : "Scanned PDFs have no text to read; export the original document instead."}
               </p>
+              {mode === "file" && versionDiffers(sheetVersion, projectVersion) && (
+                <label className="flex items-start gap-2.5 rounded-md border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200">
+                  <Checkbox
+                    className="mt-0.5"
+                    checked={updateVersion}
+                    onCheckedChange={(checked) => setUpdateVersion(checked === true)}
+                  />
+                  <span>
+                    <span className="font-medium">
+                      This sheet is for version {sheetVersion}
+                      {projectVersion ? `; the project is on ${projectVersion}.` : "; the project has no version yet."}
+                    </span>{" "}
+                    Also update the project to {sheetVersion}. Reports and client documents show the project&apos;s
+                    version.
+                  </span>
+                </label>
+              )}
               {!newVersionOf && (
                 <p className="text-xs text-muted-foreground">
-                  No PRD or FRD yet?{" "}
+                  No PRD or FRD?{" "}
                   <a
-                    href={withBasePath(IA_TEMPLATE_URL)}
+                    // Filled in with the project's name and version.
+                    href={withBasePath(`/api/projects/${projectId}/ia-template`)}
                     download
                     className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-2"
                   >
                     <Download className="size-3" />
                     Download the IA template (.xlsx)
                   </a>{" "}
-                  — the PM fills it in, and you upload it here.
+                  — one sheet instead of both: the PM fills it in, and you upload it here.
                 </p>
               )}
             </TabsContent>

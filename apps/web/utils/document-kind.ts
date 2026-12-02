@@ -1,5 +1,7 @@
 import type { RequirementDocKind } from "@wetestcase/dto";
 
+import { isStoryboardText } from "./storyboard";
+
 /**
  * Which kind of requirements document this is, when the uploader did not
  * say: an API spec is Other; a PRD or an FRD names itself in its title, its
@@ -26,6 +28,18 @@ function named(text: string): RequirementDocKind | null {
   return prd < frd ? "PRD" : "FRD";
 }
 
+/**
+ * The IA template (public/templates/IA_Template.xlsx): by its IA sheet's
+ * header labels, there even when no row is filled in, or by its rows'
+ * Navigation Path and Next Screen.
+ */
+function isIaTemplate(content: string): boolean {
+  const opening = content.slice(0, OPENING_CHARS);
+  const header =
+    /^## IA\s*$/m.test(opening) && opening.includes("Product / Project") && opening.includes("Target Version");
+  return header || isStoryboardText(content);
+}
+
 export function detectDocKind(doc: {
   title?: string | null;
   fileName?: string | null;
@@ -36,6 +50,10 @@ export function detectDocKind(doc: {
   if (doc.fileName && /\.(json|ya?ml)$/i.test(doc.fileName)) return "OTHER";
   const firstLine = doc.content.trimStart().split("\n", 1)[0] ?? "";
   if (/^#\s.*— API reference\s*$/.test(firstLine)) return "OTHER";
+
+  // The IA template, whatever it is called, and although its instructions
+  // mention both a PRD and an FRD: its rows are requirements.
+  if (isIaTemplate(doc.content)) return "FRD";
 
   // What the uploader called it outweighs what the text says.
   return kindNamedIn(doc) ?? named(doc.content.slice(0, OPENING_CHARS)) ?? "OTHER";
