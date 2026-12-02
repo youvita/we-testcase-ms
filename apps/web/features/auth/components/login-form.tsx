@@ -111,6 +111,7 @@ export function LoginForm() {
           <PasswordInput
             id="password"
             autoComplete="current-password"
+            placeholder="Enter your password"
             aria-invalid={Boolean(errors.password)}
             {...register("password")}
           />
