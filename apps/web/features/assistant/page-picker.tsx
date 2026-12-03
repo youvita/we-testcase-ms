@@ -14,9 +14,7 @@ import type { AssistantRef } from "@wetestcase/dto";
  * of a script can still be selected.
  */
 
-/** Spread on a box to make it pickable. */
-export const pickable = (ref: AssistantRef | null | undefined) =>
-  ref ? { "data-ai-pick": JSON.stringify(ref) } : {};
+export { pickable } from "./pickable";
 
 function pickedBox(target: EventTarget | null): HTMLElement | null {
   const element = target instanceof Element ? target : null;

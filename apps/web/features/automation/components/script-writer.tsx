@@ -38,6 +38,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import type {
   AiJobDto,
+  AssistantRef,
   Platform,
   RunEnvironmentDto,
   ScriptWritingResult,
@@ -55,6 +56,9 @@ import { CodeView } from "@/components/shared/code-view";
 import { errorHeadline, findErrorLine } from "@/utils/error-line";
 import { NoEnvironmentHint } from "@/features/environments/components/no-environment-hint";
 import type { SuggestedVariable } from "@/utils/case-variables";
+import { useAssistant } from "@/features/assistant/assistant-provider";
+import { pickable } from "@/features/assistant/page-picker";
+import { PickableScript } from "@/features/assistant/pickable-script";
 
 /**
  * Ask Claude to write the script. It tries each draft against the chosen
@@ -257,28 +261,35 @@ const OUTCOMES: Record<
 export function ScriptWritingPanel({
   projectId,
   job,
+  caseLabel,
   savedCode,
   onUse,
   onSaveAndReport,
-  onContinue,
   onCancel,
 }: {
   projectId: string;
   job: AiJobDto;
+  /** The case's TC ID, for what is picked for Ask AI. */
+  caseLabel: string;
   /** The script saved on the case, to tell when Claude's is already in use. */
   savedCode: string | null;
   onUse: (code: string) => void;
   /** Save a passing script and report its pass on the case; absent for viewers. */
   onSaveAndReport?: () => Promise<void>;
-  /** Keep trying from this result with QA's hint; resolves true once started. */
-  onContinue?: (hint: string) => Promise<boolean>;
   /** Stop the job while it is queued or running; absent for viewers. */
   onCancel?: () => Promise<void>;
 }) {
   const [cancelling, setCancelling] = useState(false);
-  const [hint, setHint] = useState("");
-  const [continuing, setContinuing] = useState(false);
   const [reporting, setReporting] = useState(false);
+  const { ask } = useAssistant();
+  /** The AI's work here, to pick or send to Ask AI. */
+  const refFor = (what: string, focus: "result" | "script", lines?: { from: number; to: number }): AssistantRef => ({
+    kind: "ai-script",
+    jobId: job.id,
+    label: `${caseLabel} · ${what}`,
+    focus,
+    lines,
+  });
   async function saveAndReport() {
     if (!onSaveAndReport) return;
     setReporting(true);
@@ -308,50 +319,6 @@ export function ScriptWritingPanel({
   const outcome = result && !active && job.status === "SUCCEEDED" ? OUTCOMES[result.outcome] : null;
 
   const passed = outcome !== null && result?.outcome === "passed";
-  const hintBox = (
-    <div className="space-y-2 rounded-md border bg-background p-3">
-      <Label htmlFor={`hint-${job.id}`} className="text-xs">
-        {passed
-          ? "Want it changed? Tell the AI how"
-          : "Tell the AI what it got wrong, or what it cannot see"}
-      </Label>
-      <Textarea
-        id={`hint-${job.id}`}
-        rows={3}
-        value={hint}
-        onChange={(e) => setHint(e.target.value)}
-        placeholder={
-          passed
-            ? "e.g. Also check that the phone number is saved."
-            : 'e.g. Click "New", then the "Customer" button (it is a button, not a menu item). The form has English Name, Khmer Name and Phone; save with "Save".'
-        }
-        className="text-sm"
-      />
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={continuing || hint.trim().length < 3}
-        onClick={async () => {
-          if (!onContinue) return;
-          setContinuing(true);
-          try {
-            if (await onContinue(hint.trim())) setHint("");
-          } finally {
-            setContinuing(false);
-          }
-        }}
-      >
-        {continuing ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Sparkles className="mr-2 size-4" />}
-        {passed ? "Improve it" : "Keep trying"}
-      </Button>
-      <p className="text-xs text-muted-foreground">
-        {job.status === "FAILED"
-          ? "This job broke before it finished. The AI picks up from its last finished script instead, with three more tries."
-          : "The AI picks up from this script and where it stopped, with three more tries."}
-      </p>
-    </div>
-  );
-
   return (
     <div className="space-y-3 rounded-lg border bg-muted/30 p-3 text-sm">
       <div className="flex items-center gap-2 font-medium">
@@ -413,15 +380,20 @@ export function ScriptWritingPanel({
 
       {job.status === "FAILED" && (
         // Cancelling is a choice, not a failure: say it plainly.
-        <p className={job.error?.startsWith("Cancelled") ? "text-muted-foreground" : "text-status-failed"}>
+        <p
+          className={job.error?.startsWith("Cancelled") ? "text-muted-foreground" : "text-status-failed"}
+          {...pickable(refFor("AI's result", "result"))}
+        >
           {job.error}
         </p>
       )}
-      {job.status === "FAILED" && onContinue && hintBox}
 
       {outcome && result && (
         <>
-          <p className={cn("flex items-start gap-2 rounded-md border px-3 py-2", outcome.tone)}>
+          <p
+            className={cn("flex items-start gap-2 rounded-md border px-3 py-2", outcome.tone)}
+            {...pickable(refFor("AI's result", "result"))}
+          >
             <outcome.icon className="mt-0.5 size-4 shrink-0" />
             <span>
               <span className="font-medium">{outcome.label}</span>
@@ -435,14 +407,26 @@ export function ScriptWritingPanel({
                 <span className="text-status-failed"> — failed at line {failingLine}</span>
               )}
             </summary>
-            <CodeView
-              className="mt-1"
-              code={result.code}
-              errorLine={failingLine}
-              errorText={lastFailure ? errorHeadline(lastFailure.error) : undefined}
-            />
+            <PickableScript
+              pick={refFor("AI's script", "script")}
+              onAskLines={(lines) =>
+                ask(
+                  refFor(
+                    `AI's script, line${lines.from === lines.to ? ` ${lines.from}` : `s ${lines.from}–${lines.to}`}`,
+                    "script",
+                    lines,
+                  ),
+                )
+              }
+            >
+              <CodeView
+                className="mt-1"
+                code={result.code}
+                errorLine={failingLine}
+                errorText={lastFailure ? errorHeadline(lastFailure.error) : undefined}
+              />
+            </PickableScript>
           </details>
-          {onContinue && hintBox}
           {result.recordedExecutionId ? (
             <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <CheckCircle2 className="size-3.5 text-status-passed" />

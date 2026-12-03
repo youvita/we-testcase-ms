@@ -224,6 +224,12 @@ export function describe(action: AssistantAction, links: Record<string, string>,
           { key: "code", label: "Script", kind: "code", required: true },
         ] as Field[],
       };
+    case "keep_trying":
+      return {
+        title: `Send the AI back to the script of ${tc(action.testCaseId)}`,
+        confirm: "Keep trying",
+        fields: [{ key: "hint", label: "What the AI should know", kind: "textarea", required: true }] as Field[],
+      };
     case "record_result":
       return {
         title: `Record a result on ${tc(action.testCaseId)}`,
@@ -324,6 +330,7 @@ const PAST: Record<string, string> = {
   Comment: "Commented",
   Ask: "Asked",
   Save: "Saved",
+  Send: "Sent",
   Add: "Added",
   Open: "Opened",
 };
@@ -466,6 +473,13 @@ export async function runAction(
       // Saved as a draft: it counts once a run of it passes.
       await api.put(`/api/test-cases/${action.testCaseId}/script`, { code: action.code });
       return { done: "Script saved — run the case again to check it" };
+    case "keep_trying":
+      // The Automation card follows the new job once the page refreshes.
+      await api.post(`/api/test-cases/${action.testCaseId}/script/continue`, {
+        jobId: action.jobId,
+        hint: action.hint,
+      });
+      return { done: "The AI is picking up from where it stopped — follow it on the Automation card" };
     case "record_result":
       await api.post(`/api/test-cases/${action.testCaseId}/executions`, {
         status: action.status,

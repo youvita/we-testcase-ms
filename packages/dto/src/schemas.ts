@@ -955,21 +955,43 @@ export type AiChatInput = z.infer<typeof aiChatSchema>;
  * Ask AI from any page: the chat's question, and where the person is — the
  * server reads the project, test case or run from the path, and checks access.
  */
+const pickedLinesSchema = z.object({ from: z.number().int().min(1), to: z.number().int().min(1) });
+
 /**
  * Something the person picked on the page to ask about, as in WePlanner:
- * a failed run result — the whole of it, its screenshot, or lines of its script.
+ * a failed run result — the whole of it, its screenshot, or lines of its
+ * script — what the AI made of writing a case's script, or lines of it, or a
+ * test case or one part of it.
  */
-export const assistantRefSchema = z.object({
-  kind: z.literal("run-item"),
-  itemId: z.string().min(1),
-  /** As the chip shows it, e.g. "TC-11 · lines 42–47". */
-  label: z.string().trim().min(1).max(160),
-  focus: z.enum(["result", "script", "screenshot"]).optional(),
-  /** Lines of the script that ran, 1-based. */
-  lines: z.object({ from: z.number().int().min(1), to: z.number().int().min(1) }).optional(),
-  /** Which of the run's files, for a screenshot. */
-  shot: z.number().int().min(0).optional(),
-});
+export const assistantRefSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("run-item"),
+    itemId: z.string().min(1),
+    /** As the chip shows it, e.g. "TC-11 · lines 42–47". */
+    label: z.string().trim().min(1).max(160),
+    focus: z.enum(["result", "script", "screenshot"]).optional(),
+    /** Lines of the script that ran, 1-based. */
+    lines: pickedLinesSchema.optional(),
+    /** Which of the run's files, for a screenshot. */
+    shot: z.number().int().min(0).optional(),
+  }),
+  z.object({
+    /** A "write with AI" job on a case: its outcome, its script and its last try. */
+    kind: z.literal("ai-script"),
+    jobId: z.string().min(1),
+    label: z.string().trim().min(1).max(160),
+    focus: z.enum(["result", "script"]).optional(),
+    /** Lines of the script the AI wrote, 1-based. */
+    lines: pickedLinesSchema.optional(),
+  }),
+  z.object({
+    /** A test case, or one part of it — to ask about it or have it changed. */
+    kind: z.literal("test-case"),
+    testCaseId: z.string().min(1),
+    label: z.string().trim().min(1).max(160),
+    field: z.enum(["preconditions", "steps", "expectedResult", "requirements"]).optional(),
+  }),
+]);
 
 export type AssistantRef = z.infer<typeof assistantRefSchema>;
 
@@ -1079,6 +1101,14 @@ export const assistantActionSchema = z
     code: z.string().min(1).max(60_000),
     /** What changed, in a line. */
     note: z.string().trim().max(300).optional(),
+  }),
+  z.object({
+    // Through the Automation card's route: the AI picks up from where a
+    // "write with AI" job stopped, with this hint, for three more tries.
+    type: z.literal("keep_trying"),
+    testCaseId: z.string().min(1),
+    jobId: z.string().min(1),
+    hint: z.string().trim().min(3).max(2000),
   }),
   z.object({
     type: z.literal("record_result"),
