@@ -698,7 +698,7 @@ export function AssistantPanel({
                 {turns.map((turn, index) =>
                   turn.role === "user" ? (
                     <div key={index} className="max-w-[85%] self-end">
-                      <p className="whitespace-pre-wrap rounded-2xl bg-muted px-3.5 py-2 text-sm">{turn.text}</p>
+                      <p className="preserve-lines rounded-2xl bg-muted px-3.5 py-2 text-sm">{turn.text}</p>
                       {turn.files?.length ? (
                         <p className="mt-1 flex items-center justify-end gap-1 text-[11px] text-muted-foreground">
                           <Paperclip className="size-3" /> {turn.files.join(", ")}
@@ -706,7 +706,7 @@ export function AssistantPanel({
                       ) : null}
                     </div>
                   ) : turn.error ? (
-                    <p key={index} className="whitespace-pre-wrap text-sm text-destructive">
+                    <p key={index} className="preserve-lines text-sm text-destructive">
                       {turn.text}
                     </p>
                   ) : (

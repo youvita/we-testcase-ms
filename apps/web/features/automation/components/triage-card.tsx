@@ -132,15 +132,15 @@ export function TriageCard({
         <span className="font-medium">{triage.summary}</span>
         <span className="ml-auto text-xs text-muted-foreground">AI · {formatRelative(triage.triagedAt)}</span>
       </div>
-      {triage.explanation && <p className="whitespace-pre-wrap text-muted-foreground">{triage.explanation}</p>}
+      {triage.explanation && <p className="preserve-lines text-muted-foreground">{triage.explanation}</p>}
       <ScriptReferences projectId={projectId} references={triage.references} />
 
       {triage.bugReport && (
         <div className="space-y-1 rounded-md border bg-background p-3 text-xs">
           <p className="font-medium">{triage.bugReport.title}</p>
-          <p className="whitespace-pre-wrap"><span className="text-muted-foreground">Steps: </span>{triage.bugReport.steps}</p>
-          <p className="whitespace-pre-wrap"><span className="text-muted-foreground">Expected: </span>{triage.bugReport.expected}</p>
-          <p className="whitespace-pre-wrap"><span className="text-muted-foreground">Actual: </span>{triage.bugReport.actual}</p>
+          <p className="preserve-lines"><span className="text-muted-foreground">Steps: </span>{triage.bugReport.steps}</p>
+          <p className="preserve-lines"><span className="text-muted-foreground">Expected: </span>{triage.bugReport.expected}</p>
+          <p className="preserve-lines"><span className="text-muted-foreground">Actual: </span>{triage.bugReport.actual}</p>
           <Button size="sm" variant="outline" className="mt-1" onClick={() => void copyBugReport()}>
             <ClipboardCopy className="mr-2 size-4" />
             Copy bug report

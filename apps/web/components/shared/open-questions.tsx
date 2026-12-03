@@ -33,7 +33,7 @@ export function OpenQuestions({
         </p>
         {action}
       </div>
-      <p className="mt-1 whitespace-pre-wrap">{text}</p>
+      <p className="mt-1 preserve-lines">{text}</p>
       {note && <p className="mt-1.5 text-xs text-muted-foreground">{note}</p>}
     </div>
   );

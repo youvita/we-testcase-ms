@@ -206,9 +206,9 @@ export function TestCaseQuickView({
                             {latest.environmentName && ` · ${latest.environmentName}`}
                           </span>
                         </div>
-                        {latest.actualResult && <p className="whitespace-pre-wrap">{latest.actualResult}</p>}
+                        {latest.actualResult && <p className="preserve-lines">{latest.actualResult}</p>}
                         {latest.comment && (
-                          <p className="whitespace-pre-wrap text-muted-foreground">{latest.comment}</p>
+                          <p className="preserve-lines text-muted-foreground">{latest.comment}</p>
                         )}
                         {detail.executions.length > 1 && (
                           <p className="text-xs text-muted-foreground">
@@ -297,7 +297,7 @@ function Field({
   if (!value) return null;
   return (
     <Section label={label} badge={badge}>
-      <p className="whitespace-pre-wrap">{value}</p>
+      <p className="preserve-lines">{value}</p>
     </Section>
   );
 }

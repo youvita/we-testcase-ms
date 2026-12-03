@@ -216,7 +216,7 @@ function Message({
           </p>
           {action}
         </div>
-        <p className={cn("mt-0.5 whitespace-pre-wrap", clamp && "line-clamp-1 text-muted-foreground")}>{body}</p>
+        <p className={cn("mt-0.5 preserve-lines", clamp && "line-clamp-1 text-muted-foreground")}>{body}</p>
       </div>
     </div>
   );

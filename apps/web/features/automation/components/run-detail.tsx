@@ -231,7 +231,7 @@ export function RunDetail({
           )}
 
           {run.error && (
-            <p className="whitespace-pre-wrap rounded-md bg-status-blocked/10 px-3 py-2 text-sm text-status-blocked">
+            <p className="preserve-lines rounded-md bg-status-blocked/10 px-3 py-2 text-sm text-status-blocked">
               {run.error}
             </p>
           )}
@@ -871,7 +871,7 @@ function OutcomeCard({
             {failed ? <XCircle className="size-4" /> : <AlertTriangle className="size-4" />}
             {failed ? "What went wrong" : "The script could not run"}
           </p>
-          {summary && <p className="whitespace-pre-wrap text-[15px] leading-relaxed">{summary}</p>}
+          {summary && <p className="preserve-lines text-[15px] leading-relaxed">{summary}</p>}
           <p className="text-xs text-muted-foreground">
             {!failed
               ? "Nothing was recorded on the test case. Fix the script and run it again."
