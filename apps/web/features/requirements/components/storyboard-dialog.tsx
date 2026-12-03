@@ -625,7 +625,7 @@ function ItemPanel({
           .map(([label, value]) => (
             <section key={label}>
               <h3 className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</h3>
-              <p className="whitespace-pre-wrap">{value}</p>
+              <p className="preserve-lines">{value}</p>
             </section>
           ))}
       </div>

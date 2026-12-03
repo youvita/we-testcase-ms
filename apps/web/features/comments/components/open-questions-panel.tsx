@@ -121,7 +121,7 @@ export function OpenQuestionsPanel({
         </div>
       ) : (
         <>
-          <p className="mt-1 whitespace-pre-wrap">{text}</p>
+          <p className="mt-1 preserve-lines">{text}</p>
           <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
             {note && <p className="text-xs text-muted-foreground">{note}</p>}
             {onAsk && text && (

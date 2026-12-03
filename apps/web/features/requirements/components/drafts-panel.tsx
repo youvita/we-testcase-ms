@@ -678,9 +678,11 @@ const questionCount = (text: string) => text.split("\n").filter((line) => line.t
 
 function DraftField({ label, text }: { label: string; text: string | null }) {
   return (
-    <div>
+    // min-w-0 and breaking long words: a JSON body or URL without spaces
+    // stays in its column instead of running into the next.
+    <div className="min-w-0">
       <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
-      <p className="whitespace-pre-wrap">{text || "—"}</p>
+      <p className="preserve-lines">{text || "—"}</p>
     </div>
   );
 }

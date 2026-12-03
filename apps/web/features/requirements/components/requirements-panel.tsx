@@ -927,7 +927,7 @@ function Detail({
       <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
         {label}
       </p>
-      <p className={cn("whitespace-pre-wrap", className)}>{text}</p>
+      <p className={cn("preserve-lines", className)}>{text}</p>
     </div>
   );
 }
