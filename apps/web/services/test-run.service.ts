@@ -9,6 +9,7 @@ import { badRequest, conflict, forbidden, HttpError, notFound } from "@/lib/api"
 import { type Role } from "@/lib/constants";
 import { isAdmin } from "@/lib/permissions";
 import { dropFrame } from "@/lib/live-frames";
+import { apiActualResult } from "@/utils/api-call-result";
 import { summariseFailure } from "@/utils/playwright-failure";
 import {
   AUTOMATABLE_PLATFORMS,
@@ -18,7 +19,9 @@ import {
   RUN_SPEEDS,
   type RunTriageDto,
   type RunArtifactDto,
+  type ApiCall,
   type FailedRequest,
+  type Platform,
   type RunArtifactKind,
   type RunnerItemResult,
   type RunnerJob,
@@ -743,6 +746,7 @@ export async function reportItemResult(
           createdById: true,
         },
       },
+      testCase: { select: { platform: true } },
     },
   });
   if (!item) throw notFound("Run item");
@@ -799,9 +803,13 @@ export async function reportItemResult(
   if (item.testCaseId && item.run.recordResults && recordAs) {
     const execution = await recordExecution(item.testCaseId, item.run.createdById, {
       status: recordAs,
-      // In plain words; the full error, log and script are on the run's page,
-      // which the history entry links to.
-      actualResult: recordAs === "PASSED" ? null : (failure?.actualResult ?? "The script failed."),
+      // In plain words, with an API case's requests and responses; the full
+      // error, log and script are on the run's page, which the entry links to.
+      actualResult: await automatedActualResult(
+        item.testCase?.platform,
+        artifacts,
+        recordAs === "PASSED" ? null : (failure?.actualResult ?? "The script failed."),
+      ),
       comment: `Automated — Run #${item.run.code} on ${item.run.environmentName}`,
       environmentName: item.run.environmentName,
     });
@@ -849,6 +857,7 @@ export async function recordDraftFailure(itemId: string, user: { id: string; nam
       artifacts: true,
       testCaseId: true,
       executionId: true,
+      testCase: { select: { platform: true } },
       run: {
         select: { code: true, purpose: true, recordResults: true, environmentName: true, projectId: true, createdById: true },
       },
@@ -868,7 +877,11 @@ export async function recordDraftFailure(itemId: string, user: { id: string; nam
   const failure = item.error ? summariseFailure(item.error, item.code) : null;
   const execution = await recordExecution(item.testCaseId, item.run.createdById, {
     status: failure?.beforeSteps ? "BLOCKED" : "FAILED",
-    actualResult: failure?.actualResult ?? "The script failed.",
+    actualResult: await automatedActualResult(
+      item.testCase?.platform,
+      readArtifacts(item.artifacts),
+      failure?.actualResult ?? "The script failed.",
+    ),
     comment: `Automated — Run #${item.run.code} on ${item.run.environmentName} · script confirmed by ${user.name}`,
     environmentName: item.run.environmentName,
   });
@@ -900,6 +913,7 @@ export async function recordScriptCheckPass(
       code: true,
       artifacts: true,
       executionId: true,
+      testCase: { select: { platform: true } },
       run: { select: { code: true, purpose: true, environmentName: true, projectId: true } },
     },
   });
@@ -911,7 +925,7 @@ export async function recordScriptCheckPass(
 
   const execution = await recordExecution(testCaseId, user.id, {
     status: "PASSED",
-    actualResult: null,
+    actualResult: await automatedActualResult(item.testCase?.platform, readArtifacts(item.artifacts), null),
     comment: `Automated — Script check${item.run.code ? ` #${item.run.code}` : ""} on ${item.run.environmentName} · reported by ${user.name}`,
     environmentName: item.run.environmentName,
   });
@@ -1016,6 +1030,32 @@ export async function waitForRun(runId: string, timeoutMs = 10 * 60_000) {
 }
 
 /** The requests that went wrong during a test, from its "network" artifact. */
+/** The API calls the script made (the "requests" artifact), as the run page shows them. */
+async function readApiCalls(artifacts: StoredArtifact[]): Promise<ApiCall[]> {
+  const requests = artifacts.find((a) => a.kind === "requests");
+  if (!requests) return [];
+  try {
+    const parsed = JSON.parse(await readFile(resolveStoredPath(requests.path), "utf8"));
+    return Array.isArray(parsed) ? (parsed as ApiCall[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * What a result says happened, for the case's history and its exports: the
+ * failure in plain words, and for an API case the requests and responses —
+ * a pass included, so it shows what was proved rather than nothing.
+ */
+async function automatedActualResult(
+  platform: Platform | undefined,
+  artifacts: StoredArtifact[],
+  failure: string | null,
+): Promise<string | null> {
+  if (platform !== "API") return failure;
+  return apiActualResult(await readApiCalls(artifacts), failure);
+}
+
 async function readFailedRequests(artifacts: StoredArtifact[]): Promise<FailedRequest[]> {
   const network = artifacts.find((a) => a.kind === "network");
   if (!network) return [];
