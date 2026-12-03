@@ -29,7 +29,7 @@ import {
   useScriptCardShown,
 } from "@/features/automation/script-card-visibility";
 import type { AiJobDto, Platform, RunEnvironmentDto, RunItemStatus, ScriptWritingResult, WebSite } from "@wetestcase/dto";
-import { ApiError, api, errorMessage } from "@/utils/api-client";
+import { api, errorMessage } from "@/utils/api-client";
 import { formatRelative } from "@/utils/format";
 
 import { NewRunDialog } from "./new-run-dialog";
@@ -99,6 +99,7 @@ export type LastAutomatedResult = {
 export function AutomationScriptCard({
   projectId,
   testCaseId,
+  tcId,
   platform,
   site = "WEB",
   script,
@@ -106,12 +107,13 @@ export function AutomationScriptCard({
   suggestedVariables,
   lastResult,
   latestWriteJob,
-  lastFinishedWriteJobId = null,
   signInCases = [],
   canManage,
 }: {
   projectId: string;
   testCaseId: string;
+  /** Its TC ID, for what is picked for Ask AI. */
+  tcId: string;
   platform: Platform;
   /** Web cases: the site its pages open on. */
   site?: WebSite;
@@ -122,8 +124,6 @@ export function AutomationScriptCard({
   lastResult: LastAutomatedResult;
   /** The newest "write with AI" job for this case, finished or not. */
   latestWriteJob: AiJobDto | null;
-  /** The newest one that finished — where "Keep trying" resumes after a broken job. */
-  lastFinishedWriteJobId?: string | null;
   /** Other automated Web cases that can sign in before this one runs. */
   signInCases?: { id: string; tcId: string; title: string }[];
   canManage: boolean;
@@ -296,31 +296,6 @@ export function AutomationScriptCard({
     }
   }
 
-  /** Keep the AI going from its last result with QA's hint. */
-  async function continueWithHint(hint: string): Promise<boolean> {
-    // A job that broke has no result of its own to continue; the last one
-    // that finished does.
-    const fromJobId = writeJob?.status === "SUCCEEDED" ? writeJob.id : lastFinishedWriteJobId;
-    if (!fromJobId) return false;
-    try {
-      const job = await api.post<AiJobDto>(`/api/test-cases/${testCaseId}/script/continue`, {
-        jobId: fromJobId,
-        hint,
-      });
-      setWriteJob(job);
-      toast.message("The AI is picking up from where it stopped…");
-      return true;
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 412) {
-        retryRef.current = () => void continueWithHint(hint);
-        setConnectOpen(true);
-      } else {
-        toast.error(errorMessage(error));
-      }
-      return false;
-    }
-  }
-
   /** Tab indents instead of leaving the editor. */
   return (
     <Card id="automation" className="scroll-mt-20">
@@ -382,6 +357,7 @@ export function AutomationScriptCard({
             <ScriptWritingPanel
               projectId={projectId}
               job={writeJob}
+              caseLabel={tcId}
               savedCode={script?.code ?? null}
               onUse={(next) => {
                 setCode(next);
@@ -389,11 +365,6 @@ export function AutomationScriptCard({
                 toast.message("Script placed in the editor — review it, then save.");
               }}
               onSaveAndReport={canManage ? saveAndReport : undefined}
-              onContinue={
-                canManage && (writeJob.status === "SUCCEEDED" || lastFinishedWriteJobId)
-                  ? continueWithHint
-                  : undefined
-              }
               onCancel={canManage ? cancelWriting : undefined}
             />
           )}

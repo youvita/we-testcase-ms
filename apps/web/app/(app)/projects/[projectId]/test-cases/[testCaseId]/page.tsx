@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 import { ChevronLeft, ChevronRight, CircleHelp } from "lucide-react";
 
 import { PageTour } from "@/components/coach-marks/tours";
+import { pickable } from "@/features/assistant/pickable";
 import { Breadcrumbs } from "@/components/layout/breadcrumbs";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -48,7 +49,7 @@ import {
 } from "@/lib/project-access";
 import { getSessionUser, requireUser } from "@/lib/session";
 import { getJob } from "@/services/ai-job.service";
-import { getLastFinishedScriptJob, getLatestScriptJob } from "@/services/ai-scripts.service";
+import { getLatestScriptJob } from "@/services/ai-scripts.service";
 import { getAutomationScript, listSignInCases } from "@/services/automation-script.service";
 import { listComments } from "@/services/comment.service";
 import { listAdmins, listRequirementQuestionsForCase } from "@/services/clarification.service";
@@ -103,7 +104,7 @@ export default async function TestCaseDetailPage({
   // project's URL.
   if (testCase.projectId !== projectId) notFound();
 
-  const [neighbours, comments, script, environments, lastRunItem, latestWrite, lastFinishedWrite, signInCases, people] = await Promise.all([
+  const [neighbours, comments, script, environments, lastRunItem, latestWrite, signInCases, people] = await Promise.all([
     getTestCaseNeighbours(projectId, testCase.tcId),
     listComments(testCaseId),
     getAutomationScript(testCaseId),
@@ -119,7 +120,6 @@ export default async function TestCaseDetailPage({
       select: { status: true, finishedAt: true, run: { select: { id: true, code: true } } },
     }),
     getLatestScriptJob(testCaseId),
-    getLastFinishedScriptJob(testCaseId),
     listSignInCases(projectId),
     listMentionable(projectId),
   ]);
@@ -192,12 +192,15 @@ export default async function TestCaseDetailPage({
   );
   const openCount = questionLines(questions.text).length;
   const unappliedAnswers = canEditCase ? answersToApply(comments).size : 0;
-  const details: { label: string; value: string | null }[] = [
+  const details: { label: string; field: "preconditions" | "steps" | "expectedResult"; value: string | null }[] = [
     // Read out plainly: "vars.LOGIN_ID" is how scripts say it, not people.
-    { label: "Preconditions", value: readableVars(text.preconditions) },
-    { label: "Steps", value: readableVars(text.steps) },
-    { label: "Expected result", value: readableVars(text.expectedResult) },
+    { label: "Preconditions", field: "preconditions", value: readableVars(text.preconditions) },
+    { label: "Steps", field: "steps", value: readableVars(text.steps) },
+    { label: "Expected result", field: "expectedResult", value: readableVars(text.expectedResult) },
   ];
+  /** The case, or one part of it, to pick for Ask AI while its panel is open. */
+  const pickCase = (what: string, field?: "preconditions" | "steps" | "expectedResult" | "requirements") =>
+    pickable({ kind: "test-case", testCaseId: testCase.id, label: `${testCase.tcId} · ${what}`, field });
 
   return (
     <ExecutionEditorProvider>
@@ -319,7 +322,7 @@ export default async function TestCaseDetailPage({
                 />
                 </div>
               </CardHeader>
-              <CardContent className="space-y-5">
+              <CardContent className="space-y-5" {...pickCase("test case")}>
                 <RequirementChangedNotice
                   projectId={projectId}
                   testCaseId={testCase.id}
@@ -348,7 +351,7 @@ export default async function TestCaseDetailPage({
                 ) : (
                   details.map((detail) =>
                     detail.value ? (
-                      <div key={detail.label} className="space-y-1.5">
+                      <div key={detail.label} className="space-y-1.5" {...pickCase(detail.label.toLowerCase(), detail.field)}>
                         <h3 className="flex flex-wrap items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
                           {detail.label}
                           {detail.label === "Expected result" && openCount > 0 && (
@@ -377,7 +380,7 @@ export default async function TestCaseDetailPage({
                   )
                 )}
                 {testCase.requirements.length > 0 && (
-                  <div className="space-y-1.5">
+                  <div className="space-y-1.5" {...pickCase("verifies requirements", "requirements")}>
                     <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
                       Verifies requirements
                     </h3>
@@ -412,6 +415,7 @@ export default async function TestCaseDetailPage({
             <AutomationScriptCard
               projectId={projectId}
               testCaseId={testCase.id}
+              tcId={testCase.tcId}
               platform={testCase.platform}
               site={testCase.site}
               canManage={canManageTestCases(user.role)}
@@ -426,7 +430,6 @@ export default async function TestCaseDetailPage({
                 }
               }
               latestWriteJob={latestWriteJob}
-              lastFinishedWriteJobId={lastFinishedWrite?.id ?? null}
               // Signing in to one site does not sign in to the other.
               signInCases={signInCases.filter((c) => c.id !== testCase.id && c.site === testCase.site)}
               lastResult={

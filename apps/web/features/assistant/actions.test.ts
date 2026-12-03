@@ -125,6 +125,22 @@ group("reading Ask AI's answer", () => {
     ).toBe("Recorded a result on TC-12 — Result: Failed · Actual result: No search field.");
   });
 
+  it("sends the AI back to a case's script with what QA told Ask AI", () => {
+    const action = { type: "keep_trying", testCaseId: "tc12", jobId: "job1", hint: "The header X-Api-Key is required." } as const;
+    expect(describe(action, links)).toMatchObject({
+      title: "Send the AI back to the script of TC-12",
+      confirm: "Keep trying",
+      fields: [{ key: "hint", kind: "textarea", required: true }],
+    });
+    expect(summarise(action, links)).toBe(
+      "Sent the AI back to the script of TC-12 — What the AI should know: The header X-Api-Key is required.",
+    );
+    expect(splitReply(`I'll send it back.\n\`\`\`action\n${JSON.stringify(action)}\n\`\`\``)[1]).toMatchObject({
+      kind: "action",
+      action,
+    });
+  });
+
   it("reads a question the AI asks before acting, with its answers to click", () => {
     const parts = splitReply(
       'Sure.\n```ask\n{"question":"Which role should the new user have?","options":["Admin","QA","Developer"]}\n```',

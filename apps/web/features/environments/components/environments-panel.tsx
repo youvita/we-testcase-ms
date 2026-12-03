@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowRightLeft,
@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   Star,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -52,6 +53,7 @@ import {
 import { api, errorMessage } from "@/utils/api-client";
 import type { SuggestedVariable } from "@/utils/case-variables";
 import { missingVariables } from "@/utils/environment-variables";
+import { readPostmanEnvironment, skippedSummary } from "@/utils/postman-environment";
 
 /**
  * Where runs point. Each environment has a base URL per platform and named
@@ -335,6 +337,51 @@ export function EnvironmentDialog({
     );
   }
 
+  const postmanInput = useRef<HTMLInputElement>(null);
+  /**
+   * A Postman environment export, read here into the API section: its
+   * variables added (or updated, by name), and the base URL filled in when
+   * it is blank. Nothing is saved until Save.
+   */
+  async function importPostman(file: File) {
+    let found;
+    try {
+      found = readPostmanEnvironment(await file.text());
+    } catch (error) {
+      toast.error(errorMessage(error));
+      return;
+    }
+    const keys = new Set(variables.map((v) => v.key.trim().toUpperCase()));
+    const updated = found.variables.filter((v) => keys.has(v.key)).length;
+    setVariables((rows) => {
+      const next = rows.map((row) => {
+        const match = found.variables.find((v) => v.key === row.key.trim().toUpperCase());
+        // Same name: the file's value, with a stored secret staying secret.
+        return match ? { ...row, value: match.value, secret: row.secret || match.secret } : row;
+      });
+      const added = found.variables
+        .filter((v) => !keys.has(v.key))
+        .map((v) => ({ key: v.key, value: v.value, secret: v.secret, stored: false, group: "API" as const }));
+      return [...next, ...added];
+    });
+    const filledBaseUrl = !apiBaseUrl.trim() && found.baseUrl;
+    if (filledBaseUrl) setApiBaseUrl(found.baseUrl!);
+    const added = found.variables.length - updated;
+    const skipped = skippedSummary(found.skipped);
+    const done = [
+      added && `${added} added`,
+      updated && `${updated} updated`,
+      filledBaseUrl && "base URL set",
+    ].filter(Boolean);
+    if (!done.length) {
+      toast.error("Nothing to import", { description: skipped ? `Skipped ${skipped}` : undefined });
+      return;
+    }
+    toast.success(`Variables imported: ${done.join(", ")}`, {
+      description: `${skipped ? `Skipped ${skipped}. ` : ""}Save to keep them.`,
+    });
+  }
+
   function update(index: number, patch: Partial<VariableRow>) {
     setVariables((rows) => rows.map((row, i) => (i === index ? { ...row, ...patch } : row)));
   }
@@ -458,6 +505,19 @@ export function EnvironmentDialog({
                     <h3 className="text-sm font-medium">{section.title}</h3>
                     <p className="text-xs text-muted-foreground">{section.hint}</p>
                   </div>
+                  {section.key === "API" && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 shrink-0 px-2 text-xs"
+                      title="Read the variables of a Postman environment export (.postman_environment.json)"
+                      onClick={() => postmanInput.current?.click()}
+                    >
+                      <Upload className="mr-1 size-3.5" />
+                      Import Postman
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     size="sm"
@@ -558,6 +618,18 @@ export function EnvironmentDialog({
               </section>
             );
           })}
+
+          <input
+            ref={postmanInput}
+            type="file"
+            accept=".json,application/json"
+            className="hidden"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (file) void importPostman(file);
+            }}
+          />
 
           <p className="text-xs text-muted-foreground">
             Scripts read every variable as <code className="font-mono">vars.NAME</code>, whichever site it is under.
