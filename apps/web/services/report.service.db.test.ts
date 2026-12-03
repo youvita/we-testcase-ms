@@ -161,12 +161,21 @@ describe("exporting the filtered test case list", () => {
 
 describe("the results report's case sheets", () => {
   it("leave out Sub-module and Platform, and import back without changing either", async () => {
-    const { project, module } = await createProject();
+    const { project, module, owner } = await createProject();
     await prisma.project.update({ where: { id: project.id }, data: { platforms: ["WEB", "API"] } });
     const api = await createTestCase(project.id, module.id, "TC-API-1", "Token is issued");
     await prisma.testCase.update({
       where: { id: api.id },
       data: { platform: "API", subModule: "Token", status: "FAILED" },
+    });
+
+    await prisma.testExecution.create({
+      data: {
+        testCaseId: api.id,
+        testerId: owner.id,
+        status: "FAILED",
+        actualResult: 'POST /oauth2/token → 401 Unauthorized\nRequest:\ngrant_type=client_credentials\nResponse:\n{"code":"900902"}',
+      },
     });
 
     const cases = await buildExcelReport(project.id, "cases");
@@ -180,7 +189,11 @@ describe("the results report's case sheets", () => {
       "Test Type",
       "Priority",
       "Status",
+      "Remarks",
     ]);
+    // The latest result's actual result, e.g. an API case's request and response.
+    const apiRow = sheet(cases, "Test Cases").find((row) => row[0] === "TC-API-1")!;
+    expect(apiRow.at(-1)).toContain("POST /oauth2/token → 401 Unauthorized\nRequest:");
     const failed = sheet(await buildExcelReport(project.id, "failed"), "Failed & Blocked")[0];
     expect(failed).not.toContain("Sub-module");
     expect(failed).not.toContain("Platform");

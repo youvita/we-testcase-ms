@@ -1,4 +1,8 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { prisma } from "@/lib/prisma";
 import { createProject, createTestCase, createUser, resetDatabase } from "@/test/db";
@@ -132,6 +136,70 @@ describe("a failed automated case in its history", () => {
     const execution = await latest(testCase.id);
     expect(execution.status).toBe("FAILED");
     expect(execution.actualResult).toMatch(/^At step 1 \(Save the customer\): the text “Saved” did not appear within 5 s\./);
+  });
+});
+
+describe("an automated API case in its history", () => {
+  let uploads: string;
+  beforeAll(async () => {
+    uploads = await mkdtemp(path.join(os.tmpdir(), "wtc-api-result-"));
+    process.env.UPLOAD_DIR = uploads;
+  });
+  afterAll(async () => {
+    await rm(uploads, { recursive: true, force: true });
+    delete process.env.UPLOAD_DIR;
+  });
+
+  const calls = [
+    {
+      method: "POST",
+      url: "https://api.example.com/uat/oauth2/token",
+      status: 200,
+      statusText: "OK",
+      durationMs: 90,
+      requestBody: "grant_type=client_credentials",
+      responseType: "application/json",
+      responseBody: '{\n  "access_token": "eyJ.real.token",\n  "expires_in": 3600\n}',
+    },
+    {
+      method: "POST",
+      url: "https://api.example.com/uat/qr-service/generate-qr/static",
+      status: 200,
+      statusText: "OK",
+      durationMs: 210,
+      requestBody: '{\n  "billRefId": "KBPB0002"\n}',
+      responseType: "application/json",
+      responseBody: '{\n  "code": "000"\n}',
+    },
+  ];
+
+  async function runOne(platform: "API" | "WEB") {
+    const { project, module, owner } = await createProject();
+    const testCase = await createTestCase(project.id, module.id, "TC-1");
+    await prisma.testCase.update({ where: { id: testCase.id }, data: { platform } });
+    const run = await prisma.testRun.create({
+      data: { projectId: project.id, number: 3, environmentName: "UAT", createdById: owner.id, status: "RUNNING" },
+    });
+    const item = await prisma.testRunItem.create({
+      data: { runId: run.id, testCaseId: testCase.id, position: 0, code: "await request.post('/oauth2/token');" },
+    });
+    await reportItemResult(item.id, { status: "PASSED" }, [
+      { kind: "requests", name: "api-calls.json", bytes: Buffer.from(JSON.stringify(calls)) },
+    ]);
+    return prisma.testExecution.findFirstOrThrow({ where: { testCaseId: testCase.id } });
+  }
+
+  it("records a pass with its requests and responses, tokens hidden", async () => {
+    const execution = await runOne("API");
+    expect(execution.status).toBe("PASSED");
+    expect(execution.actualResult).toContain("1. POST /uat/oauth2/token → 200 OK\nRequest:\ngrant_type=client_credentials");
+    expect(execution.actualResult).toContain('2. POST /uat/qr-service/generate-qr/static → 200 OK\nRequest:\n{\n  "billRefId": "KBPB0002"\n}');
+    expect(execution.actualResult).toContain('"access_token": "••••••"');
+    expect(execution.actualResult).not.toContain("eyJ.real.token");
+  });
+
+  it("leaves a Web case's pass as it was", async () => {
+    expect((await runOne("WEB")).actualResult).toBeNull();
   });
 });
 

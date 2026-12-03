@@ -239,12 +239,12 @@ function ExecutionEntry({
                       onClick={(event) => event.stopPropagation()}
                     >
                       <Bot className="size-3" />
-                      Automated · Run #{execution.runItem.run.code ?? execution.runItem.run.number}
+                      Automated · {runLabel(execution.runItem.run)}
                     </Link>
                   ) : (
                     <span className="inline-flex items-center gap-1">
                       <Bot className="size-3" />
-                      Automated · Run #{execution.runItem.run.code ?? execution.runItem.run.number}
+                      Automated · {runLabel(execution.runItem.run)}
                     </span>
                   )}
                 </>
@@ -373,4 +373,10 @@ function ExecutionEntry({
       </div>
     </li>
   );
+}
+
+/** "Run #4N2XH"; a script check has no number of its own. */
+function runLabel(run: { code: string | null; number: number | null }) {
+  const id = run.code ?? run.number;
+  return id ? `Run #${id}` : "Script check";
 }

@@ -45,6 +45,9 @@ const CASE_SHEET_HEADER = [
   "Test Type",
   "Priority",
   "Status",
+  // The latest result's actual result: what a tester saw, or for an
+  // automated API case its requests and responses. Ignored on import.
+  "Remarks",
 ];
 import { clientTestedOn } from "@/utils/client-results";
 import { formatDate, formatDateTime } from "@/utils/format";
@@ -491,7 +494,7 @@ export async function buildExcelReport(
   XLSX.utils.book_append_sheet(workbook, summarySheet, "Summary");
 
   if (scope === "cases") {
-    // Case definition + status only — no execution narrative columns.
+    // Case definition + status, and the latest result's remarks.
     const caseHeader = CASE_SHEET_HEADER;
 
     const caseRows = rows.map((tc) => [
@@ -504,6 +507,7 @@ export async function buildExcelReport(
       TEST_TYPE_LABELS[tc.testType],
       PRIORITY_LABELS[tc.priority],
       EXECUTION_STATUS_LABELS[tc.status],
+      tc.executions[0]?.actualResult ?? "",
     ]);
 
     const caseSheet = XLSX.utils.aoa_to_sheet([caseHeader, ...caseRows]);
@@ -517,6 +521,7 @@ export async function buildExcelReport(
       { wch: 12 },
       { wch: 10 },
       { wch: 10 },
+      { wch: 60 },
     ];
     caseSheet["!autofilter"] = {
       ref: XLSX.utils.encode_range({
