@@ -59,7 +59,7 @@ export async function listProjects(options?: {
       : {}),
   };
 
-  const [projects, grouped, moduleCounts, smokeCounts] = await Promise.all([
+  const [projects, grouped, moduleCounts, scenarios] = await Promise.all([
     prisma.project.findMany({
       where,
       include: { productOwner: productOwnerSelect, members: memberSelect, ...environmentInclude },
@@ -73,10 +73,16 @@ export async function listProjects(options?: {
       by: ["projectId"],
       _count: { _all: true },
     }),
-    prisma.testCase.groupBy({
-      by: ["projectId"],
-      where: { smokePosition: { not: null }, script: { isNot: null } },
-      _count: { _all: true },
+    // Each scenario with how many of its cases would run: those with a script.
+    prisma.scenario.findMany({
+      where: { project: where },
+      orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+      select: {
+        id: true,
+        name: true,
+        projectId: true,
+        _count: { select: { cases: { where: { testCase: { deletedAt: null, script: { isNot: null } } } } } },
+      },
     }),
   ]);
 
@@ -96,7 +102,9 @@ export async function listProjects(options?: {
     // Flattened so the UI never sees the join row.
     members: members.map((member) => member.user),
     moduleCount: modulesByProject.get(project.id) ?? 0,
-    smokeCount: smokeCounts.find((row) => row.projectId === project.id)?._count._all ?? 0,
+    scenarios: scenarios
+      .filter((row) => row.projectId === project.id)
+      .map((row) => ({ id: row.id, name: row.name, caseCount: row._count.cases })),
     stats: buildBreakdown(statsByProject.get(project.id) ?? {}),
   }));
 }
