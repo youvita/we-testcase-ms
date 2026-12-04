@@ -166,7 +166,7 @@ function credentialProblem(credential) {
   return null;
 }
 
-function spawnClaude(body, prompt, imageDir, stream, credential) {
+function spawnClaude(body, prompt, imageDir, systemFile, stream, credential) {
   const args = [
     '--print',
     '--output-format',
@@ -183,8 +183,7 @@ function spawnClaude(body, prompt, imageDir, stream, credential) {
     '--model',
     String(body.model ?? 'sonnet'),
   ];
-  const system = systemText(body.system);
-  if (system) args.push('--append-system-prompt', system);
+  if (systemFile) args.push('--append-system-prompt-file', systemFile);
 
   // Thinking and effort are env-only knobs for the headless CLI. Thinking is off unless
   // the request asked, which is also what the API does with a real key.
@@ -294,11 +293,24 @@ async function handleMessages(req, res, body) {
     res.end(errorBody('The request had no text to send.'));
     return;
   }
+  // The system prompt goes to the CLI as a file. On the command line, Linux refuses any one
+  // argument over 128 KB (spawn E2BIG), and Ask AI's — a requirement and its cases — gets there.
+  const system = systemText(body.system);
+  const systemDir = system ? await mkdtemp(join(tmpdir(), 'we-adp-system-')) : undefined;
+  const systemFile = systemDir ? join(systemDir, 'system.txt') : undefined;
   const cleanup = () => {
     if (imageDir) void rm(imageDir, { recursive: true, force: true });
+    if (systemDir) void rm(systemDir, { recursive: true, force: true });
   };
 
-  const child = spawnClaude(body, prompt, imageDir, stream, credential);
+  let child;
+  try {
+    if (systemFile) await writeFile(systemFile, system, 'utf8');
+    child = spawnClaude(body, prompt, imageDir, systemFile, stream, credential);
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
   let stdout = '';
   let stderrTail = '';
   let finished = false;
