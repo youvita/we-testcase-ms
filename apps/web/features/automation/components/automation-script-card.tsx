@@ -8,9 +8,11 @@ import {
   Code2,
   Download,
   Loader2,
+  MoreHorizontal,
   PencilRuler,
   Play,
   Save,
+  Settings2,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -18,12 +20,23 @@ import {
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Card, CardContent } from "@/components/ui/card";
 import { CollapsibleCardHeader } from "@/components/shared/collapsible-card-header";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { ClaudeConnectionDialog } from "@/features/ai/components/claude-connection-dialog";
 import { isJobActive, useAiJob } from "@/features/ai/use-ai-job";
 import { downloadCaseScript } from "@/features/automation/download-scripts";
+import { EnvironmentDialog } from "@/features/environments/components/environments-panel";
 import {
   setScriptCardShown,
   useScriptCardShown,
@@ -133,6 +146,7 @@ export function AutomationScriptCard({
   const [saving, setSaving] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [runOpen, setRunOpen] = useState(false);
+  const [editingEnv, setEditingEnv] = useState<RunEnvironmentDto | null>(null);
   // The code itself stays folded until asked for.
   const [showScript, setShowScript] = useState(false);
   const [writeOpen, setWriteOpen] = useState(false);
@@ -178,6 +192,67 @@ export function AutomationScriptCard({
   // The header only opens and closes the card. Whether a case without a
   // script has the card at all is the Automation button's call.
   const open = expanded;
+  const canEditEnvironment = canManage && environments.length > 0;
+  const canRemove = canManage && (Boolean(script) || !isJobActive(writeJob));
+
+  const moreMenu = (canEditEnvironment || script || canRemove) && (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="sm" variant="ghost" className="size-8 p-0" aria-label="More" title="More">
+          <MoreHorizontal className="size-4" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-52">
+        {canEditEnvironment &&
+          (environments.length === 1 ? (
+            <DropdownMenuItem onSelect={() => setEditingEnv(environments[0]!)}>
+              <Settings2 className="mr-2 size-4" />
+              Edit environment
+            </DropdownMenuItem>
+          ) : (
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <Settings2 className="mr-2 size-4" />
+                Edit environment
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                {environments.map((env) => (
+                  <DropdownMenuItem key={env.id} onSelect={() => setEditingEnv(env)}>
+                    {env.name}
+                    {env.isDefault && (
+                      <span className="ml-auto pl-4 text-xs text-muted-foreground">Default</span>
+                    )}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          ))}
+        {script && (
+          <DropdownMenuItem
+            title="The saved script as a runnable Playwright file (.spec.ts)"
+            onSelect={() => void downloadCaseScript(testCaseId)}
+          >
+            <Download className="mr-2 size-4" />
+            Download script
+          </DropdownMenuItem>
+        )}
+        {canRemove && (
+          <>
+            {(canEditEnvironment || script) && <DropdownMenuSeparator />}
+            <DropdownMenuItem
+              className="text-destructive focus:text-destructive"
+              title={script || writeJob ? "Take the case back to manual" : "Take this card away"}
+              // Nothing to lose without a script, the AI's work or a draft: no question.
+              onSelect={() => (script || writeJob || code.trim() ? setDeleteOpen(true) : removeCard())}
+            >
+              <Trash2 className="mr-2 size-4" />
+              Remove
+            </DropdownMenuItem>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 
   const header = (description: React.ReactNode) => (
     <CollapsibleCardHeader
@@ -191,6 +266,7 @@ export function AutomationScriptCard({
         </>
       }
       description={description}
+      actions={moreMenu}
     />
   );
 
@@ -434,17 +510,6 @@ export function AutomationScriptCard({
                   Run this case
                 </Button>
               )}
-              {script && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  title="The saved script as a runnable Playwright file (.spec.ts)"
-                  onClick={() => void downloadCaseScript(testCaseId)}
-                >
-                  <Download className="mr-2 size-4" />
-                  Download script
-                </Button>
-              )}
               {editorOpen && code.trim() && (
                 <Button
                   size="sm"
@@ -495,19 +560,6 @@ export function AutomationScriptCard({
                   Hide script
                 </Button>
               )}
-              {canManage && (script || !isJobActive(writeJob)) && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="ml-auto"
-                  title={script || writeJob ? "Take the case back to manual" : "Take this card away"}
-                  // Nothing to lose without a script, the AI's work or a draft: no question.
-                  onClick={() => (script || writeJob || code.trim() ? setDeleteOpen(true) : removeCard())}
-                >
-                  <Trash2 className="mr-2 size-4" />
-                  Remove
-                </Button>
-              )}
             </div>
           )}
         </CardContent>
@@ -530,6 +582,14 @@ export function AutomationScriptCard({
           retryRef.current = retry;
           setConnectOpen(true);
         }}
+      />
+
+      <EnvironmentDialog
+        projectId={projectId}
+        environment={editingEnv}
+        onClose={() => setEditingEnv(null)}
+        otherEnvironments={environments.filter((env) => env.id !== editingEnv?.id)}
+        suggestedVariables={suggestedVariables}
       />
 
       <ClaudeConnectionDialog

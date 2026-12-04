@@ -29,6 +29,7 @@ import type { SubModuleOption } from "@/types";
 
 import { WatchLiveFields, type LiveChoice } from "./live-view";
 import { NoEnvironmentHint } from "@/features/environments/components/no-environment-hint";
+import { EnvironmentSelect } from "@/features/environments/components/environment-select";
 
 const NO_SIGN_IN = "none";
 
@@ -136,18 +137,12 @@ export function NewRunDialog({
           <div className="space-y-4">
             <div className="space-y-2">
               <Label>Environment</Label>
-              <Select value={selectedEnv} onValueChange={setEnvironmentId}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {environments.map((env) => (
-                    <SelectItem key={env.id} value={env.id}>
-                      {env.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <EnvironmentSelect
+                projectId={projectId}
+                environments={environments}
+                value={selectedEnv}
+                onChange={setEnvironmentId}
+              />
             </div>
 
             {testCaseIds && testCaseIds.length > 1 && (

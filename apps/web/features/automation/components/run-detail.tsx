@@ -5,7 +5,7 @@ import { useClientPagination } from "@/hooks/use-client-pagination";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Bug, ChevronDown, ChevronLeft, ChevronRight, Download, Expand, Loader2, PlayCircle, Sparkles, Square, XCircle } from "lucide-react";
+import { AlertTriangle, Bug, ChevronDown, ChevronLeft, ChevronRight, Download, Expand, Loader2, Pencil, PlayCircle, Sparkles, Square, XCircle } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -16,7 +16,7 @@ import { PlatformBadge } from "@/components/shared/priority-badge";
 import { withBasePath } from "@/lib/base-path";
 import { cn } from "@/lib/utils";
 import { ClaudeConnectionDialog } from "@/features/ai/components/claude-connection-dialog";
-import type { AiJobDto, ApiCall, AssistantRef, TestRunDetailDto, TestRunItemDto } from "@wetestcase/dto";
+import type { AiJobDto, ApiCall, AssistantRef, RunEnvironmentDto, TestRunDetailDto, TestRunItemDto } from "@wetestcase/dto";
 import { ApiError, api, errorMessage } from "@/utils/api-client";
 import { formatBytes, formatDateTime } from "@/utils/format";
 
@@ -24,6 +24,7 @@ import { RunStatusBadge, formatDuration, isRunActive } from "./run-status-badge"
 import { RunPrompts } from "./run-prompts";
 import { LiveView } from "./live-view";
 import { QrPreviews } from "./qr-previews";
+import { EnvironmentDialog } from "@/features/environments/components/environments-panel";
 import { TriageCard } from "./triage-card";
 import { CodeView } from "@/components/shared/code-view";
 import { errorHeadline, findErrorLine } from "@/utils/error-line";
@@ -189,6 +190,9 @@ export function RunDetail({
                 {run.inOrder && " · one at a time, in order"}
               </span>
             </div>
+            {canManage && run.environmentId && (
+              <EditRunEnvironmentButton projectId={projectId} environmentId={run.environmentId} />
+            )}
             {canManage && !active && unexplained.length > 0 && (
               <Button size="sm" variant="outline" onClick={() => void explain("all")}>
                 <Sparkles className="mr-2 size-4" />
@@ -566,6 +570,47 @@ function RunItemRow({
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * The run's environment, opened for editing here: a wrong base URL or
+ * variable is often what a failed run shows, and the fix is one form away.
+ */
+function EditRunEnvironmentButton({ projectId, environmentId }: { projectId: string; environmentId: string }) {
+  const [environments, setEnvironments] = useState<RunEnvironmentDto[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const editing = environments?.find((env) => env.id === environmentId) ?? null;
+
+  async function open() {
+    setLoading(true);
+    try {
+      const list = await api.get<RunEnvironmentDto[]>(`/api/projects/${projectId}/run-environments`);
+      if (!list.some((env) => env.id === environmentId)) {
+        toast.error("This run's environment has been deleted.");
+        return;
+      }
+      setEnvironments(list);
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <>
+      <Button size="sm" variant="outline" disabled={loading} onClick={() => void open()}>
+        {loading ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Pencil className="mr-2 size-4" />}
+        Edit environment
+      </Button>
+      <EnvironmentDialog
+        projectId={projectId}
+        environment={editing}
+        onClose={() => setEnvironments(null)}
+        otherEnvironments={environments?.filter((env) => env.id !== environmentId)}
+      />
+    </>
   );
 }
 

@@ -55,6 +55,7 @@ import { diffLines } from "@/utils/line-diff";
 import { CodeView } from "@/components/shared/code-view";
 import { errorHeadline, findErrorLine } from "@/utils/error-line";
 import { NoEnvironmentHint } from "@/features/environments/components/no-environment-hint";
+import { EnvironmentSelect } from "@/features/environments/components/environment-select";
 import type { SuggestedVariable } from "@/utils/case-variables";
 import { useAssistant } from "@/features/assistant/assistant-provider";
 import { pickable } from "@/features/assistant/page-picker";
@@ -156,18 +157,13 @@ export function WriteWithClaudeDialog({
           <div className="space-y-4">
             <div className="space-y-2">
               <Label>Try it against</Label>
-              <Select value={selected} onValueChange={setEnvironmentId}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {environments.map((env) => (
-                    <SelectItem key={env.id} value={env.id}>
-                      {env.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <EnvironmentSelect
+                projectId={projectId}
+                environments={environments}
+                value={selected}
+                onChange={setEnvironmentId}
+                suggestedVariables={suggestedVariables}
+              />
             </div>
             {platform === "WEB" && (
               <div className="space-y-2">
