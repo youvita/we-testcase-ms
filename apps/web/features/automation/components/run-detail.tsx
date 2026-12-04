@@ -23,6 +23,7 @@ import { formatBytes, formatDateTime } from "@/utils/format";
 import { RunStatusBadge, formatDuration, isRunActive } from "./run-status-badge";
 import { RunPrompts } from "./run-prompts";
 import { LiveView } from "./live-view";
+import { QrPreviews } from "./qr-previews";
 import { TriageCard } from "./triage-card";
 import { CodeView } from "@/components/shared/code-view";
 import { errorHeadline, findErrorLine } from "@/utils/error-line";
@@ -637,6 +638,7 @@ function ApiCallsList({ url }: { url: string }) {
                       </pre>
                     </div>
                   )}
+                  <QrPreviews body={call.responseBody} />
                 </div>
               </details>
             </li>
