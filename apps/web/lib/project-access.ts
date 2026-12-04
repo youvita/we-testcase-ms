@@ -271,6 +271,14 @@ export async function assertRunEnvironmentAccess(environmentId: string, user: Se
   await assertProjectScopedAccess(found, "Environment", user);
 }
 
+export async function assertScenarioAccess(scenarioId: string, user: SessionUser) {
+  const found = await prisma.scenario.findUnique({
+    where: { id: scenarioId },
+    select: { project: { select: accessSelect } },
+  });
+  await assertProjectScopedAccess(found, "Scenario", user);
+}
+
 export async function assertTestRunAccess(runId: string, user: SessionUser) {
   const found = await prisma.testRun.findUnique({
     where: { id: runId },

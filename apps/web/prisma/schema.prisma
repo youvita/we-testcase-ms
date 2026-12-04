@@ -367,6 +367,8 @@ model Project {
   smokeSignInTestCaseId String?
   smokeSignIn           TestCase? @relation("ProjectSmokeSignIn", fields: [smokeSignInTestCaseId], references: [id], onDelete: SetNull)
 
+  scenarios Scenario[]
+
   poQuestions PoQuestion[]
 
   @@index([status])
@@ -496,6 +498,9 @@ model TestCase {
   /// A smoke test runs these one at a time, in this order.
   smokePosition Int?
   smokeSignInOf Project[] @relation("ProjectSmokeSignIn")
+
+  scenarioCases    ScenarioCase[]
+  scenarioSignInOf Scenario[]     @relation("ScenarioSignIn")
 
   @@unique([projectId, tcId])
   @@index([projectId, smokePosition])
@@ -1032,8 +1037,13 @@ model TestRun {
 
   /// Write results to the test cases as executions, as a manual run would.
   recordResults Boolean @default(true)
-  /// Started as the project's smoke test.
+  /// Started as the project's smoke test (before scenarios).
   smoke         Boolean @default(false)
+
+  /// The scenario it ran; its name is kept for when the scenario is deleted.
+  scenarioId   String?
+  scenario     Scenario? @relation(fields: [scenarioId], references: [id], onDelete: SetNull)
+  scenarioName String?
 
   /// One case at a time, in list order — for cases that depend on each
   /// other's data. Otherwise they run side by side.
@@ -1232,4 +1242,45 @@ enum TestCaseOrigin {
   REQUIREMENTS
   /// AI-written while exploring the app, accepted from Review drafts.
   EXPLORE
+}
+
+/// A prepared flow of automated cases — Web, Admin and API mixed — run one at
+/// a time in its order against one environment, every case even after one
+/// fails, without recording results on the cases. A case can save() a value
+/// for the cases after it. "Smoke test" is one of them.
+model Scenario {
+  id        String   @id @default(cuid())
+  name      String
+  /// Its place among the project's scenarios, from 0.
+  position  Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  /// The Web case whose script signs in once for the run.
+  signInTestCaseId String?
+  signIn           TestCase? @relation("ScenarioSignIn", fields: [signInTestCaseId], references: [id], onDelete: SetNull)
+
+  cases ScenarioCase[]
+  runs  TestRun[]
+
+  @@unique([projectId, name])
+  @@index([projectId, position])
+}
+
+/// A case's place in a scenario, from 0. A case can be in several scenarios.
+model ScenarioCase {
+  position Int
+
+  scenarioId String
+  scenario   Scenario @relation(fields: [scenarioId], references: [id], onDelete: Cascade)
+
+  testCaseId String
+  testCase   TestCase @relation(fields: [testCaseId], references: [id], onDelete: Cascade)
+
+  @@id([scenarioId, testCaseId])
+  @@index([scenarioId, position])
+  @@index([testCaseId])
 }

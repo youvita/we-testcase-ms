@@ -80,8 +80,8 @@ export type ProjectWithStats = Project & {
   /** The run environments it could default to. */
   runEnvironments: ProjectEnvironmentOption[];
   moduleCount: number;
-  /** Automated cases in its smoke test: what "Run smoke test" would run. */
-  smokeCount: number;
+  /** Its scenarios, each with how many automated cases a run of it would run. */
+  scenarios: { id: string; name: string; caseCount: number }[];
   stats: import("@wetestcase/dto").StatusBreakdown;
 };
 

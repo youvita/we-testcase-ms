@@ -376,8 +376,8 @@ export type TestRunDto = {
   status: TestRunStatus;
   environmentName: string;
   recordResults: boolean;
-  /** Started as the project's smoke test. */
-  smoke: boolean;
+  /** The scenario it ran (e.g. "Smoke test"), kept after the scenario is deleted. */
+  scenarioName: string | null;
   liveView: boolean;
   slowMoMs: number;
   inOrder: boolean;
@@ -656,20 +656,25 @@ export type ProjectCopySummary = {
   requirementLinks: number;
 };
 
-/** A project's smoke test: automated cases run one at a time, in order. */
-export interface SmokeTestDto {
+/**
+ * A prepared flow of automated cases — Web, Admin and API mixed — run one at
+ * a time in its order. "Smoke test" is one.
+ */
+export interface ScenarioDto {
+  id: string;
+  name: string;
   /** The Web case whose script signs in once for the run. */
   signInTestCaseId: string | null;
-  cases: SmokeTestCaseDto[];
+  cases: ScenarioCaseDto[];
 }
 
-export interface SmokeTestCaseDto {
+export interface ScenarioCaseDto {
   id: string;
   tcId: string;
   title: string;
   platform: Platform;
   module: string;
-  /** Without a script, it is skipped when the smoke test runs. */
+  /** Without a script, it is skipped when the scenario runs. */
   hasScript: boolean;
 }
 

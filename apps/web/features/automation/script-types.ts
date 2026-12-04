@@ -77,9 +77,18 @@ declare const env: {
  *     const otp = await ask("Enter the 6-digit code sent by SMS");
  */
 declare function ask(question: string, options?: { timeoutSeconds?: number }): Promise<string>;
-/** The environment's variables, by name. */
+/**
+ * Keep a value for the cases that run after this one — the later steps of a
+ * scenario — which read it as vars.NAME. Anything JSON can hold. A secret
+ * one (a token) is masked wherever it would show.
+ *
+ *     save("qrId", body.data.qrId);
+ *     save("accessToken", body.access_token, { secret: true });
+ */
+declare function save(name: string, value: unknown, options?: { secret?: boolean }): void;
+/** The environment's variables by name, and the values earlier cases save()d. */
 declare const vars: {
 ${known.join("\n")}
-} & { readonly [name: string]: string };
+} & { readonly [name: string]: any };
 `;
 }

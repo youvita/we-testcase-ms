@@ -287,9 +287,12 @@ export function AutomationWorkspace({
                     >
                       <span className="font-mono">#{run.code ?? run.number}</span>
                     </Link>
-                    {run.smoke && (
-                      <span className="ml-2 rounded-full border border-status-blocked/30 bg-status-blocked/10 px-1.5 py-0.5 text-xs text-status-blocked">
-                        Smoke
+                    {run.scenarioName && (
+                      <span
+                        className="ml-2 inline-block max-w-40 truncate rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 align-middle text-xs text-primary"
+                        title={`Scenario: ${run.scenarioName}`}
+                      >
+                        {run.scenarioName}
                       </span>
                     )}
                   </TableCell>

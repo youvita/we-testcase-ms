@@ -133,7 +133,12 @@ function specSource(job: RunnerJob, item: RunnerJob["items"][number]): string {
   const requestRoot = isApi ? env.apiUrl : (env.apiUrl ?? siteUrl);
   const fixtures = isApi ? "{ request }" : "{ page, context, browser, request }";
 
+  // Values a case save()s for the cases after it, kept beside the specs: the
+  // worker may restart between cases (it does after a failure), so not in memory.
+  const savedFile = path.join(WORK_DIR, `run-${job.run.id}`, "saved-values.json");
+
   return `import { test as base, expect as stopAtFirst } from "@playwright/test";
+import * as savedFs from "node:fs";
 
 // A failed check does not end the test: the script goes on to its last step,
 // and the result lists every step that failed — as a tester running the case
@@ -223,6 +228,47 @@ const ask = async (question, options = {}) => {
     if (state?.status === "expired") break;
   }
   throw new Error("Nobody answered " + JSON.stringify(String(question)) + " on the run page within " + seconds + " s.");
+};
+
+// \`save("qrId", body.data.qrId)\` in a script: the value goes to every case
+// that runs after this one in the same run — a scenario's later steps — as
+// vars.qrId, over an environment variable of that name. Anything JSON can
+// hold. \`save("token", t, { secret: true })\` masks it wherever it shows.
+const savedFile = ${JSON.stringify(savedFile)};
+const readSaved = () => {
+  try {
+    const saved = JSON.parse(savedFs.readFileSync(savedFile, "utf8"));
+    return { values: saved.values ?? {}, secret: saved.secret ?? [] };
+  } catch {
+    return { values: {}, secret: [] };
+  }
+};
+const loadSaved = () => {
+  const saved = readSaved();
+  Object.assign(vars, saved.values);
+  for (const key of saved.secret) {
+    const text = String(saved.values[key] ?? "");
+    if (text.length >= 3) secrets.push(text);
+  }
+};
+const save = (name, value, options = {}) => {
+  const key = String(name ?? "").trim();
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+    throw new Error("save(): name the value like a variable, e.g. save('qrId', …) — not " + JSON.stringify(name) + ".");
+  }
+  if (value === undefined) {
+    throw new Error("save(" + JSON.stringify(key) + "): there is no value to save — it is undefined. Check the field it was read from.");
+  }
+  const saved = readSaved();
+  saved.values[key] = value;
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  if (options.secret) {
+    saved.secret = [...new Set([...saved.secret, key])];
+    if (text.length >= 3) secrets.push(text);
+  }
+  savedFs.writeFileSync(savedFile, JSON.stringify(saved));
+  vars[key] = value;
+  console.log("[save] " + key + (options.secret ? " (secret)" : " = " + mask(text).slice(0, 200)));
 };
 
 // Every call the script makes through \`request\`, with what it sent and what
@@ -493,6 +539,7 @@ test.afterEach(async ({ page }, testInfo) => {
 }
 test(${JSON.stringify(`${item.tcId} ${item.title}`)}, async (${fixtures}) => {
 const capture = ${isApi ? "async () => {}" : "captureWith(page)"};
+loadSaved();
 // ---- script ----
 ${item.code}
 // ---- end of script ----
