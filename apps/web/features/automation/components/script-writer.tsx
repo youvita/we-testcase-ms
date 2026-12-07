@@ -407,7 +407,6 @@ export function ScriptWritingPanel({
         <>
           {/* The draft may ask for a value, like an SMS code, while it is tried. */}
           <RunPrompts runId={result.currentRunId} canAnswer={Boolean(onCancel)} />
-          <LiveView runId={result.currentRunId} quietWhenEmpty />
           {result.scenario && result.scenario.before.length > 0 && (
             <p className="text-xs text-muted-foreground">
               <Link
@@ -422,6 +421,12 @@ export function ScriptWritingPanel({
           )}
         </>
       )}
+
+      {/*
+        Mounted for the whole job, not per try: the last frame stays up while
+        the page is still and while the AI writes the next version.
+      */}
+      {active && <LiveView runId={result?.currentRunId ?? null} quietWhenEmpty sticky />}
 
       {result?.scenario && result.scenario.before.length > 0 && (
         <p className="text-xs text-muted-foreground">

@@ -27,21 +27,41 @@ export function LiveView({
   runId,
   labels = {},
   quietWhenEmpty = false,
+  sticky = false,
 }: {
-  runId: string;
+  /** Null while nothing runs: with `sticky`, the last frame stays up. */
+  runId: string | null;
   /** Item id → what to call it, e.g. "TC-LOGIN-0001 Login succeeds". */
   labels?: Record<string, string>;
   /** Render nothing until the first frame, instead of a waiting message. */
   quietWhenEmpty?: boolean;
+  /**
+   * Keep the last frame on screen when no new one comes — the page is still,
+   * the test ended, or the next try has not started — instead of closing.
+   */
+  sticky?: boolean;
 }) {
   const [items, setItems] = useState<LiveItem[]>([]);
+  /** Showing the last frame, not a live one. */
+  const [paused, setPaused] = useState(false);
 
   useEffect(() => {
+    if (!runId) {
+      setPaused(true);
+      return;
+    }
     let cancelled = false;
     const tick = async () => {
       try {
         const next = await api.get<LiveItem[]>(`/api/test-runs/${runId}/live`);
-        if (!cancelled) setItems(next);
+        if (cancelled) return;
+        if (sticky && next.length === 0) {
+          // The image keeps what it last loaded while its address stays the same.
+          setPaused(true);
+          return;
+        }
+        setItems(next);
+        setPaused(false);
       } catch {
         // Retried on the next tick.
       }
@@ -52,7 +72,7 @@ export function LiveView({
       cancelled = true;
       clearInterval(timer);
     };
-  }, [runId]);
+  }, [runId, sticky]);
 
   if (items.length === 0) {
     if (quietWhenEmpty) return null;
@@ -69,8 +89,19 @@ export function LiveView({
       {items.map((item) => (
         <figure key={item.itemId} className="overflow-hidden rounded-lg border bg-black">
           <figcaption className="flex items-center gap-2 bg-background px-3 py-1.5 text-xs">
-            <Radio className="size-3.5 animate-pulse text-status-failed" />
-            <span className="font-medium">Live</span>
+            {paused ? (
+              <>
+                <Radio className="size-3.5 text-muted-foreground" />
+                <span className="font-medium text-muted-foreground">
+                  {runId ? "Last frame — the page has not changed" : "Last frame — waiting for the next try"}
+                </span>
+              </>
+            ) : (
+              <>
+                <Radio className="size-3.5 animate-pulse text-status-failed" />
+                <span className="font-medium">Live</span>
+              </>
+            )}
             <span className="truncate text-muted-foreground">{labels[item.itemId] ?? ""}</span>
           </figcaption>
           {/* eslint-disable-next-line @next/next/no-img-element -- a live frame, replaced several times a second */}
