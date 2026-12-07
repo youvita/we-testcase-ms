@@ -31,9 +31,25 @@ try {
   // No .env file: the variables are set some other way, e.g. in CI.
 }
 
-/** The environment's variables, as the platform's scripts use them: vars.LOGIN_ID. */
-export const vars: Record<string, string> = new Proxy({} as Record<string, string>, {
-  get: (_target, key) => (typeof key === "string" ? (process.env[key] ?? "") : undefined),
+// save("qrId", value): in WeTestCase, the cases after it in a scenario read
+// it as vars.qrId. Here too: it is kept in .saved-values.json, for the tests
+// that run after it — run them in order with --workers=1.
+const SAVED_FILE = ".saved-values.json";
+const readSaved = (): Record<string, unknown> => {
+  try {
+    return JSON.parse(readFileSync(SAVED_FILE, "utf8"));
+  } catch {
+    return {};
+  }
+};
+export const save = (name: string, value: unknown, _options?: { secret?: boolean }) => {
+  writeFileSync(SAVED_FILE, JSON.stringify({ ...readSaved(), [name]: value }));
+};
+
+/** The environment's variables, as the platform's scripts use them: vars.LOGIN_ID. A saved value wins. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export const vars: Record<string, any> = new Proxy({} as Record<string, unknown>, {
+  get: (_target, key) => (typeof key === "string" ? (readSaved()[key] ?? process.env[key] ?? "") : undefined),
 });
 
 /** Where the tests run. A blank setting counts as not set. */
@@ -91,6 +107,7 @@ export { expect };
 `;
 
 const FIXTURES_FILE = `import { test as base, expect, type Page } from "@playwright/test";
+import { readFileSync, writeFileSync } from "node:fs";
 
 ${FIXTURES_BODY}`;
 
@@ -115,6 +132,11 @@ function testBody(testCase: ExportCase): string {
 ${capture}${code}
 });
 `;
+}
+
+/** Whether its file imports save: a script that keeps a value for the cases after it. */
+function usesSave(testCase: ExportCase): boolean {
+  return /\bsave\(/.test(testCase.code);
 }
 
 /** Whether its file imports ask: a script that asks a person for a value. */
@@ -183,6 +205,7 @@ export function singleSpecFile(testCase: ExportCase, environment: RunEnvironment
 ${settings}
 
 import { test as base, expect, type Page } from "@playwright/test";
+import { readFileSync, writeFileSync } from "node:fs";
 
 ${FIXTURES_BODY}
 ${testBody(testCase)}`;
@@ -227,7 +250,7 @@ export function projectFiles(
       .join("/");
     files[`tests/${folder}/${fileName(testCase)}`] = `${caseHeader(testCase)}
 
-import { test, expect, vars, env${usesAsk(testCase) ? ", ask" : ""}${usesCapture(testCase) ? ", captureWith" : ""} } from "${"../".repeat(folder.split("/").length)}fixtures";
+import { test, expect, vars, env${usesAsk(testCase) ? ", ask" : ""}${usesSave(testCase) ? ", save" : ""}${usesCapture(testCase) ? ", captureWith" : ""} } from "${"../".repeat(folder.split("/").length)}fixtures";
 
 ${testBody(testCase)}`;
   }

@@ -82,7 +82,7 @@ function toRunDto(run: RunRow): TestRunDto {
     status: run.status,
     environmentName: run.environmentName,
     recordResults: run.recordResults,
-    smoke: run.smoke,
+    scenarioName: run.scenarioName,
     liveView: run.liveView,
     slowMoMs: run.slowMoMs,
     inOrder: run.inOrder,
@@ -124,10 +124,21 @@ export async function createTestRun(
   projectId: string,
   userId: string,
   input: TestRunCreateInput & { scope: NonNullable<TestRunCreateInput["scope"]> },
-  /** The project's smoke test: its cases, in its order — the scope is ignored. */
-  options: { smoke?: boolean } = {},
+  /** A scenario: its cases, in its order — the scope is ignored. */
+  options: { scenario?: { id: string; name: string } } = {},
 ): Promise<TestRunDto> {
-  const smoke = options.smoke ?? false;
+  const scenario = options.scenario ?? null;
+  // A scenario's cases, in its order. A case in the trash is left out.
+  const scenarioOrder = scenario
+    ? (
+        await prisma.scenarioCase.findMany({
+          where: { scenarioId: scenario.id },
+          orderBy: { position: "asc" },
+          select: { testCaseId: true },
+        })
+      ).map((c) => c.testCaseId)
+    : [];
+  const inScenario = scenario !== null;
   const environment = await prisma.runEnvironment.findFirst({
     where: { id: input.environmentId, projectId },
     select: { id: true, name: true, webBaseUrl: true, apiBaseUrl: true, adminBaseUrl: true },
@@ -139,10 +150,10 @@ export async function createTestRun(
       projectId,
       script: { isNot: null },
       platform: { in: [...AUTOMATABLE_PLATFORMS] },
-      ...(smoke ? { smokePosition: { not: null } } : {}),
+      ...(inScenario ? { id: { in: scenarioOrder } } : {}),
       // Failing: failed, or blocked before its steps — both need running again.
-      ...(!smoke && input.scope === "failed" ? { status: { in: ["FAILED", "BLOCKED"] } } : {}),
-      ...(!smoke && input.scope === "module"
+      ...(!inScenario && input.scope === "failed" ? { status: { in: ["FAILED", "BLOCKED"] } } : {}),
+      ...(!inScenario && input.scope === "module"
         ? {
             OR: [
               { moduleId: { in: [...(input.moduleIds ?? []), ...(input.moduleId ? [input.moduleId] : [])] } },
@@ -150,15 +161,19 @@ export async function createTestRun(
             ],
           }
         : {}),
-      ...(!smoke && input.scope === "cases" ? { id: { in: input.testCaseIds ?? [] } } : {}),
+      ...(!inScenario && input.scope === "cases" ? { id: { in: input.testCaseIds ?? [] } } : {}),
     },
-    orderBy: smoke ? [{ smokePosition: "asc" as const }] : [{ module: { position: "asc" } }, { tcId: "asc" }],
+    orderBy: [{ module: { position: "asc" } }, { tcId: "asc" }],
     select: { id: true, tcId: true, platform: true, site: true, script: { select: { code: true } } },
   });
+  if (inScenario) {
+    const place = new Map(scenarioOrder.map((id, index) => [id, index]));
+    cases.sort((x, y) => place.get(x.id)! - place.get(y.id)!);
+  }
   if (cases.length === 0) {
     throw badRequest(
-      smoke
-        ? "The smoke test has no case with an automation script yet. Add cases on the Automation page."
+      inScenario
+        ? `${scenario!.name} has no case with an automation script yet. Add cases on the Automation page.`
         : input.scope === "failed"
         ? "No failing or blocked test case in this project has a script."
         : "None of these test cases has an automation script yet.",
@@ -195,7 +210,7 @@ export async function createTestRun(
     userId,
     environment,
     purpose: "RUN",
-    smoke,
+    scenario,
     recordResults: input.recordResults ?? true,
     liveView: input.liveView ?? false,
     slowMoMs: RUN_SPEEDS[input.speed ?? "normal"],
@@ -225,7 +240,7 @@ export async function queueRun(options: {
   userId: string;
   environment: { id: string; name: string };
   purpose: "RUN" | "SCRIPT_CHECK";
-  smoke?: boolean;
+  scenario?: { id: string; name: string } | null;
   recordResults: boolean;
   liveView?: boolean;
   slowMoMs?: number;
@@ -291,7 +306,8 @@ export async function queueRun(options: {
             environmentName: options.environment.name,
             // A script check never records: it is trying a draft, not testing.
             recordResults: options.purpose === "RUN" && options.recordResults,
-            smoke: options.smoke ?? false,
+            scenarioId: options.scenario?.id ?? null,
+            scenarioName: options.scenario?.name ?? null,
             liveView: options.liveView ?? false,
             slowMoMs: options.slowMoMs ?? 0,
             inOrder: options.inOrder ?? false,

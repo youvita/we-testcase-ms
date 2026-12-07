@@ -106,12 +106,13 @@ export async function deleteAutomationScript(testCaseId: string) {
  * `keep` stays on the list whatever its title — a sign-in case already
  * chosen, so the picker still shows it.
  */
-export async function listSignInCases(projectId: string, keep?: string | null) {
+export async function listSignInCases(projectId: string, keep?: string | null | (string | null)[]) {
+  const kept = new Set((Array.isArray(keep) ? keep : [keep]).filter((id): id is string => Boolean(id)));
   const cases = await prisma.testCase.findMany({
     where: { projectId, platform: "WEB", script: { isNot: null } },
     orderBy: { tcId: "asc" },
     select: { id: true, tcId: true, title: true, site: true },
   });
   if (!cases.some((c) => looksLikeSignIn(c.title))) return cases;
-  return cases.filter((c) => looksLikeSignIn(c.title) || c.id === keep);
+  return cases.filter((c) => looksLikeSignIn(c.title) || kept.has(c.id));
 }

@@ -784,19 +784,35 @@ export const testRunCreateSchema = z
 
 export type TestRunCreateInput = z.input<typeof testRunCreateSchema>;
 
-/** A project's smoke test: its automated cases in run order, and who signs in. */
-export const smokeTestSchema = z.object({
+const scenarioName = z
+  .string()
+  .trim()
+  .min(1, "Name the scenario")
+  .max(80, "Keep the name under 80 characters");
+
+/** A new scenario: just its name; cases are added after. */
+export const scenarioCreateSchema = z.object({ name: scenarioName });
+
+export type ScenarioCreateInput = z.input<typeof scenarioCreateSchema>;
+
+/** Rename a scenario, or replace its cases (in run order) and sign-in case. */
+export const scenarioUpdateSchema = z.object({
+  name: scenarioName.optional(),
   testCaseIds: z
     .array(z.string().min(1))
-    .max(200, "A smoke test runs up to 200 cases")
-    .refine((ids) => new Set(ids).size === ids.length, "A case is in the list twice"),
-  signInTestCaseId: z.string().nullish().transform((v) => v || null),
+    .max(200, "A scenario runs up to 200 cases")
+    .refine((ids) => new Set(ids).size === ids.length, "A case is in the list twice")
+    .optional(),
+  signInTestCaseId: z
+    .string()
+    .nullish()
+    .transform((v) => (v === undefined ? undefined : v || null)),
 });
 
-export type SmokeTestInput = z.input<typeof smokeTestSchema>;
+export type ScenarioUpdateInput = z.input<typeof scenarioUpdateSchema>;
 
-/** Run the smoke test; without an environment, against the project's default. */
-export const smokeTestRunSchema = z.object({
+/** Run a scenario; without an environment, against the project's default. */
+export const scenarioRunSchema = z.object({
   environmentId: z.string().min(1).optional(),
   /** Run even though no case signs in: QA was warned and chose to. */
   withoutSignIn: z.boolean().default(false),
