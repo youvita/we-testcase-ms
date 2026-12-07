@@ -250,7 +250,7 @@ const percent = (part: number, whole: number) =>
   `${whole > 0 ? Math.round((part / whole) * 100) : 0}%`;
 
 /** An environment by name with its URL, e.g. "UAT (https://uat.example.com)". */
-async function describeEnvironment(projectId: string, name: string | null | undefined) {
+export async function describeEnvironment(projectId: string, name: string | null | undefined) {
   if (!name) return "—";
   const env = await prisma.runEnvironment.findFirst({
     where: { projectId, name },
@@ -265,8 +265,14 @@ async function describeEnvironment(projectId: string, name: string | null | unde
  * test sign-off report (TSR), the UAT checklist the client fills in (UAT), and
  * the client acceptance (CAS) that cites both.
  */
-function signOffDocumentNo(projectName: string, kind: "TSR" | "UAT" | "CAS", date: Date) {
-  return `${reportFileSlug(projectName).toUpperCase()}-${kind}-${date.toISOString().slice(0, 10).replace(/-/g, "")}`;
+export function signOffDocumentNo(
+  projectName: string,
+  kind: "TSR" | "UAT" | "CAS",
+  date: Date,
+  /** Tells apart papers of the same day, e.g. a run's code. */
+  suffix?: string,
+) {
+  return `${reportFileSlug(projectName).toUpperCase()}-${kind}-${date.toISOString().slice(0, 10).replace(/-/g, "")}${suffix ? `-${suffix}` : ""}`;
 }
 
 /**

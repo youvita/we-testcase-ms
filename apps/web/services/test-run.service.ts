@@ -102,7 +102,7 @@ function toRunDto(run: RunRow): TestRunDto {
   };
 }
 
-type StoredArtifact = {
+export type StoredArtifact = {
   kind: RunArtifactKind;
   path: string;
   fileName: string;
@@ -110,7 +110,7 @@ type StoredArtifact = {
   size: number;
 };
 
-function readArtifacts(value: Prisma.JsonValue | null): StoredArtifact[] {
+export function readArtifacts(value: Prisma.JsonValue | null): StoredArtifact[] {
   return Array.isArray(value) ? (value as unknown as StoredArtifact[]) : [];
 }
 
@@ -1063,7 +1063,7 @@ async function readApiCalls(artifacts: StoredArtifact[]): Promise<ApiCall[]> {
  * failure in plain words, and for an API case the requests and responses —
  * a pass included, so it shows what was proved rather than nothing.
  */
-async function automatedActualResult(
+export async function automatedActualResult(
   platform: Platform | undefined,
   artifacts: StoredArtifact[],
   failure: string | null,

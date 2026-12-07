@@ -17,7 +17,7 @@ import { withBasePath } from "@/lib/base-path";
 import { cn } from "@/lib/utils";
 import { ClaudeConnectionDialog } from "@/features/ai/components/claude-connection-dialog";
 import type { AiJobDto, ApiCall, AssistantRef, RunEnvironmentDto, TestRunDetailDto, TestRunItemDto } from "@wetestcase/dto";
-import { ApiError, api, errorMessage } from "@/utils/api-client";
+import { ApiError, api, downloadFile, errorMessage } from "@/utils/api-client";
 import { formatBytes, formatDateTime } from "@/utils/format";
 
 import { RunStatusBadge, formatDuration, isRunActive } from "./run-status-badge";
@@ -190,9 +190,12 @@ export function RunDetail({
                 {run.inOrder && " · one at a time, in order"}
               </span>
             </div>
-            {canManage && run.environmentId && (
-              <EditRunEnvironmentButton projectId={projectId} environmentId={run.environmentId} />
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {!active && run.purpose === "RUN" && <SignOffReportButton runId={run.id} />}
+              {canManage && run.environmentId && (
+                <EditRunEnvironmentButton projectId={projectId} environmentId={run.environmentId} />
+              )}
+            </div>
             {canManage && !active && unexplained.length > 0 && (
               <Button size="sm" variant="outline" onClick={() => void explain("all")}>
                 <Sparkles className="mr-2 size-4" />
@@ -570,6 +573,30 @@ function RunItemRow({
         </div>
       )}
     </div>
+  );
+}
+
+/** The run's sign-off report: summary, each case's result and evidence, and room to sign. */
+function SignOffReportButton({ runId }: { runId: string }) {
+  const [pending, setPending] = useState(false);
+
+  async function download() {
+    setPending(true);
+    try {
+      await downloadFile(`/api/test-runs/${runId}/report`);
+      toast.success("Report downloaded");
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <Button size="sm" variant="outline" disabled={pending} onClick={() => void download()}>
+      {pending ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Download className="mr-2 size-4" />}
+      Download report
+    </Button>
   );
 }
 
