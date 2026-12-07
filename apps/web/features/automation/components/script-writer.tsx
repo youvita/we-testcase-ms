@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   CheckCircle2,
@@ -44,7 +44,7 @@ import type {
   ScriptWritingResult,
   WebSite,
 } from "@wetestcase/dto";
-import { AI_MODELS, AI_MODEL_LABELS, type AiModel } from "@wetestcase/dto";
+import { AI_MODELS, AI_MODEL_LABELS, type AiModel, type ScenarioDto } from "@wetestcase/dto";
 import { ApiError, api, errorMessage } from "@/utils/api-client";
 
 import { LiveView, WatchLiveFields, type LiveChoice } from "./live-view";
@@ -98,6 +98,30 @@ export function WriteWithClaudeDialog({
   const [live, setLive] = useState<LiveChoice>({ liveView: false, speed: "slow" });
   const [model, setModel] = useState<AiModel>("sonnet");
   const [busy, setBusy] = useState(false);
+  // Scenarios this case is a later step of: their earlier steps can run first.
+  const [scenarios, setScenarios] = useState<{ id: string; name: string; step: number; total: number }[]>([]);
+  /** "" tries the case on its own. */
+  const [scenarioId, setScenarioId] = useState("");
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    api
+      .get<ScenarioDto[]>(`/api/projects/${projectId}/scenarios`)
+      .then((list) => {
+        if (!live) return;
+        const later = list.flatMap((scenario) => {
+          const index = scenario.cases.findIndex((c) => c.id === testCaseId);
+          return index > 0 ? [{ id: scenario.id, name: scenario.name, step: index + 1, total: scenario.cases.length }] : [];
+        });
+        setScenarios(later);
+        // A later step needs what the steps before it save: on by default.
+        setScenarioId((current) => (later.some((s) => s.id === current) ? current : (later[0]?.id ?? "")));
+      })
+      .catch(() => live && setScenarios([]));
+    return () => {
+      live = false;
+    };
+  }, [open, projectId, testCaseId]);
   const selected = environments.some((e) => e.id === environmentId)
     ? environmentId
     : (environments[0]?.id ?? "");
@@ -114,6 +138,7 @@ export function WriteWithClaudeDialog({
         startPath: startPath.trim() || undefined,
         instructions,
         model,
+        scenarioId: scenarioId || undefined,
         liveView: live.liveView,
         speed: live.liveView ? live.speed : "normal",
       });
@@ -178,6 +203,29 @@ export function WriteWithClaudeDialog({
                 <p className="text-xs text-muted-foreground">
                   Leave blank to use {envName}&apos;s start page ({envStart}). Set it only if this
                   case begins somewhere else.
+                </p>
+              </div>
+            )}
+            {scenarios.length > 0 && (
+              <div className="space-y-2">
+                <Label>Run the scenario steps before it</Label>
+                <Select value={scenarioId || "none"} onValueChange={(value) => setScenarioId(value === "none" ? "" : value)}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {scenarios.map((scenario) => (
+                      <SelectItem key={scenario.id} value={scenario.id}>
+                        {scenario.name} — step {scenario.step} of {scenario.total}
+                      </SelectItem>
+                    ))}
+                    <SelectItem value="none">None — try this case on its own</SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  {scenarioId
+                    ? "Each try runs the steps before this case first, so the values they save (a token, a QR id) are there to read. A step that asks you something waits for your answer here."
+                    : "The case runs alone: values earlier steps would save are missing unless the environment has them."}
                 </p>
               </div>
             )}
@@ -360,7 +408,40 @@ export function ScriptWritingPanel({
           {/* The draft may ask for a value, like an SMS code, while it is tried. */}
           <RunPrompts runId={result.currentRunId} canAnswer={Boolean(onCancel)} />
           <LiveView runId={result.currentRunId} quietWhenEmpty />
+          {result.scenario && result.scenario.before.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              <Link
+                href={`/projects/${projectId}/automation/runs/${result.currentRunId}`}
+                target="_blank"
+                className="text-primary hover:underline"
+              >
+                Open this try
+              </Link>{" "}
+              to see the earlier steps&apos; responses — a QR to scan, say.
+            </p>
+          )}
         </>
+      )}
+
+      {result?.scenario && result.scenario.before.length > 0 && (
+        <p className="text-xs text-muted-foreground">
+          Step {result.scenario.step} of {result.scenario.total} in {result.scenario.name}: each try runs{" "}
+          {result.scenario.before.map((step, index) => (
+            <span key={step.testCaseId}>
+              {index > 0 && ", "}
+              <Link
+                href={`/projects/${projectId}/test-cases/${step.testCaseId}`}
+                title={step.title}
+                className={cn("hover:underline", step.hasScript ? "text-primary" : "text-muted-foreground line-through")}
+              >
+                {step.tcId}
+              </Link>
+            </span>
+          ))}{" "}
+          first.
+          {result.scenario.before.some((step) => !step.hasScript) &&
+            " Crossed-out steps have no script yet, so they are skipped."}
+        </p>
       )}
 
       <ScriptReferences projectId={projectId} references={result?.references} />

@@ -537,6 +537,17 @@ export type ScriptWritingResult = {
   recordedExecutionId?: string;
   /** Other cases' passing scripts given to Claude as examples; absent on older jobs. */
   references?: ScriptReference[];
+  /**
+   * The scenario the tries ran in: this case is step `step` of `total`, and
+   * `before` ran first in each try (those without a script were left out).
+   */
+  scenario?: {
+    id: string;
+    name: string;
+    step: number;
+    total: number;
+    before: (ScriptReference & { hasScript: boolean })[];
+  };
   attempts: {
     code: string;
     runId: string;

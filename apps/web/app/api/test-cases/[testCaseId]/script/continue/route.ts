@@ -28,6 +28,7 @@ export const POST = route<Ctx>(
       startPath?: string;
       instructions?: string;
       model?: AiModel;
+      scenarioId?: string;
     };
     if (!earlierInput.environmentId) throw badRequest("That job cannot be continued.");
 
@@ -38,6 +39,8 @@ export const POST = route<Ctx>(
         instructions: earlierInput.instructions,
         // The same model as the job it picks up from.
         model: earlierInput.model,
+        // The same scenario steps run before each try.
+        scenarioId: earlierInput.scenarioId,
         liveView: body.liveView,
         speed: body.speed,
         continueFrom: { jobId: body.jobId, hint: body.hint },

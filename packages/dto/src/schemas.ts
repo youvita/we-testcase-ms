@@ -827,6 +827,11 @@ export const scriptWritingSchema = z.object({
   instructions: optionalText(2000),
   /** Blank means the server's default model. */
   model: z.enum(AI_MODELS).optional(),
+  /**
+   * A scenario this case is a later step of: each try runs the steps before
+   * it first, in order, so the values they save() are there to read.
+   */
+  scenarioId: z.string().min(1).optional(),
   ...liveViewFields,
 });
 
