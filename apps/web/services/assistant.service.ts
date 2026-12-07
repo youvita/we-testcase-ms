@@ -515,8 +515,9 @@ async function aiScriptSelected(ref: AiScriptRef, user: SessionUser, images: Cla
   // The last try, as it ran: its failure and what the page showed.
   const last = attempts.at(-1);
   if (last && last.status !== "PASSED") {
+    // This case's own item: in a scenario the steps before it ran in the same check.
     const item = await prisma.testRunItem.findFirst({
-      where: { runId: last.runId },
+      where: { runId: last.runId, testCaseId: tc.id },
       select: { id: true, error: true, log: true, code: true },
     });
     if (item) {

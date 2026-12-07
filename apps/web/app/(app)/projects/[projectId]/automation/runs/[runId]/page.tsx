@@ -39,9 +39,9 @@ export default async function RunPage({
 
   const title = run.purpose === "RUN" ? `Run #${run.code ?? run.number}` : "Script check";
   // A script check tries one case's script while it is being written: it
-  // belongs under that case, which is where the way back should lead.
-  const checkedCase =
-    run.purpose === "SCRIPT_CHECK" && run.items.length === 1 ? run.items[0]!.testCase : null;
+  // belongs under that case, which is where the way back should lead. In a
+  // scenario, the steps before it ran first; the case being written is last.
+  const checkedCase = run.purpose === "SCRIPT_CHECK" ? (run.items.at(-1)?.testCase ?? null) : null;
 
   return (
     <div className="space-y-6">

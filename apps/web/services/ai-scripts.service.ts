@@ -205,6 +205,8 @@ function repairPrompt(options: {
   snapshot: string | null;
   hasScreenshot: boolean;
   failedRequests?: FailedRequest[];
+  /** How the scenario steps before this case went in that try. */
+  earlierSteps?: string;
   /** QA's hint after seeing earlier tries. */
   hint?: string;
 }) {
@@ -236,7 +238,7 @@ Result: ${options.status}
 Error:
 ${options.error ?? "(none reported)"}
 ${options.log ? `\nConsole output:\n${options.log.slice(-3000)}\n` : ""}
-${options.hasScreenshot ? "A screenshot of where it stopped is attached.\n" : ""}${describeFailedRequests(options.failedRequests)}
+${options.hasScreenshot ? "A screenshot of where it stopped is attached.\n" : ""}${options.earlierSteps ?? ""}${describeFailedRequests(options.failedRequests)}
 ${describePage(options.snapshot, "where it stopped")}
 
 Decide which one applies and answer with the full script and that verdict:
@@ -374,6 +376,114 @@ function readDraft(reply: string) {
   return { code, ...verdictSchema.parse(parseJsonBlock(reply)) };
 }
 
+/** How much of each earlier step's script goes into a prompt. */
+const STEP_CHARS = 4_000;
+
+type ScenarioSteps = {
+  id: string;
+  name: string;
+  /** 1-based place of this case in the scenario. */
+  step: number;
+  total: number;
+  /** The steps before this case, in order; `code` is null for one with no script. */
+  before: { testCaseId: string; tcId: string; title: string; platform: Platform; code: string | null }[];
+};
+
+/**
+ * The steps before this case in a scenario, with their saved scripts. They
+ * run ahead of every try, as they will when the scenario runs, so the
+ * values they save() are real when this case reads them.
+ */
+async function loadScenarioSteps(scenarioId: string, testCase: { id: string; projectId: string }): Promise<ScenarioSteps> {
+  const scenario = await prisma.scenario.findUnique({
+    where: { id: scenarioId },
+    select: {
+      id: true,
+      name: true,
+      projectId: true,
+      cases: {
+        where: { testCase: { deletedAt: null } },
+        orderBy: { position: "asc" },
+        select: {
+          testCase: {
+            select: { id: true, tcId: true, title: true, platform: true, script: { select: { code: true } } },
+          },
+        },
+      },
+    },
+  });
+  if (!scenario || scenario.projectId !== testCase.projectId) throw notFound("Scenario");
+  const index = scenario.cases.findIndex((c) => c.testCase.id === testCase.id);
+  if (index < 0) throw badRequest(`This case is not in ${scenario.name}.`);
+  return {
+    id: scenario.id,
+    name: scenario.name,
+    step: index + 1,
+    total: scenario.cases.length,
+    before: scenario.cases.slice(0, index).map(({ testCase: c }) => ({
+      testCaseId: c.id,
+      tcId: c.tcId,
+      title: c.title,
+      platform: c.platform,
+      code: c.script?.code ?? null,
+    })),
+  };
+}
+
+/** The names a script save()s, and whether each is kept secret. */
+export function savedValueNames(code: string): { name: string; secret: boolean }[] {
+  const found = new Map<string, boolean>();
+  for (const match of code.matchAll(/\bsave\(\s*(["'`])([A-Za-z_]\w*)\1([^\n]*)/g)) {
+    const secret = /secret\s*:\s*true/.test(match[3] ?? "");
+    found.set(match[2]!, (found.get(match[2]!) ?? false) || secret);
+  }
+  return [...found].map(([name, secret]) => ({ name, secret }));
+}
+
+function withScenario(scenario: ScenarioSteps | null): string {
+  if (!scenario || scenario.before.length === 0) return "";
+  const saved = scenario.before.flatMap((step) =>
+    step.code ? savedValueNames(step.code).map((v) => `- vars.${v.name}${v.secret ? " (secret)" : ""} — saved by ${step.tcId}`) : [],
+  );
+  const steps = scenario.before.map((step, index) => {
+    if (!step.code) {
+      return `Step ${index + 1} — ${step.tcId}: ${step.title} (${step.platform}) — HAS NO SCRIPT YET, so it does not run; anything it would save is missing.`;
+    }
+    const code = step.code.length > STEP_CHARS ? `${step.code.slice(0, STEP_CHARS)}\n// … (cut)` : step.code;
+    return `Step ${index + 1} — ${step.tcId}: ${step.title} (${step.platform})
+\`\`\`ts
+${code}
+\`\`\``;
+  });
+  return `This case is step ${scenario.step} of ${scenario.total} in the scenario "${scenario.name}". Every try of your script runs in one run with the steps before it, in order, first — as the scenario does. Values those steps save() are in vars when your script starts:
+${saved.length ? saved.join("\n") : "(they save nothing)"}
+
+Read what this case needs from them (a token, an id, a QR) through those exact vars names — never fetch or create it again here, and never rename it. If this case produces something a later step will need, save() it too.
+
+The steps before this one:
+
+${steps.join("\n\n")}
+
+`;
+}
+
+/** How the steps before this case went in a try, for the repair prompt. */
+function describeEarlierSteps(steps: { tcId: string; status: string; error: string | null }[]): string {
+  if (steps.length === 0) return "";
+  const lines = steps.map(
+    (step) => `- ${step.tcId}: ${step.status}${step.status === "PASSED" ? "" : ` — ${errorHeadline(step.error) || "no error reported"}`}`,
+  );
+  const broken = steps.some((step) => step.status !== "PASSED");
+  return `
+The scenario steps before this case, in this try:
+${lines.join("\n")}
+${
+  broken
+    ? "A step before this one did not pass, so a value it saves may be missing — that is not this script's fault. Do not work around it by creating the data here; if this script failed because of it, answer needs_info and say which step QA must fix first.\n"
+    : ""
+}`;
+}
+
 type ScriptWritingInput = {
   environmentId: string;
   /** Blank means the environment's start page. */
@@ -393,6 +503,8 @@ type ScriptWritingInput = {
    * over.
    */
   continueFrom?: { jobId: string; hint: string };
+  /** A scenario whose earlier steps run before each try. */
+  scenarioId?: string;
 };
 
 /**
@@ -450,7 +562,8 @@ async function loadScriptWriting(testCaseId: string, input: ScriptWritingInput) 
       throw badRequest("There is no finished script from the AI on this case to continue from.");
     }
   }
-  return { testCase, env, startPath, earlier };
+  const scenario = input.scenarioId ? await loadScenarioSteps(input.scenarioId, testCase) : null;
+  return { testCase, env, startPath, earlier, scenario };
 }
 
 export async function startScriptWriting(
@@ -480,8 +593,10 @@ export async function startScriptWriting(
 
 defineJob("WRITE_SCRIPT", async (job) => {
   const { testCaseId, ...input } = job.input as ScriptWritingInput & { testCaseId: string };
-  const { testCase, env, startPath, earlier } = await loadScriptWriting(testCaseId, input);
+  const { testCase, env, startPath, earlier, scenario } = await loadScriptWriting(testCaseId, input);
   const userId = job.createdById;
+  // The scenario's earlier steps that can run: those with a script.
+  const stepsBefore = (scenario?.before ?? []).filter((step) => step.code !== null);
   return async ({ token, progress, setResult, throwIfCancelled, signal }) => {
     const isWeb = testCase.platform === "WEB";
     // One step before the tries: the start-page look, or picking up the
@@ -490,7 +605,10 @@ defineJob("WRITE_SCRIPT", async (job) => {
     let step = 0;
     await progress(step, total);
 
-    const references = await findReferenceScripts(testCase);
+    // Earlier steps are shown in full already; no need to show them twice.
+    const references = (await findReferenceScripts(testCase)).filter(
+      (r) => !scenario?.before.some((step) => step.testCaseId === r.testCaseId),
+    );
     const apiSpec = await findApiSpecSections(testCase);
     const result: ScriptWritingResult = {
       testCaseId,
@@ -498,11 +616,31 @@ defineJob("WRITE_SCRIPT", async (job) => {
       code: "",
       notes: "",
       references: references.map(asReference),
+      scenario: scenario
+        ? {
+            id: scenario.id,
+            name: scenario.name,
+            step: scenario.step,
+            total: scenario.total,
+            before: scenario.before.map((step) => ({
+              testCaseId: step.testCaseId,
+              tcId: step.tcId,
+              title: step.title,
+              hasScript: step.code !== null,
+            })),
+          }
+        : undefined,
       attempts: [],
     };
 
-    const tryScript = async (code: string) => {
+    /** How the scenario's earlier steps went in the latest try. */
+    let earlierSteps: { tcId: string; status: string; error: string | null }[] = [];
+
+    // In a scenario, the steps before this case run first, in order, in the
+    // same run — so what they save() is there. Not for a look at the start page.
+    const tryScript = async (code: string, { alone = false }: { alone?: boolean } = {}) => {
       throwIfCancelled();
+      const before = alone ? [] : stepsBefore;
       const queued = await queueRun({
         projectId: testCase.projectId,
         userId,
@@ -511,15 +649,24 @@ defineJob("WRITE_SCRIPT", async (job) => {
         recordResults: false,
         liveView: input.liveView ?? false,
         slowMoMs: RUN_SPEEDS[input.speed ?? "normal"],
-        items: [{ testCaseId, code }],
+        inOrder: before.length > 0,
+        items: [...before.map((step) => ({ testCaseId: step.testCaseId, code: step.code! })), { testCaseId, code }],
       });
       // Published before waiting, so the page can show this check live.
       result.currentRunId = queued.id;
       await setResult(result);
-      const run = await waitForRun(queued.id);
+      // A step that asks QA something (a QR to scan) can wait up to 10 minutes.
+      const waitMs =
+        10 * 60_000 + before.reduce((sum, step) => sum + (/\bask\(/.test(step.code!) ? 11 : 3) * 60_000, 0);
+      const run = await waitForRun(queued.id, waitMs);
       result.currentRunId = null;
-      const item = run.items[0];
-      if (!item) throw new AiError("The script check came back empty.");
+      const item = run.items.at(-1);
+      if (!item || item.testCase?.id !== testCaseId) throw new AiError("The script check came back empty.");
+      earlierSteps = run.items.slice(0, -1).map((step) => ({
+        tcId: step.testCase?.tcId ?? "?",
+        status: step.status,
+        error: step.error,
+      }));
       return { runId: run.id, item, runError: run.error };
     };
 
@@ -539,7 +686,7 @@ defineJob("WRITE_SCRIPT", async (job) => {
       const lastItem =
         last && last.code === earlier.code
           ? await prisma.testRunItem.findFirst({
-              where: { runId: last.runId },
+              where: { runId: last.runId, testCaseId },
               select: { id: true, status: true, error: true, log: true, durationMs: true },
             })
           : null;
@@ -559,7 +706,7 @@ defineJob("WRITE_SCRIPT", async (job) => {
       await setResult(result);
       await progress(++step, total);
     } else if (isWeb) {
-      const probe = await tryScript(`await page.goto(${JSON.stringify(startPath)});`);
+      const probe = await tryScript(`await page.goto(${JSON.stringify(startPath)});`, { alone: true });
       if (probe.item.status !== "PASSED") {
         throw new AiError(
           `Could not open ${startPath} on ${env.name}: ${probe.item.error ?? probe.runError ?? "the page did not load"}`,
@@ -578,7 +725,7 @@ defineJob("WRITE_SCRIPT", async (job) => {
         model: input.model,
         system: WRITE_SYSTEM,
         images: evidence.screenshot ? [evidence.screenshot] : undefined,
-        prompt: withApiSpec(apiSpec) + withReferences(references) + (previous
+        prompt: withApiSpec(apiSpec) + withReferences(references) + withScenario(scenario) + (previous
           ? repairPrompt({
               testCase,
               env,
@@ -589,6 +736,7 @@ defineJob("WRITE_SCRIPT", async (job) => {
               snapshot: evidence.snapshot,
               hasScreenshot: Boolean(evidence.screenshot),
               failedRequests: evidence.failedRequests,
+              earlierSteps: describeEarlierSteps(earlierSteps),
               // The hint is the reason for this job; it goes with every try.
               hint: input.continueFrom?.hint,
             })
