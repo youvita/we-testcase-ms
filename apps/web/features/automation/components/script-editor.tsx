@@ -5,6 +5,7 @@ import Editor, { loader, type BeforeMount, type Monaco, type OnMount } from "@mo
 import { Loader2 } from "lucide-react";
 
 import {
+  helperGlobals,
   MONACO_CDN,
   PLAYWRIGHT_TYPE_FILES,
   scriptGlobals,
@@ -100,6 +101,8 @@ export function ScriptEditor({
   onSave,
   onSelectLines,
   onExplain,
+  helpers = "",
+  modelPath,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -114,6 +117,10 @@ export function ScriptEditor({
   onSelectLines?: (lines: { from: number; to: number } | null) => void;
   /** "Explain with AI" in the right-click menu, for the lines picked out. */
   onExplain?: (lines: { from: number; to: number } | null) => void;
+  /** The project's shared helpers: their names are in scope in the script. */
+  helpers?: string;
+  /** The editor's model, when it is not a case's script (the helpers themselves). */
+  modelPath?: string;
 }) {
   const [monaco, setMonaco] = useState<Monaco | null>(null);
   const [lines, setLines] = useState(() => value.split("\n").length);
@@ -139,6 +146,15 @@ export function ScriptEditor({
     // variableKey stands for variables, which is a new array on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [monaco, platform, variableKey]);
+
+  useEffect(() => {
+    if (!monaco || !helpers.trim()) return;
+    const ts: TypeScriptApi =
+      monaco.typescript ??
+      (monaco.languages as unknown as { typescript: TypeScriptApi }).typescript;
+    const lib = ts.typescriptDefaults.addExtraLib(helperGlobals(helpers), "file:///script-helpers.d.ts");
+    return () => lib.dispose();
+  }, [monaco, helpers]);
 
   const handleMount: OnMount = (editor, instance) => {
     void setUpTypeScript(instance);
@@ -174,7 +190,7 @@ export function ScriptEditor({
         height={height}
         language="typescript"
         // A path per platform: the model is TypeScript, not a loose script.
-        path={`file:///script.${platform.toLowerCase()}.ts`}
+        path={modelPath ?? `file:///script.${platform.toLowerCase()}.ts`}
         value={value}
         onChange={(next) => onChange(next ?? "")}
         beforeMount={defineTheme}

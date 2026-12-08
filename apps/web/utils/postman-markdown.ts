@@ -16,6 +16,11 @@ import {
  * what the requests send — body fields with their example values — and what
  * their test scripts check. Requests to the same endpoint share one section.
  *
+ * Pre-request scripts are kept as code: they often change what is really sent
+ * (encrypt or sign the body, add headers), and a test script must do the same.
+ * The collection's and folders' go in the overview before the sections (see
+ * apiSpecPreamble), a request's own in its section.
+ *
  * Collections often carry real credentials, so variable values are never
  * copied, and literal values of secret-looking fields and headers are hidden.
  */
@@ -29,6 +34,7 @@ const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
 
 const MAX_EXAMPLE_CHARS = 1_200;
+const MAX_SCRIPT_CHARS = 8_000;
 const HIDDEN = "<hidden>";
 /**
  * Field, header and query names whose literal values are credentials. A
@@ -39,6 +45,8 @@ const SECRET_NAME = /pass(word|wd)?|secret|token|api[-_]?key|authorization|pin\b
 /** `{{name}}`, and Postman Vault's `{{vault:name}}`. */
 const VARIABLE = /\{\{\s*([\w.:-]+)\s*\}\}/g;
 const HAS_VARIABLE = /\{\{\s*[\w.:-]+\s*\}\}/;
+/** A variable a script reads: `pm.environment.get("client_aes_key")`. */
+const SCRIPT_VARIABLE = /pm\.(?:environment|variables|collectionVariables|globals|iterationData)\.get\(\s*(["'`])([\w.:-]+)\1/g;
 
 /** The collection in a file's text, or null when it is not one. */
 export function parsePostmanCollection(source: string): Node | null {
@@ -59,6 +67,8 @@ export function parsePostmanCollection(source: string): Node | null {
   return parsed;
 }
 
+type Script = { scope: string; code: string };
+
 type Request = {
   name: string;
   folder: string;
@@ -72,13 +82,15 @@ type Request = {
 export function postmanToMarkdown(collection: Node): string {
   const info = node(collection.info);
   const requests: Request[] = [];
-  collect(list(collection.item), [], node(collection.auth).type ? node(collection.auth) : null, requests);
+  const scripts: Script[] = [{ scope: "the whole collection, before every request", code: eventScript(collection, "prerequest") }];
+  collect(list(collection.item), [], node(collection.auth).type ? node(collection.auth) : null, requests, scripts);
   if (requests.length === 0) throw new Error("That Postman collection has no requests to test.");
 
   const variables = new Set<string>();
   for (const { request } of requests) {
     for (const match of JSON.stringify(request).matchAll(VARIABLE)) variables.add(match[1]!);
   }
+  for (const match of allScripts(collection).matchAll(SCRIPT_VARIABLE)) variables.add(match[2]!);
   const declared = list(collection.variable).map((v) => text(node(v).key)).filter(Boolean);
 
   const out: string[] = [
@@ -99,6 +111,14 @@ export function postmanToMarkdown(collection: Node): string {
       "Variables the requests use (values are not copied — set them as environment variables):",
       all.map((name) => `{{${name}}}`).join(", "),
     );
+  }
+  const shared = scripts.filter((script) => script.code);
+  if (shared.length) {
+    out.push(
+      "",
+      "Pre-request scripts — Postman runs these before it sends each request they cover, and they can change what is really sent (encrypt or sign the body, add headers, set variables). Postman's `pm` object and its libraries (CryptoJS…) exist only in Postman: a test script must do the same itself, e.g. with Node's node:crypto.",
+    );
+    for (const script of shared) out.push("", `#### Pre-request script: ${script.scope}`, ...codeLines(script.code));
   }
 
   // One section per endpoint, in collection order, grouped by folder.
@@ -122,12 +142,14 @@ export function postmanToMarkdown(collection: Node): string {
   return out.join("\n");
 }
 
-function collect(items: unknown[], folders: string[], auth: Node | null, into: Request[]) {
+function collect(items: unknown[], folders: string[], auth: Node | null, into: Request[], scripts: Script[]) {
   for (const raw of items) {
     const item = node(raw);
     const ownAuth = isNode(item.auth) && text(item.auth.type) && text(item.auth.type) !== "inherit" ? item.auth : null;
     if (Array.isArray(item.item)) {
-      collect(item.item, [...folders, text(item.name) || "Folder"], ownAuth ?? auth, into);
+      const path = [...folders, text(item.name) || "Folder"];
+      scripts.push({ scope: `requests in the folder "${path.join(" / ")}"`, code: eventScript(item, "prerequest") });
+      collect(item.item, path, ownAuth ?? auth, into, scripts);
       continue;
     }
     const request = isNode(item.request) ? item.request : { url: item.request, method: "GET" };
@@ -197,6 +219,11 @@ function requestLines({ request, item, inheritedAuth }: Request): string[] {
   }
 
   lines.push(...bodyLines(node(request.body)));
+
+  const preRequest = eventScript(item, "prerequest");
+  if (preRequest) {
+    lines.push("", "Pre-request script (Postman runs it before sending this request; a test script must do the same itself):", ...codeLines(preRequest));
+  }
 
   const { checks, saves } = readTests(item);
   if (checks.length) lines.push("", "Checks in the collection's tests:", ...checks.map((check) => `- ${check}`));
@@ -311,14 +338,7 @@ function kind(value: unknown): string {
  * saves for later requests. Logging and debugging lines are left out.
  */
 function readTests(item: Node): { checks: string[]; saves: string[] } {
-  const script = list(item.event)
-    .map(node)
-    .filter((event) => text(event.listen) === "test")
-    .flatMap((event) => {
-      const exec = node(event.script).exec;
-      return Array.isArray(exec) ? exec.map(String) : [String(exec ?? "")];
-    })
-    .join("\n");
+  const script = eventScript(item, "test");
   const checks: string[] = [];
   const add = (check: string) => {
     if (check && !checks.includes(check)) checks.push(check);
@@ -346,6 +366,47 @@ function readTests(item: Node): { checks: string[]; saves: string[] } {
     ),
   ];
   return { checks, saves };
+}
+
+/** The code of a collection's, folder's or request's "test" or "prerequest" scripts. */
+function eventScript(item: Node, listen: "test" | "prerequest"): string {
+  return list(item.event)
+    .map(node)
+    .filter((event) => text(event.listen) === listen && event.disabled !== true)
+    .flatMap((event) => {
+      const exec = node(event.script).exec;
+      return Array.isArray(exec) ? exec.map(String) : [String(exec ?? "")];
+    })
+    .join("\n")
+    .trim();
+}
+
+/** Every script in the collection, for the variables they read. */
+function allScripts(item: Node): string {
+  return [eventScript(item, "prerequest"), eventScript(item, "test"), ...list(item.item).map((child) => allScripts(node(child)))].join("\n");
+}
+
+/** A script as a code block, cut to length, with literal secrets hidden. */
+function codeLines(code: string): string[] {
+  const masked = maskScript(code);
+  const cut = masked.length > MAX_SCRIPT_CHARS ? `${masked.slice(0, MAX_SCRIPT_CHARS)}\n// … (cut)` : masked;
+  return ["```js", ...cut.split("\n"), "```"];
+}
+
+/**
+ * A script with its literal credentials hidden: a string given to a
+ * secret-looking name (`const apiKey = "…"`, `secret: '…'`), and any long
+ * opaque string mixing upper case, lower case and digits — a key or token.
+ * Variable names and paths stay readable.
+ */
+function maskScript(code: string): string {
+  return code
+    .replace(/\b([\w$]+)(\s*[:=]\s*)(["'`])([^"'`\n]+)\3/g, (match, name: string, op: string, quote: string, value: string) =>
+      SECRET_NAME.test(name) && !HAS_VARIABLE.test(value) ? `${name}${op}${quote}${HIDDEN}${quote}` : match,
+    )
+    .replace(/(["'`])([A-Za-z0-9+/=_.-]{20,})\1/g, (match, quote: string, value: string) =>
+      !/^[/.]/.test(value) && /\d/.test(value) && /[a-z]/.test(value) && /[A-Z]/.test(value) ? `${quote}${HIDDEN}${quote}` : match,
+    );
 }
 
 /**

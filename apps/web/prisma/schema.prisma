@@ -369,6 +369,12 @@ model Project {
 
   scenarios Scenario[]
 
+  /// Shared helpers: code the runner puts before every automation script in
+  /// the project (an encrypted body, a token), so scripts call it instead of
+  /// each carrying a copy. Plain statements, no import/export.
+  scriptHelpers          String?
+  scriptHelpersUpdatedAt DateTime?
+
   poQuestions PoQuestion[]
 
   @@index([status])

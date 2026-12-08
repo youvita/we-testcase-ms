@@ -113,6 +113,22 @@ export function apiSpecSection(content: string, code: string): string | null {
   return null;
 }
 
+const MAX_PREAMBLE_CHARS = 12_000;
+
+/**
+ * The overview before a converted spec's sections: its description, servers,
+ * base path, authentication and variables, and for a Postman collection the
+ * pre-request scripts that change what is really sent (an encrypted body).
+ * Every operation depends on it, so it goes along with any of their sections.
+ * Null for a document that is not a converted spec, or has no overview.
+ */
+export function apiSpecPreamble(content: string): string | null {
+  if (!isConvertedApiSpec(content)) return null;
+  const top = content.split(/\n(?=## )/)[0]!.split(/\n(?=### )/)[0]!.replace(API_SPEC_MARKER, "").trim();
+  if (!top.includes("\n")) return null;
+  return top.length > MAX_PREAMBLE_CHARS ? `${top.slice(0, MAX_PREAMBLE_CHARS)}\n… (cut)` : top;
+}
+
 /**
  * The exact Identifier of the operation a code names, or null. Reading
  * requirements saves this instead of the model's spelling, so codes stay

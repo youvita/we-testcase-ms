@@ -9,6 +9,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { StatCard } from "@/components/shared/stat-card";
 import { AutomationWorkspace } from "@/features/automation/components/automation-workspace";
 import { ScenariosCard } from "@/features/automation/components/scenarios-card";
+import { ScriptHelpersCard } from "@/features/automation/components/script-helpers-card";
 import { canManageTestCases, isAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { requireProjectAccess } from "@/lib/project-access";
@@ -17,6 +18,7 @@ import { requireUser } from "@/lib/session";
 import { AUTOMATABLE_PLATFORMS } from "@wetestcase/dto";
 import { listSignInCases } from "@/services/automation-script.service";
 import { listScenarios } from "@/services/scenario.service";
+import { getScriptHelpers } from "@/services/script-helpers.service";
 import { listModules } from "@/services/module.service";
 import { listSubModules } from "@/services/test-case.service";
 import { getProject } from "@/services/project.service";
@@ -38,7 +40,7 @@ export default async function AutomationPage({
   const project = await getProject(projectId).catch(() => null);
   if (!project) notFound();
 
-  const scenarios = await listScenarios(projectId);
+  const [scenarios, helpers] = await Promise.all([listScenarios(projectId), getScriptHelpers(projectId)]);
   const [runs, lastFinished, environments, modules, subModules, automatedCount, automatableCount, signInCases, automatedCases] = await Promise.all([
     // The first page; the table fetches the others itself.
     listTestRunsPage(projectId, { page: 1, pageSize: DEFAULT_PAGE_SIZE }),
@@ -124,6 +126,16 @@ export default async function AutomationPage({
           signInCases={signInCases}
           canManage={canManageTestCases(user.role)}
           environments={environments}
+        />
+      )}
+
+      {(canManageTestCases(user.role) || helpers.code) && (
+        <ScriptHelpersCard
+          projectId={projectId}
+          code={helpers.code}
+          updatedAt={helpers.updatedAt}
+          environments={environments}
+          canManage={canManageTestCases(user.role)}
         />
       )}
 

@@ -594,6 +594,11 @@ export type RunnerJob = {
     liveToken: string | null;
     /** Good only for this run's ask() prompts. Absent from older apps. */
     askToken?: string | null;
+    /**
+     * The project's shared helpers: code the runner puts before every
+     * item's script, in the same test body. Absent from older apps.
+     */
+    helpers?: string | null;
   };
   environment: {
     name: string;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { extractDocumentText } from "./document-text";
-import { apiSpecSection, isConvertedApiSpec, openApiToMarkdown, parseOpenApi } from "./openapi-markdown";
+import { apiSpecPreamble, apiSpecSection, isConvertedApiSpec, openApiToMarkdown, parseOpenApi } from "./openapi-markdown";
 import { parsePostmanCollection, postmanToMarkdown } from "./postman-markdown";
 
 const bearer = { type: "bearer", bearer: [{ key: "token", value: "{{access_token}}", type: "string" }] };
@@ -192,5 +192,69 @@ describe("Postman base paths", () => {
     expect(converted).toContain("Base path: /api/wbi/client/v1");
     expect(converted).toContain("Identifier: POST /auth/token\nEndpoint: POST /api/wbi/client/v1/auth/token");
     expect(apiSpecSection(converted, "PATCH /customers/{account_no}")).not.toBeNull();
+  });
+});
+
+describe("Postman pre-request scripts", () => {
+  const encrypting = {
+    info: { _postman_id: "2", name: "Encrypted", schema: "https://schema.getpostman.com/json/collection/v2.1.0/collection.json" },
+    event: [
+      {
+        listen: "prerequest",
+        script: {
+          exec: [
+            "// Encrypts the body: AES-GCM, random 12-byte IV.",
+            'const ENCRYPTED_PATHS = ["/api/wbi/client/v2/quick-bills"];',
+            'const keyB64 = String(pm.variables.get("client_aes_key") || "");',
+            'const fallbackKey = "Tm90QVJlYWxLZXkxMjM0NQ==";',
+            'const clientSecret = "s3cr3t-value";',
+            'pm.request.headers.upsert({ key: "Content-Type", value: "application/json" });',
+          ],
+        },
+      },
+    ],
+    item: [
+      {
+        name: "Bills",
+        event: [{ listen: "prerequest", script: { exec: ['pm.variables.set("now", Date.now());'] } }],
+        item: [
+          {
+            name: "Create bill",
+            request: { method: "POST", url: "{{base_url}}/api/wbi/client/v2/quick-bills", body: { mode: "raw", raw: '{"amount": 1}' } },
+            event: [{ listen: "prerequest", script: { exec: ['pm.request.headers.add({ key: "X-Sign", value: "x" });'] } }],
+          },
+          { name: "List bills", request: { method: "GET", url: "{{base_url}}/api/wbi/client/v2/quick-bills" } },
+        ],
+      },
+    ],
+  };
+  const converted = postmanToMarkdown(parsePostmanCollection(JSON.stringify(encrypting))!);
+
+  it("keeps the collection's and folders' scripts as code in the overview, and the variables they read", () => {
+    const overview = apiSpecPreamble(converted)!;
+    expect(overview).toContain("#### Pre-request script: the whole collection, before every request");
+    expect(overview).toContain('const ENCRYPTED_PATHS = ["/api/wbi/client/v2/quick-bills"];');
+    expect(overview).toContain('#### Pre-request script: requests in the folder "Bills"');
+    expect(overview).toContain("node:crypto");
+    expect(overview).toContain("{{client_aes_key}}");
+    // The overview stops before the first folder: no endpoint in it.
+    expect(overview).not.toContain("### POST");
+  });
+
+  it("puts a request's own script in its section", () => {
+    expect(apiSpecSection(converted, "POST /quick-bills")).toContain('pm.request.headers.add({ key: "X-Sign", value: "x" });');
+    expect(apiSpecSection(converted, "GET /quick-bills")).not.toContain("Pre-request script");
+  });
+
+  it("hides literal keys and secrets in scripts", () => {
+    // A made-up key, the shape of a base64 AES key.
+    expect(converted).not.toContain("Tm90QVJlYWxLZXkxMjM0NQ==");
+    expect(converted).not.toContain("s3cr3t-value");
+    expect(converted).toContain('const clientSecret = "<hidden>";');
+    expect(converted).toContain('pm.variables.get("client_aes_key")');
+  });
+
+  it("gives no overview for a document that is not a converted spec", () => {
+    expect(apiSpecPreamble("Orders can be placed.")).toBeNull();
   });
 });

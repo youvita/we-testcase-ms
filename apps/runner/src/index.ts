@@ -114,6 +114,11 @@ async function api<T>(
  *   Web:  page, context, browser, request, expect, env, vars
  *   API:  request, expect, env, vars   (no browser is started)
  *
+ * The project's shared helpers, if any, come first in the same test body, so
+ * they can use all of that too. The script then runs in a block of its own:
+ * a name it declares itself (an older copy of a helper) shadows the helper's
+ * instead of failing as declared twice.
+ *
  * The environment is written into the spec itself rather than a file beside
  * it, so the spec has no module-format assumptions about how to read one.
  */
@@ -132,6 +137,7 @@ function specSource(job: RunnerJob, item: RunnerJob["items"][number]): string {
   // In a Web case, `request` is for setting up data through the API.
   const requestRoot = isApi ? env.apiUrl : (env.apiUrl ?? siteUrl);
   const fixtures = isApi ? "{ request }" : "{ page, context, browser, request }";
+  const helpers = job.run.helpers?.trim() ?? "";
 
   // Values a case save()s for the cases after it, kept beside the specs: the
   // worker may restart between cases (it does after a failure), so not in memory.
@@ -540,11 +546,19 @@ test.afterEach(async ({ page }, testInfo) => {
 test(${JSON.stringify(`${item.tcId} ${item.title}`)}, async (${fixtures}) => {
 const capture = ${isApi ? "async () => {}" : "captureWith(page)"};
 loadSaved();
-// ---- script ----
+${helpers ? `${HELPERS_START}\n${helpers}\n// ---- end of shared helpers ----\n{\n` : ""}${SCRIPT_START}
 ${item.code}
 // ---- end of script ----
-});
+${helpers ? "}\n" : ""}});
 `;
+}
+
+const HELPERS_START = "// ---- shared helpers ----";
+const SCRIPT_START = "// ---- script ----";
+
+/** How many lines of a spec sit above the line that opens `marker`'s block: 0 when it has none. */
+function linesAbove(spec: string, marker: string): number {
+  return spec.split("\n").indexOf(marker) + 1;
 }
 
 
@@ -713,16 +727,33 @@ const ARTIFACT_FIELDS: Record<string, "screenshot" | "video" | "trace" | "snapsh
  * Make an error's line numbers count from the top of the script, not of the
  * generated spec around it — so "line 18" is line 18 of what QA sees. Lines
  * of the wrapper itself (zero or below) keep their spec numbers.
+ *
+ * A line in the project's shared helpers is named as one ("helpers 3 |"),
+ * counted from the top of the helpers, so it is never read as a line of the
+ * case's own script.
  */
-function renumber(text: string | undefined, offset: number): string | undefined {
+function renumber(text: string | undefined, offset: number, helpers?: Helpers): string | undefined {
   if (!text || !offset) return text;
+  const line = (spec: number, scriptLabel: (n: number) => string, helperLabel: (n: number) => string, whole: string) => {
+    if (helpers && spec > helpers.above && spec <= helpers.above + helpers.lines) return helperLabel(spec - helpers.above);
+    return spec - offset > 0 ? scriptLabel(spec - offset) : whole;
+  };
   return text
-    .replace(/script:(\d+):(\d+)/g, (whole, line: string, col: string) =>
-      Number(line) - offset > 0 ? `script:${Number(line) - offset}:${col}` : whole,
+    .replace(/script:(\d+):(\d+)/g, (whole, n: string, col: string) =>
+      line(Number(n), (l) => `script:${l}:${col}`, (l) => `helpers:${l}:${col}`, whole),
     )
-    .replace(/^(\s*>?\s*)(\d+)( \|)/gm, (whole, lead: string, line: string, bar: string) =>
-      Number(line) - offset > 0 ? `${lead}${Number(line) - offset}${bar}` : whole,
+    .replace(/^(\s*>?\s*)(\d+)( \|)/gm, (whole, lead: string, n: string, bar: string) =>
+      line(Number(n), (l) => `${lead}${l}${bar}`, (l) => `${lead}helpers ${l}${bar}`, whole),
     );
+}
+
+/** Where a spec's shared helpers sit: the lines above them, and how many there are. */
+type Helpers = { above: number; lines: number };
+
+function helpersIn(spec: string, job: RunnerJob): Helpers | undefined {
+  const helpers = job.run.helpers?.trim();
+  const above = linesAbove(spec, HELPERS_START);
+  return helpers && above ? { above, lines: helpers.split("\n").length } : undefined;
 }
 
 /** The current run's secret values, masked out of what is reported. */
@@ -906,6 +937,7 @@ async function executeRun(job: RunnerJob) {
   // sign-in lines, for a case that shares the run's sign-in, so a line number
   // still counts from the top of the code the app shows.
   const offsets = new Map<string, number>();
+  const helpersAt = new Map<string, Helpers | undefined>();
   const signIn = job.run.signInOnce ? sharedSignIn(job.items) : null;
   const shared: SharedSignIn | null = signIn
     ? { setupFile: SIGN_IN_FILE, sharedFiles: [], otherFiles: [], authFile: path.join(dir, "signed-in.json") }
@@ -916,18 +948,21 @@ async function executeRun(job: RunnerJob) {
     const split = signIn ? splitSignIn(item) : null;
     const code = split?.caseCode ?? item.code;
     const spec = specSource(job, { ...item, code });
-    offsets.set(item.id, spec.slice(0, spec.indexOf(code)).split("\n").length - 1 - (split?.codeStartsAt ?? 0));
+    offsets.set(item.id, linesAbove(spec, SCRIPT_START) - (split?.codeStartsAt ?? 0));
+    helpersAt.set(item.id, helpersIn(spec, job));
     await writeFile(path.join(dir, file), spec);
     if (shared) (split ? shared.sharedFiles : shared.otherFiles).push(file);
   }
   // The sign-in, once: its script, then the signed-in browser saved for the rest.
   let signInOffset = 0;
+  let signInHelpers: Helpers | undefined;
   if (signIn && shared) {
     const code = `${signIn.code}\n\n// ---- Saving the signed-in browser for the run ----\nawait page.context().storageState({ path: ${JSON.stringify(shared.authFile)} });`;
     const spec = specSource(job, { id: "sign-in", tcId: signIn.tcId, title: "Sign in once for the run", platform: "WEB", site: signIn.site, code });
     // Its lines map onto the sign-in block of each shared case's code, which
     // starts one line down, under "// ---- Sign in first: … ----".
-    signInOffset = spec.slice(0, spec.indexOf(code)).split("\n").length - 1 - 1;
+    signInOffset = linesAbove(spec, SCRIPT_START) - 1;
+    signInHelpers = helpersIn(spec, job);
     await writeFile(path.join(dir, SIGN_IN_FILE), spec);
   }
   await writeFile(path.join(dir, "playwright.config.ts"), configSource(job, shared));
@@ -939,7 +974,7 @@ async function executeRun(job: RunnerJob) {
   for (const [file, message] of broken) {
     const item = fileToItem.get(file)!;
     fileToItem.delete(file);
-    await reportItem(item.id, { status: "ERROR", error: renumber(message, offsets.get(item.id) ?? 0) }).catch((error) =>
+    await reportItem(item.id, { status: "ERROR", error: renumber(message, offsets.get(item.id) ?? 0, helpersAt.get(item.id)) }).catch((error) =>
       log(`could not report ${item.tcId}: ${(error as Error).message}`),
     );
   }
@@ -951,7 +986,7 @@ async function executeRun(job: RunnerJob) {
       if (!item) continue;
       fileToItem.delete(file);
       await rm(path.join(dir, file), { force: true });
-      await reportItem(item.id, { status: "FAILED", error: renumber(signInBroken, signInOffset) }).catch((error) =>
+      await reportItem(item.id, { status: "FAILED", error: renumber(signInBroken, signInOffset, signInHelpers) }).catch((error) =>
         log(`could not report ${item.tcId}: ${(error as Error).message}`),
       );
     }
@@ -1022,7 +1057,7 @@ async function executeRun(job: RunnerJob) {
   const signInFailure =
     shared && (signInBroken || (signInResult && signInResult.status !== "passed"))
       ? {
-          error: renumber(signInBroken ?? itemResult(signInResult!).error ?? "The sign-in script failed.", signInOffset),
+          error: renumber(signInBroken ?? itemResult(signInResult!).error ?? "The sign-in script failed.", signInOffset, signInHelpers),
           attachments: signInResult?.attachments ?? [],
         }
       : null;
@@ -1040,7 +1075,7 @@ async function executeRun(job: RunnerJob) {
         const outcome = itemResult(result);
         await reportItem(
           item.id,
-          { ...outcome, error: renumber(outcome.error, offsets.get(item.id) ?? 0) },
+          { ...outcome, error: renumber(outcome.error, offsets.get(item.id) ?? 0, helpersAt.get(item.id)) },
           result.attachments,
         );
       } else if (!cancelled) {

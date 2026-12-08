@@ -61,7 +61,10 @@ describe("findApiSpecSections", () => {
     });
 
     const sections = await findApiSpecSections(apiCase);
-    expect(sections).toHaveLength(2);
+    // The spec's overview once, then the two sections.
+    expect(sections).toHaveLength(3);
+    expect(sections[0]).toMatch(/^# Shop — API reference/);
+    expect(sections[0]).not.toMatch(/^### /m);
     expect(sections.join("\n")).toContain("- sku (string, required)");
     expect(sections.join("\n")).toContain("- 404 — No such order");
     // A PRD requirement has no spec section, and a Web case gets none at all.

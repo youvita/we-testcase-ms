@@ -54,6 +54,7 @@ import { getAutomationScript, listSignInCases } from "@/services/automation-scri
 import { listComments } from "@/services/comment.service";
 import { listAdmins, listRequirementQuestionsForCase } from "@/services/clarification.service";
 import { listRunEnvironments } from "@/services/run-environment.service";
+import { scriptHelpersCode } from "@/services/script-helpers.service";
 import {
   getTestCase,
   getTestCaseNeighbours,
@@ -104,7 +105,7 @@ export default async function TestCaseDetailPage({
   // project's URL.
   if (testCase.projectId !== projectId) notFound();
 
-  const [neighbours, comments, script, environments, lastRunItem, latestWrite, signInCases, people] = await Promise.all([
+  const [neighbours, comments, script, environments, lastRunItem, latestWrite, signInCases, people, helpers] = await Promise.all([
     getTestCaseNeighbours(projectId, testCase.tcId),
     listComments(testCaseId),
     getAutomationScript(testCaseId),
@@ -122,6 +123,7 @@ export default async function TestCaseDetailPage({
     getLatestScriptJob(testCaseId),
     listSignInCases(projectId),
     listMentionable(projectId),
+    scriptHelpersCode(projectId),
   ]);
   const requirementQuestions = await listRequirementQuestionsForCase(testCaseId);
   // Only needed to add a first environment from the Automation card.
@@ -432,6 +434,7 @@ export default async function TestCaseDetailPage({
               latestWriteJob={latestWriteJob}
               // Signing in to one site does not sign in to the other.
               signInCases={signInCases.filter((c) => c.id !== testCase.id && c.site === testCase.site)}
+              helpers={helpers}
               lastResult={
                 lastRunItem && {
                   status: lastRunItem.status,
