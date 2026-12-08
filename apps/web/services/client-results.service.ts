@@ -57,6 +57,10 @@ function environmentFromCover(value: string) {
   return value.replace(/\s*\(.*\)\s*$/, "").trim();
 }
 
+function isNamed(cell: unknown, name: string) {
+  return cellToString(cell).toLowerCase() === name.toLowerCase();
+}
+
 function readChecklist(buffer: Buffer) {
   let workbook: XLSX.WorkBook;
   try {
@@ -79,16 +83,25 @@ function readChecklist(buffer: Buffer) {
     cellToString(coverRows.find((row) => cellToString(row[0]) === label)?.[1]);
 
   const [header = [], ...body] = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, blankrows: true });
-  const column = (name: string) => header.findIndex((cell) => cellToString(cell).toLowerCase() === name.toLowerCase());
+  // Each column under its current name, else the one a checklist issued before
+  // 9 Dec 2026 used: Result, Remarks, Tested By, Date. In order: a current
+  // checklist also has our own "Tested By", which is not the client's.
+  const column = (...names: string[]) => {
+    for (const name of names) {
+      const index = header.findIndex((cell) => isNamed(cell, name));
+      if (index >= 0) return index;
+    }
+    return -1;
+  };
   const columns = {
     tcId: column("TC ID"),
-    result: column("Result"),
-    remarks: column("Remarks"),
-    testedBy: column("Tested By"),
-    date: column("Date"),
+    result: column("Client's Result", "Result"),
+    remarks: column("Client's Comment", "Remarks"),
+    testedBy: column("Verified By", "Tested By"),
+    date: column("Verify Date", "Date"),
   };
   if (columns.tcId < 0 || columns.result < 0) {
-    throw badRequest('The checklist needs its "TC ID" and "Result" columns');
+    throw badRequest('The checklist needs its "TC ID" and "Client\'s Result" columns');
   }
   const at = (cells: unknown[], index: number) => (index < 0 ? "" : cellToString(cells[index]));
 

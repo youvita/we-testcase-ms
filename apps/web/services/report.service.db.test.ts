@@ -3,8 +3,9 @@ import * as XLSX from "xlsx";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { prisma } from "@/lib/prisma";
-import { createProject, createTestCase, resetDatabase } from "@/test/db";
+import { createProject, createTestCase, createUser, resetDatabase } from "@/test/db";
 
+import { recordExecution } from "./execution.service";
 import { importTestCases } from "./import.service";
 import {
   buildClientAcceptancePdf,
@@ -108,14 +109,17 @@ describe("exporting the filtered test case list", () => {
     expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
   });
 
-  it("makes a UAT checklist of the listed cases, with the client's columns left empty", async () => {
+  it("makes a UAT checklist of the listed cases, with our results and the client's columns left empty", async () => {
     const { project, module } = await createProject();
+    const qa = await createUser("QA");
     const high = await createTestCase(project.id, module.id, "TC-1", "Sign in");
     await createTestCase(project.id, module.id, "TC-2", "Sign out");
     await prisma.testCase.update({
       where: { id: high.id },
       data: { priority: "HIGH", steps: "1. Open the app", expectedResult: "The home page shows" },
     });
+
+    await recordExecution(high.id, qa.id, { status: "FAILED", actualResult: "Nothing happens" });
 
     const list = await listFilterFromQuery(project.id, new URLSearchParams({ priority: "HIGH" }));
     const buffer = await buildUatChecklist(project.id, { filter: list!.filter, filterLabels: list!.labels });
@@ -126,10 +130,15 @@ describe("exporting the filtered test case list", () => {
     const [header, ...rows] = sheet(buffer, "UAT Checklist");
     expect(header).toEqual([
       "No.", "TC ID", "Module", "Test Case", "Preconditions", "Steps", "Expected Result",
-      "Result", "Remarks", "Tested By", "Date",
+      "Status", "Actual Result", "Tested By", "Test Date",
+      "Client's Result", "Client's Comment", "Verified By", "Verify Date",
     ]);
     expect(rows).toHaveLength(1);
     expect(rows[0]!.slice(0, 7)).toEqual([1, "TC-1", "Login", "Sign in", "", "1. Open the app", "The home page shows"]);
+    // Our latest result, with the day as a real date; the client's side empty.
+    expect(rows[0]!.slice(7, 10)).toEqual(["Failed", "Nothing happens", qa.name]);
+    expect(typeof rows[0]![10]).toBe("number");
+    expect(rows[0]!.slice(11).filter(Boolean)).toEqual([]);
     // A Result dropdown on the checklist sheet.
     const zip = XLSX.read(buffer, { type: "buffer", bookFiles: true }) as unknown as { files: Record<string, { content: Buffer }> };
     const sheetXml = Object.entries(zip.files).find(([name]) => name.endsWith("worksheets/sheet2.xml"))?.[1].content.toString();
