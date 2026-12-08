@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { clientTestedOn } from "@/utils/client-results";
-import { formatDateTime } from "@/utils/format";
+import { LocalTime } from "@/components/shared/local-time";
 import type { ExecutionWithDetails, FixStatusEventWithActor } from "@/types";
 
 type StageState = "done" | "current" | "pending";
@@ -464,7 +464,7 @@ function Meta({ by, at, detail }: { by: string; at: Date; detail?: string }) {
   return (
     <div className="text-xs text-muted-foreground">
       <p className="truncate">Handled by · {by}</p>
-      <p>Updated · {formatDateTime(at)}</p>
+      <p>Updated · <LocalTime value={at} /></p>
       {detail && <p>{detail}</p>}
     </div>
   );

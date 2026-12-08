@@ -33,7 +33,7 @@ import {
 
 import { attachRunEvidence, resolveStoredPath } from "./attachment.service";
 import { verifyIfRanCurrentScript } from "./automation-script.service";
-import { deleteExecution, recordExecution } from "./execution.service";
+import { deleteExecution, recordExecution, writeExecution } from "./execution.service";
 import { resolveEnvironmentForRunner } from "./run-environment.service";
 import { isWaitingForAnswer } from "./run-prompt.service";
 
@@ -792,11 +792,6 @@ export async function reportItemResult(
     });
   }
 
-  // A pass proves the script, if what ran is the case's current script.
-  if (result.status === "PASSED" && item.testCaseId) {
-    await verifyIfRanCurrentScript(item.testCaseId, item.code);
-  }
-
   // A failure in the case's history reads like a tester wrote it: what went
   // wrong and at which step. One before step 1 — signing in, getting to the
   // start — means the case never ran its steps: blocked, not failed.
@@ -815,42 +810,73 @@ export async function reportItemResult(
           : ("FAILED" as const)
         : null;
 
-  let executionId: string | null = null;
-  if (item.testCaseId && item.run.recordResults && recordAs) {
-    const execution = await recordExecution(item.testCaseId, item.run.createdById, {
-      status: recordAs,
-      // In plain words, with an API case's requests and responses; the full
-      // error, log and script are on the run's page, which the entry links to.
-      actualResult: await automatedActualResult(
+  const record = item.testCaseId && item.run.recordResults && recordAs ? item.testCaseId : null;
+  // In plain words, with an API case's requests and responses; the full
+  // error, log and script are on the run's page, which the entry links to.
+  const actualResult = record
+    ? await automatedActualResult(
         item.testCase?.platform,
         artifacts,
         recordAs === "PASSED" ? null : (failure?.actualResult ?? "The script failed."),
-      ),
-      comment: `Automated — Run #${item.run.code} on ${item.run.environmentName}`,
-      environmentName: item.run.environmentName,
+      )
+    : null;
+
+  // The result on the run and on the case together, or neither: a case must
+  // never show a result its run lost. The item must still be waiting — the
+  // runner may have given up and finished the run (items left SKIPPED) while
+  // this was on its way.
+  const executionId = await prisma.$transaction(async (tx) => {
+    const execution =
+      record && recordAs
+        ? await writeExecution(tx, record, item.run.createdById, {
+            status: recordAs,
+            actualResult: storableText(actualResult),
+            comment: `Automated — Run #${item.run.code} on ${item.run.environmentName}`,
+            environmentName: item.run.environmentName,
+          })
+        : null;
+    const { count } = await tx.testRunItem.updateMany({
+      where: { id: itemId, status: "QUEUED" },
+      data: {
+        status: result.status,
+        durationMs: result.durationMs ?? null,
+        error: storableText(result.error?.slice(0, 20_000)),
+        log: storableText(result.log?.slice(-20_000)),
+        artifacts: artifacts as unknown as Prisma.InputJsonValue,
+        finishedAt: new Date(),
+        executionId: execution?.id ?? null,
+      },
     });
-    executionId = execution.id;
-    // Its screenshots and video, in the case's history like a tester's own.
+    if (count === 0) throw conflict("This item already has a result.");
+    return execution?.id ?? null;
+  });
+  dropFrame(itemId);
+
+  // A pass proves the script, if what ran is the case's current script.
+  if (result.status === "PASSED" && item.testCaseId) {
+    await verifyIfRanCurrentScript(item.testCaseId, item.code);
+  }
+  // Its screenshots and video, in the case's history like a tester's own.
+  // Best effort: the result is stored, and the run page keeps the evidence.
+  if (executionId) {
     await attachRunEvidence(
-      execution.id,
+      executionId,
       item.run.projectId,
       artifacts.filter((artifact) => artifact.kind === "screenshot" || artifact.kind === "video"),
-    );
+    ).catch(() => 0);
   }
+}
 
-  dropFrame(itemId);
-  await prisma.testRunItem.update({
-    where: { id: itemId },
-    data: {
-      status: result.status,
-      durationMs: result.durationMs ?? null,
-      error: result.error?.slice(0, 20_000) ?? null,
-      log: result.log?.slice(-20_000) ?? null,
-      artifacts: artifacts as unknown as Prisma.InputJsonValue,
-      finishedAt: new Date(),
-      executionId,
-    },
-  });
+/**
+ * Text Postgres will store. A script's output can hold anything it printed —
+ * a PNG decoded to text has NUL bytes, which Postgres refuses outright — and
+ * cutting a long log to length can split an emoji in half.
+ */
+function storableText(text: string | null | undefined) {
+  if (text == null) return null;
+  return text
+    .replaceAll("\0", "")
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "\uFFFD");
 }
 
 /**

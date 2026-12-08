@@ -296,3 +296,45 @@ describe("deleting runs", () => {
     await deleteTestRuns(project.id, [run.id], { id: other.id, role: "ADMIN" }, false);
   });
 });
+
+describe("a result the runner reports", () => {
+  async function runningItem() {
+    const { project, module, owner } = await createProject();
+    const testCase = await createTestCase(project.id, module.id, "TC-1");
+    const env = await prisma.runEnvironment.create({ data: { projectId: project.id, name: "UAT", webBaseUrl: "https://uat.example.test" } });
+    const run = await queueRun({
+      projectId: project.id,
+      userId: owner.id,
+      environment: { id: env.id, name: "UAT" },
+      purpose: "RUN",
+      recordResults: true,
+      items: [{ testCaseId: testCase.id, code: "await page.goto('/');" }],
+    });
+    await prisma.testRun.update({ where: { id: run.id }, data: { status: "RUNNING" } });
+    const item = await prisma.testRunItem.findFirstOrThrow({ where: { runId: run.id } });
+    return { testCase, item };
+  }
+
+  it("is stored even when the script printed bytes Postgres cannot keep", async () => {
+    const { testCase, item } = await runningItem();
+    // A PNG decoded to text, as a script checking a QR image may print it,
+    // and an emoji cut in half by the log's length limit.
+    const log = "\u0089PNG\r\n\u001a\n\u0000\u0000\u0000\rIHDR" + "x".repeat(19_999) + "😀";
+    await reportItemResult(item.id, { status: "PASSED", log, error: "a\u0000b" }, []);
+
+    const stored = await prisma.testRunItem.findUniqueOrThrow({ where: { id: item.id } });
+    expect(stored.status).toBe("PASSED");
+    expect(stored.executionId).not.toBeNull();
+    expect(stored.log).not.toContain("\u0000");
+    expect(stored.error).toBe("ab");
+    expect(await prisma.testExecution.count({ where: { testCaseId: testCase.id } })).toBe(1);
+  });
+
+  it("records nothing on the case when the item can no longer take it", async () => {
+    const { testCase, item } = await runningItem();
+    // The runner gave up and finished the run meanwhile: the item is skipped.
+    await prisma.testRunItem.update({ where: { id: item.id }, data: { status: "SKIPPED" } });
+    await expect(reportItemResult(item.id, { status: "PASSED" }, [])).rejects.toThrow(/already has a result/);
+    expect(await prisma.testExecution.count({ where: { testCaseId: testCase.id } })).toBe(0);
+  });
+});

@@ -22,7 +22,7 @@ import { requireUser } from "@/lib/session";
 import { getProject } from "@/services/project.service";
 import { listReportEnvironments } from "@/services/report.service";
 import { listFailedTestCases } from "@/services/test-case.service";
-import { formatDateTime } from "@/utils/format";
+import { LocalTime } from "@/components/shared/local-time";
 
 export const metadata: Metadata = { title: "Failed & Blocked" };
 
@@ -120,7 +120,7 @@ export default async function FailedCasesPage({
                             {" · "}
                             {latest.tester.name}
                             {" · "}
-                            {formatDateTime(latest.executedAt)}
+                            <LocalTime value={latest.executedAt} />
                           </>
                         )}
                       </p>

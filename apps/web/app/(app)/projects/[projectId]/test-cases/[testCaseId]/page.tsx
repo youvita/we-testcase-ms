@@ -59,7 +59,7 @@ import {
   getTestCaseNeighbours,
   listSubModules,
 } from "@/services/test-case.service";
-import { formatDate, formatDateTime } from "@/utils/format";
+import { LocalTime } from "@/components/shared/local-time";
 import { TEST_CASE_SOURCE_LABELS, sourceOfOrigin } from "@wetestcase/dto";
 import { caseQuestions, keptOnNote, questionLines, splitOpenQuestions } from "@/utils/open-questions";
 import { answersToApply } from "@/utils/po-answers";
@@ -285,11 +285,11 @@ export default async function TestCaseDetailPage({
                 <PlatformBadge platform={testCase.platform} site={testCase.site} />
                 {testCase.lastExecutedAt && (
                   <span className="text-xs text-muted-foreground">
-                    · Last executed {formatDateTime(testCase.lastExecutedAt)}
+                    · Last executed <LocalTime value={testCase.lastExecutedAt} />
                   </span>
                 )}
                 <span className="text-xs text-muted-foreground">
-                  · {createdLine(testCase)}
+                  · {createdLine(testCase)} <LocalTime value={testCase.createdAt} dateOnly />
                 </span>
               </div>
             </PageHeader>
@@ -558,15 +558,14 @@ export default async function TestCaseDetailPage({
   );
 }
 
-/** "Written by hand by Alice on 2 Dec 2026" — as much as was recorded. */
+/** "Written by hand by Alice on" — as much as was recorded; the date follows. */
 function createdLine(testCase: {
   origin: Parameters<typeof sourceOfOrigin>[0];
   createdBy: { name: string } | null;
-  createdAt: Date;
 }) {
   const how = TEST_CASE_SOURCE_LABELS[sourceOfOrigin(testCase.origin)];
   const by = testCase.createdBy ? ` by ${testCase.createdBy.name}` : "";
   // An AI case is made when someone accepts it from Review drafts.
   const verb = testCase.origin && ["ASSISTANT", "REQUIREMENTS", "EXPLORE"].includes(testCase.origin) ? ", accepted" : "";
-  return `${how}${verb}${by} on ${formatDate(testCase.createdAt)}`;
+  return `${how}${verb}${by} on`;
 }
