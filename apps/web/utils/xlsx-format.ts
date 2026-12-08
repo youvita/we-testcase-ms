@@ -17,6 +17,9 @@ const HEADER_XF = 1;
 const DATA_XF = 2;
 /** A date, shown in the reader's own short-date format (built-in format 14). */
 const DATE_XF = 3;
+/** The same three, on a light yellow fill: the columns someone fills in. */
+const HIGHLIGHT_XF = { header: 4, data: 5, date: 6 } as const;
+const HIGHLIGHT_FILL = "FFFFF2CC";
 
 /** How far down a column a dropdown is offered. */
 export const VALIDATION_ROWS = 500;
@@ -76,8 +79,11 @@ function replaceEntry(
 export function withSheetStyles(
   xlsx: Buffer,
   sheetIndexes = [1],
-  /** Columns (e.g. "K") holding dates: date-formatted, empty cells included. */
-  { dateColumns = [] }: { dateColumns?: string[] } = {},
+  /**
+   * dateColumns: columns (e.g. "K") holding dates, date-formatted.
+   * highlightColumns: columns shaded light yellow. Both include empty cells.
+   */
+  { dateColumns = [], highlightColumns = [] }: { dateColumns?: string[]; highlightColumns?: string[] } = {},
 ): Buffer {
   return rewrite(xlsx, (container) => {
     const styled = replaceEntry(container, "/xl/styles.xml", (stylesXml) => {
@@ -91,8 +97,16 @@ export function withSheetStyles(
             `</fonts>`,
         )
         .replace(
+          /<fills count="\d+">[\s\S]*?<\/fills>/,
+          `<fills count="3">` +
+            `<fill><patternFill patternType="none"/></fill>` +
+            `<fill><patternFill patternType="gray125"/></fill>` +
+            `<fill><patternFill patternType="solid"><fgColor rgb="${HIGHLIGHT_FILL}"/><bgColor indexed="64"/></patternFill></fill>` +
+            `</fills>`,
+        )
+        .replace(
           /<cellXfs count="\d+">[\s\S]*?<\/cellXfs>/,
-          `<cellXfs count="4">` +
+          `<cellXfs count="7">` +
             `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` +
             `<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1">` +
             `<alignment horizontal="center" vertical="top" wrapText="1"/>` +
@@ -103,11 +117,28 @@ export function withSheetStyles(
             `<xf numFmtId="14" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1">` +
             `<alignment horizontal="left" vertical="top"/>` +
             `</xf>` +
+            `<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1">` +
+            `<alignment horizontal="center" vertical="top" wrapText="1"/>` +
+            `</xf>` +
+            `<xf numFmtId="0" fontId="0" fillId="2" borderId="0" xfId="0" applyFill="1" applyAlignment="1">` +
+            `<alignment horizontal="left" vertical="top" wrapText="1"/>` +
+            `</xf>` +
+            `<xf numFmtId="14" fontId="0" fillId="2" borderId="0" xfId="0" applyNumberFormat="1" applyFill="1" applyAlignment="1">` +
+            `<alignment horizontal="left" vertical="top"/>` +
+            `</xf>` +
             `</cellXfs>`,
         );
       return patched;
     });
     if (!styled) return false;
+
+    const cellStyle = (col: string, header: boolean) => {
+      const date = dateColumns.includes(col);
+      if (highlightColumns.includes(col)) {
+        return header ? HIGHLIGHT_XF.header : date ? HIGHLIGHT_XF.date : HIGHLIGHT_XF.data;
+      }
+      return header ? HEADER_XF : date ? DATE_XF : DATA_XF;
+    };
 
     let touched = false;
     for (const index of sheetIndexes) {
@@ -117,16 +148,17 @@ export function withSheetStyles(
             .replace(
               /<c r="([A-Z]+)(\d+)"([^>]*)>/g,
               (_match, col: string, row: string, rest: string) => {
-                const style = row === "1" ? HEADER_XF : dateColumns.includes(col) ? DATE_XF : DATA_XF;
+                const style = cellStyle(col, row === "1");
                 const cleaned = rest.replace(/\s*s="\d+"/g, "");
                 return `<c r="${col}${row}" s="${style}"${cleaned}>`;
               },
             )
-            // The column's own style, so a cell typed into later is a date too.
+            // The column's own style, so a cell typed into later is a date,
+            // or shaded, too.
             .replace(/<col min="(\d+)" max="(\d+)"([^>]*?)\/>/g, (match, min: string, max: string, rest: string) => {
               const letter = XLSX.utils.encode_col(Number(min) - 1);
-              return min === max && dateColumns.includes(letter)
-                ? `<col min="${min}" max="${max}"${rest.replace(/\s*style="\d+"/, "")} style="${DATE_XF}"/>`
+              return min === max && (dateColumns.includes(letter) || highlightColumns.includes(letter))
+                ? `<col min="${min}" max="${max}"${rest.replace(/\s*style="\d+"/, "")} style="${cellStyle(letter, false)}"/>`
                 : match;
             }),
         ) || touched;

@@ -1556,6 +1556,29 @@ async function latestClientResults(testCaseIds: string[]) {
 }
 
 /**
+ * Each case's latest result from our own testing — the client's imported
+ * results left out — in the environment the checklist is for, if any.
+ */
+async function latestCompanyResults(testCaseIds: string[], environment?: string) {
+  return prisma.testExecution.findMany({
+    where: {
+      testCaseId: { in: testCaseIds },
+      clientTester: null,
+      ...(environment ? { environmentName: environment } : {}),
+    },
+    orderBy: { executedAt: "desc" },
+    distinct: ["testCaseId"],
+    select: {
+      testCaseId: true,
+      status: true,
+      actualResult: true,
+      executedAt: true,
+      tester: { select: { name: true } },
+    },
+  });
+}
+
+/**
  * Client acceptance: the paper the company and the client sign when the
  * client has verified the delivery. The client tests outside the app with the
  * UAT checklist (buildUatChecklist), which is attached to this; the document
@@ -1726,20 +1749,22 @@ function excelDate(text: string | undefined): XLSX.CellObject | string | undefin
   return { t: "n", v: (Date.UTC(year, month - 1, day) - Date.UTC(1899, 11, 30)) / 86_400_000 };
 }
 
-/** The UAT checklist's columns: the case, then what the client fills in. */
-const UAT_CHECKLIST_HEADER = [
-  "No.",
-  "TC ID",
-  "Module",
-  "Test Case",
-  "Preconditions",
-  "Steps",
-  "Expected Result",
-  "Result",
-  "Remarks",
-  "Tested By",
-  "Date",
-];
+/** "2026-12-05": the day a result was recorded, on this server's calendar. */
+function localDay(at: Date) {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
+}
+
+/**
+ * The UAT checklist's columns: the case, our own latest result, then what the
+ * client fills in (read back by client-results.service.ts).
+ */
+const UAT_CASE_COLUMNS = ["No.", "TC ID", "Module", "Test Case", "Preconditions", "Steps", "Expected Result"];
+const UAT_COMPANY_COLUMNS = ["Status", "Actual Result", "Tested By", "Test Date"];
+const UAT_CLIENT_COLUMNS = ["Client's Result", "Client's Comment", "Verified By", "Verify Date"];
+const UAT_CHECKLIST_HEADER = [...UAT_CASE_COLUMNS, ...UAT_COMPANY_COLUMNS, ...UAT_CLIENT_COLUMNS];
+const UAT_COMPANY_START = UAT_CASE_COLUMNS.length;
+const UAT_CLIENT_START = UAT_COMPANY_START + UAT_COMPANY_COLUMNS.length;
 const UAT_RESULTS = ["Pass", "Fail", "Blocked"];
 
 /**
@@ -1769,7 +1794,12 @@ export async function buildUatChecklist(
     filter,
   });
   const now = issuedAt;
-  const clientResults = filledIn ? await latestClientResults(testCases.map((tc) => tc.id)) : [];
+  const caseIds = testCases.map((tc) => tc.id);
+  const [clientResults, companyResults] = await Promise.all([
+    filledIn ? latestClientResults(caseIds) : [],
+    latestCompanyResults(caseIds, environment),
+  ]);
+  const companyResult = new Map(companyResults.map((result) => [result.testCaseId, result]));
   const clientResult = new Map(clientResults.map((result) => [result.testCaseId, result]));
   const returnedNo = clientResults.find((result) => result.clientChecklistNo)?.clientChecklistNo;
   const resultLabel = { PASSED: "Pass", FAILED: "Fail", BLOCKED: "Blocked", NOT_RUN: "" } as const;
@@ -1793,29 +1823,38 @@ export async function buildUatChecklist(
     ["How to fill it in"],
     ["1.", "On the test environment above, follow each case's Steps."],
     ["2.", "Compare what happens with the Expected Result."],
-    ["3.", "Set Result to Pass, Fail or Blocked. For Fail or Blocked, say what happened in Remarks."],
-    ["4.", "Fill in Tested By and Date, then send this file back with the client acceptance."],
+    ["3.", "Set Client's Result to Pass, Fail or Blocked. For Fail or Blocked, say what happened in Client's Comment."],
+    ["4.", "Fill in Verified By and Verify Date, then send this file back with the client acceptance."],
+    ["", "Status, Actual Result, Tested By and Test Date are our own latest result for each case, for reference: leave them as they are."],
   ]);
   cover["!cols"] = [{ wch: 20 }, { wch: 90 }];
 
   const checklist = XLSX.utils.aoa_to_sheet([
     UAT_CHECKLIST_HEADER,
-    ...testCases.map((tc, index) => [
-      index + 1,
-      tc.tcId,
-      tc.subModule ? `${tc.module.name} › ${tc.subModule}` : tc.module.name,
-      // For the client: plain words, not "vars.LOGIN_ID".
-      readableVars(tc.title),
-      readableVars(tc.preconditions) ?? "",
-      readableVars(tc.steps) ?? "",
-      readableVars(tc.expectedResult) ?? "",
-      resultLabel[clientResult.get(tc.id)?.status ?? "NOT_RUN"],
-      clientResult.get(tc.id)?.actualResult ?? "",
-      clientResult.get(tc.id)?.clientTester ?? "",
-      // A real date where the client gave one (see excelDate), left empty —
-      // date-formatted — for them to fill in.
-      excelDate(clientResult.get(tc.id)?.testedOn) ?? null,
-    ]),
+    ...testCases.map((tc, index) => {
+      const ours = companyResult.get(tc.id);
+      const theirs = clientResult.get(tc.id);
+      return [
+        index + 1,
+        tc.tcId,
+        tc.subModule ? `${tc.module.name} › ${tc.subModule}` : tc.module.name,
+        // For the client: plain words, not "vars.LOGIN_ID".
+        readableVars(tc.title),
+        readableVars(tc.preconditions) ?? "",
+        readableVars(tc.steps) ?? "",
+        readableVars(tc.expectedResult) ?? "",
+        ours ? EXECUTION_STATUS_LABELS[ours.status] : EXECUTION_STATUS_LABELS.NOT_RUN,
+        ours?.actualResult ?? "",
+        ours?.tester?.name ?? "",
+        ours ? excelDate(localDay(ours.executedAt)) : null,
+        resultLabel[theirs?.status ?? "NOT_RUN"],
+        theirs?.actualResult ?? "",
+        theirs?.clientTester ?? "",
+        // A real date where the client gave one (see excelDate), left empty —
+        // date-formatted — for them to fill in.
+        excelDate(theirs?.testedOn) ?? null,
+      ];
+    }),
   ]);
   checklist["!cols"] = [
     { wch: 6 },
@@ -1825,7 +1864,11 @@ export async function buildUatChecklist(
     { wch: 28 },
     { wch: 44 },
     { wch: 36 },
+    { wch: 10 },
+    { wch: 30 },
+    { wch: 16 },
     { wch: 12 },
+    { wch: 14 },
     { wch: 30 },
     { wch: 16 },
     { wch: 12 },
@@ -1842,23 +1885,39 @@ export async function buildUatChecklist(
   XLSX.utils.book_append_sheet(workbook, checklist, "UAT Checklist");
   const buffer = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" }) as Buffer;
 
-  // Sheet 2 is the checklist: bold header, wrapped cells, a Result dropdown,
-  // and a Date column that takes dates.
-  const dateColumn = XLSX.utils.encode_col(UAT_CHECKLIST_HEADER.indexOf("Date"));
+  // Sheet 2 is the checklist: bold header, wrapped cells, Status and Client's
+  // Result dropdowns, date columns that take dates, and the client's own
+  // columns shaded so they see what to fill in.
+  const column = (name: string) => XLSX.utils.encode_col(UAT_CHECKLIST_HEADER.indexOf(name));
+  const testDate = column("Test Date");
+  const verifyDate = column("Verify Date");
+  const clientColumns = UAT_CLIENT_COLUMNS.map((_, index) => XLSX.utils.encode_col(UAT_CLIENT_START + index));
   return withListValidations(
-    withSheetStyles(buffer, [2], { dateColumns: [dateColumn] }),
+    withSheetStyles(buffer, [2], { dateColumns: [testDate, verifyDate], highlightColumns: clientColumns }),
     [
       {
-        column: XLSX.utils.encode_col(UAT_CHECKLIST_HEADER.indexOf("Result")),
+        column: column("Status"),
+        values: EXECUTION_STATUSES.map((status) => EXECUTION_STATUS_LABELS[status]),
+        errorTitle: "Unknown status",
+        error: `Pick ${EXECUTION_STATUSES.map((status) => EXECUTION_STATUS_LABELS[status]).join(", ")}.`,
+      },
+      {
+        column: testDate,
+        date: { promptTitle: "Test date", prompt: "The date we tested this case." },
+        errorTitle: "Not a date",
+        error: "Enter the date this case was tested, e.g. 05/12/2026.",
+      },
+      {
+        column: column("Client's Result"),
         values: UAT_RESULTS,
         errorTitle: "Unknown result",
         error: "Pick Pass, Fail or Blocked.",
       },
       {
-        column: dateColumn,
-        date: { promptTitle: "Date tested", prompt: "The date you tested this case." },
+        column: verifyDate,
+        date: { promptTitle: "Verify date", prompt: "The date you verified this case." },
         errorTitle: "Not a date",
-        error: "Enter the date you tested this case, e.g. 05/12/2026.",
+        error: "Enter the date you verified this case, e.g. 05/12/2026.",
       },
     ],
     2,
