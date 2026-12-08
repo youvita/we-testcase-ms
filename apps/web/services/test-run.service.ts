@@ -630,7 +630,7 @@ async function buildRunnerJob(runId: string): Promise<RunnerJob | null> {
   const run = await prisma.testRun.findUniqueOrThrow({
     where: { id: runId },
     include: {
-      project: { select: { name: true } },
+      project: { select: { name: true, scriptHelpers: true } },
       items: {
         orderBy: { position: "asc" },
         include: {
@@ -659,6 +659,8 @@ async function buildRunnerJob(runId: string): Promise<RunnerJob | null> {
       signInOnce: run.signInOnce,
       liveToken: run.liveToken,
       askToken: run.askToken,
+      // Not for exploring pages (items without a case): no script of the project's runs there.
+      helpers: run.items.some((item) => item.testCase) ? run.project.scriptHelpers?.trim() || null : null,
     },
     environment,
     items: run.items.map((item) => ({

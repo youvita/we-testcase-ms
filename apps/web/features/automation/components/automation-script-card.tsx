@@ -122,6 +122,7 @@ export function AutomationScriptCard({
   latestWriteJob,
   signInCases = [],
   canManage,
+  helpers = "",
 }: {
   projectId: string;
   testCaseId: string;
@@ -140,6 +141,8 @@ export function AutomationScriptCard({
   /** Other automated Web cases that can sign in before this one runs. */
   signInCases?: { id: string; tcId: string; title: string }[];
   canManage: boolean;
+  /** The project's shared helpers, in scope in the script. */
+  helpers?: string;
 }) {
   const router = useRouter();
   const [code, setCode] = useState(script?.code ?? "");
@@ -451,6 +454,7 @@ export function AutomationScriptCard({
               onChange={setCode}
               platform={platform}
               variables={environments.flatMap((env) => env.variables)}
+              helpers={helpers}
               readOnly={!canManage}
               placeholder={EXAMPLES[platform]}
               onSelectLines={setSelectedLines}

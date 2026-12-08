@@ -17,6 +17,7 @@ import { readFile } from "node:fs/promises";
 import { resolveStoredPath } from "./attachment.service";
 import { buildChatContext } from "./ai-chat.service";
 import { describeFailedRequests, describePage, getLastFinishedScriptJob } from "./ai-scripts.service";
+import { scriptHelpersCode } from "./script-helpers.service";
 import { requireClaudeToken } from "./claude-connection.service";
 import { getRunArtifact, getTestRun, readItemEvidence } from "./test-run.service";
 
@@ -438,6 +439,11 @@ async function runItemSelected(ref: RunItemRef, user: SessionUser, images: Claud
   out.push(`Script that ran (line | code):\n\`\`\`\n${numberedScript(code, ref.lines)}\n\`\`\``);
   if (tc?.script && tc.script.code.trim() !== code.trim()) {
     out.push("The case's saved script has changed since this run.");
+  }
+  // In scope in every script of the project: a corrected script calls them, never redefines them.
+  const helpers = await scriptHelpersCode(item.run.projectId);
+  if (helpers) {
+    out.push(`The project's shared helpers, put before every script by the runner (already in scope; a corrected script calls them, never redefines them):\n\`\`\`ts\n${helpers}\n\`\`\``);
   }
   out.push(...(await failureEvidence(item, images, ref.focus === "screenshot" ? ref.shot : undefined)));
   return out.join("\n\n");

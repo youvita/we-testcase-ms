@@ -15,7 +15,7 @@ import { PLATFORM_LABELS } from "@/lib/constants";
 import { isAutomationConfigured } from "@/lib/runner-auth";
 import type { SessionUser } from "@/lib/session";
 import { errorHeadline } from "@/utils/error-line";
-import { apiSpecSection } from "@/utils/openapi-markdown";
+import { apiSpecPreamble, apiSpecSection } from "@/utils/openapi-markdown";
 import {
   AUTOMATABLE_PLATFORMS,
   RUN_SPEEDS,
@@ -39,6 +39,7 @@ import {
 import { defineJob, enqueueJob, getJob, stopQueuedJobs, sweepInterrupted } from "./ai-job.service";
 import { saveAutomationScript } from "./automation-script.service";
 import { getEnvironmentOutline } from "./run-environment.service";
+import { scriptHelpersCode } from "./script-helpers.service";
 import { queueRun, readItemEvidence, recordScriptCheckPass, waitForRun } from "./test-run.service";
 
 /**
@@ -152,7 +153,7 @@ ${trimmed}
 
 const WRITE_SYSTEM = `You are a senior QA automation engineer. You turn a manual black-box test case into a Playwright test script in TypeScript, and you repair it when it fails against the real application.
 
-You write only the body of an async test function. The runner wraps it: never write imports, test(...), describe(...) or a function around it.
+You write only the body of an async test function. The runner wraps it: never write imports, test(...), describe(...) or a function around it. To use a Node module, load it with await: const crypto = await import("node:crypto");
 
 Rules:
 - Paths are relative to the environment's base URL: page.goto("/login"), request.get("/users"). Never hard-code a host.
@@ -260,9 +261,13 @@ const MAX_SPEC_SECTIONS = 5;
 
 /**
  * The API spec's own definition of the operations an API case verifies:
- * its requirements' sections in an uploaded Swagger / OpenAPI document.
- * Field names, required fields and status codes come from here rather than
- * from the case's prose.
+ * its requirements' sections in an uploaded Swagger / OpenAPI document or
+ * Postman collection. Field names, required fields and status codes come from
+ * here rather than from the case's prose.
+ *
+ * Each spec's overview comes first (apiSpecPreamble): its base path and auth,
+ * and a collection's pre-request scripts — without those a script sends a
+ * plain body where the API takes only an encrypted one.
  */
 export async function findApiSpecSections(testCase: { id: string; platform: Platform }): Promise<string[]> {
   if (testCase.platform !== "API") return [];
@@ -270,17 +275,41 @@ export async function findApiSpecSections(testCase: { id: string; platform: Plat
     where: { testCaseId: testCase.id },
     select: { requirement: { select: { code: true, doc: { select: { content: true } } } } },
   });
-  const sections = links
-    .map(({ requirement }) =>
-      requirement.doc ? apiSpecSection(requirement.doc.content, requirement.code) : null,
-    )
-    .filter((section): section is string => section !== null);
-  return [...new Set(sections)].slice(0, MAX_SPEC_SECTIONS);
+  const byDoc = new Map<string, Set<string>>();
+  for (const { requirement } of links) {
+    const section = requirement.doc ? apiSpecSection(requirement.doc.content, requirement.code) : null;
+    if (!section) continue;
+    byDoc.set(requirement.doc!.content, (byDoc.get(requirement.doc!.content) ?? new Set()).add(section));
+  }
+  const out: string[] = [];
+  let sections = 0;
+  for (const [content, docSections] of byDoc) {
+    const taken = [...docSections].slice(0, MAX_SPEC_SECTIONS - sections);
+    if (!taken.length) break;
+    sections += taken.length;
+    const preamble = apiSpecPreamble(content);
+    out.push(...(preamble ? [preamble] : []), ...taken);
+  }
+  return out;
+}
+
+/**
+ * The project's shared helpers (script-helpers.service.ts), already in scope
+ * in every script: the AI calls them instead of writing its own copy.
+ */
+export function withHelpers(code: string): string {
+  if (!code) return "";
+  return `The project's shared helpers — the runner puts this code before every script, in the same test body, so its functions and constants are already in scope. Call them; never copy or redefine them, and never write your own version of what one does (encrypting a body, getting a token). A failure inside one is in the helpers, not in this script:
+<shared-helpers>
+${code}
+</shared-helpers>
+
+`;
 }
 
 function withApiSpec(sections: string[]): string {
   if (!sections.length) return "";
-  return `The API spec's definition of the operation${sections.length === 1 ? "" : "s"} this case tests — use its paths, field names, required fields and status codes exactly; the test case's steps decide what to test:
+  return `The API spec's overview and its definition of the operations this case tests — use its paths, field names, required fields and status codes exactly, and do whatever its pre-request scripts do to a request (encrypt or sign the body, add headers) in the script itself; the test case's steps decide what to test:
 <api-spec>
 ${sections.join("\n\n")}
 </api-spec>
@@ -610,6 +639,7 @@ defineJob("WRITE_SCRIPT", async (job) => {
       (r) => !scenario?.before.some((step) => step.testCaseId === r.testCaseId),
     );
     const apiSpec = await findApiSpecSections(testCase);
+    const helpers = await scriptHelpersCode(testCase.projectId);
     const result: ScriptWritingResult = {
       testCaseId,
       outcome: "failing",
@@ -725,7 +755,7 @@ defineJob("WRITE_SCRIPT", async (job) => {
         model: input.model,
         system: WRITE_SYSTEM,
         images: evidence.screenshot ? [evidence.screenshot] : undefined,
-        prompt: withApiSpec(apiSpec) + withReferences(references) + withScenario(scenario) + (previous
+        prompt: withHelpers(helpers) + withApiSpec(apiSpec) + withReferences(references) + withScenario(scenario) + (previous
           ? repairPrompt({
               testCase,
               env,
@@ -1088,12 +1118,13 @@ defineJob("TRIAGE_FAILURE", async (job) => {
     const evidence = await readItemEvidence(item.id);
     const references = await findReferenceScripts(testCase);
     const apiSpec = await findApiSpecSections(testCase);
+    const helpers = await scriptHelpersCode(item.run.projectId);
     const reply = await askClaude({
       token,
       signal,
       system: TRIAGE_SYSTEM,
       images: evidence.screenshot ? [evidence.screenshot] : undefined,
-      prompt: `${withApiSpec(apiSpec)}${withReferences(references)}${describeCase(testCase)}
+      prompt: `${withHelpers(helpers)}${withApiSpec(apiSpec)}${withReferences(references)}${describeCase(testCase)}
 
 Environment: ${item.run.environmentName}
 

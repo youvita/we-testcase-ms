@@ -92,3 +92,22 @@ ${known.join("\n")}
 } & { readonly [name: string]: any };
 `;
 }
+
+/**
+ * The names the project's shared helpers declare at their top level —
+ * `const encryptBody = …`, `async function getToken(…)` — which every script
+ * of the project can call.
+ */
+export function helperNames(code: string): string[] {
+  const names = [...code.matchAll(/^(?:async\s+)?(?:function\*?\s+|const\s+|let\s+|var\s+|class\s+)([A-Za-z_$][\w$]*)/gm)].map(
+    (match) => match[1]!,
+  );
+  return [...new Set(names)];
+}
+
+/** The shared helpers as the script editor sees them: in scope, typed loosely. */
+export function helperGlobals(code: string): string {
+  return helperNames(code)
+    .map((name) => `/** From the project's shared helpers, put before every script. */\ndeclare const ${name}: any;`)
+    .join("\n");
+}
