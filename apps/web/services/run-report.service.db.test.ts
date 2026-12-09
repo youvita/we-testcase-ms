@@ -11,8 +11,17 @@ beforeEach(resetDatabase);
 function sheet(buffer: Buffer, name: string) {
   const book = XLSX.read(buffer);
   const found = book.Sheets[name];
-  return found ? XLSX.utils.sheet_to_json<(string | number)[]>(found, { header: 1 }) : null;
+  return found ? XLSX.utils.sheet_to_json<(string | number)[]>(found, { header: 1, defval: "" }) : null;
 }
+
+/** The value beside a label in the Cover's document information. */
+const coverValue = (buffer: Buffer, label: string) => sheet(buffer, "Cover")!.find((row) => row[1] === label)?.[2];
+
+/** Each case row of the Test Case sheet: [TC ID, Actual Result, Status]. */
+const caseRows = (buffer: Buffer) =>
+  sheet(buffer, "Test Case")!
+    .filter((row) => typeof row[0] === "number")
+    .map((row) => [row[1], row[7], row[8]]);
 
 async function setUp(statuses: ("PASSED" | "FAILED" | "SKIPPED")[], runStatus: "PASSED" | "FAILED" | "RUNNING") {
   const { project, module, owner } = await createProject("WeBill365 BA");
@@ -52,23 +61,19 @@ describe("a run's sign-off report", () => {
     const { buffer, filename } = await buildRunSignOffReport(run.id, { preparedBy: "Admin" });
 
     expect(filename).toMatch(/^WEBILL365-BA-Report-\d{8}\.xlsx$/);
-    const summary = sheet(buffer, "Summary")!;
-    const value = (label: string) => summary.find((row) => row[0] === label)?.[1];
+    // Laid out as the UAT checklist; no API cases, so no Evidence sheet.
+    expect(XLSX.read(buffer).SheetNames).toEqual(["Cover", "Test Case"]);
+    const value = (label: string) => coverValue(buffer, label);
     expect(value("Run")).toBe("Run #NZY7S");
     expect(value("Type")).toBe("Smoke test");
-    expect(value("Test Environment")).toBe("SIT");
-    expect([value("Total Test Cases"), value("Passed"), value("Failed")]).toEqual([2, 2, 0]);
-    expect(value("Pass Rate %")).toBe("100%");
+    expect(value("Environment")).toBe("SIT");
+    expect(value("Results")).toMatch(/^2 test cases: 2 passed, 0 failed, 0 script error, 0 not run · pass rate 100%/);
     expect(value("Conclusion")).toBe("Ready for sign-off");
     expect(String(value("Document No."))).toMatch(/^WEBILL365-BA-TSR-\d{8}-NZY7S$/);
-
-    const results = sheet(buffer, "Results")!;
-    expect(results.slice(1).map((row) => [row[1], row[6]])).toEqual([
-      ["TC-1", "Passed"],
-      ["TC-2", "Passed"],
+    expect(caseRows(buffer)).toEqual([
+      ["TC-1", "", "Passed"],
+      ["TC-2", "", "Passed"],
     ]);
-    // Nothing to show: no failures, no API calls, no evidence files.
-    expect(sheet(buffer, "Evidence")).toBeNull();
   });
 
   it("is not ready for sign-off when a case failed or did not run", async () => {
@@ -76,17 +81,17 @@ describe("a run's sign-off report", () => {
 
     const { buffer } = await buildRunSignOffReport(run.id);
 
-    const summary = sheet(buffer, "Summary")!;
-    const row = (label: string) => summary.find((r) => r[0] === label);
-    expect(row("Conclusion")?.[1]).toBe("Not ready for sign-off: exit criteria not met");
-    expect(row("All test cases executed")?.[1]).toBe("Not met");
-    expect(row("All test cases passed")?.[1]).toBe("Not met");
-    expect(row("Pass Rate %")?.[1]).toBe("50%");
+    const value = (label: string) => coverValue(buffer, label);
+    expect(value("Conclusion")).toBe("Not ready for sign-off: exit criteria not met");
+    expect(value("All test cases executed")).toMatch(/^Not met/);
+    expect(value("All test cases passed")).toMatch(/^Not met/);
+    expect(value("Results")).toContain("pass rate 50%");
 
-    const failed = sheet(buffer, "Results")!.find((r) => r[1] === "TC-2")!;
-    expect(failed[6]).toBe("Failed");
-    expect(String(failed[9])).not.toBe("");
-    expect(sheet(buffer, "Evidence")!.slice(1).map((r) => r[0])).toEqual(["TC-2"]);
+    const [, failed, skipped] = caseRows(buffer);
+    expect(failed![0]).toBe("TC-2");
+    expect(failed![2]).toBe("Failed");
+    expect(String(failed![1])).not.toBe("");
+    expect(skipped).toEqual(["TC-3", "", "Not Run"]);
   });
 
   it("refuses a run that has not finished", async () => {
