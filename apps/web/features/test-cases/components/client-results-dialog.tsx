@@ -139,7 +139,7 @@ export function ClientResultsDialog({
             </p>
             {preview.blank > 0 && (
               <p className="text-muted-foreground">
-                {preview.blank} row{preview.blank === 1 ? "" : "s"} without a result: not tested, skipped.
+                {preview.blank} row{preview.blank === 1 ? "" : "s"} not verified (no Verifier or result): skipped.
               </p>
             )}
             {preview.problems.length > 0 && (

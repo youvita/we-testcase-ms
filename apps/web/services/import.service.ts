@@ -222,17 +222,36 @@ export function parseWorkbook(buffer: Buffer): {
   const errors: ImportRowError[] = [];
   let skippedEmpty = 0;
   let autoIdCounter = 0;
+  // Under an "Abnormal Test Case" section row, cases are negative ones —
+  // unless the sheet has its own Test Type column.
+  let abnormal = false;
 
   dataRows.forEach((cells, offset) => {
     // +2 converts to a spreadsheet row number: +1 for zero-index, +1 for header.
     const rowNumber = headerIndex + offset + 2;
     const row = cells ?? [];
 
+    const filled = row.map((cell) => cellToString(cell)).filter(Boolean);
+    if (filled.length === 1 && !read(row, "tcId")) {
+      if (/\b(abnormal|negative)\b/i.test(filled[0]!)) abnormal = true;
+      else if (/\b(normal|positive)\b/i.test(filled[0]!)) abnormal = false;
+    }
+
     const relevant = Object.values(mapping)
       .filter((i): i is number => i !== undefined)
       .map((i) => row[i]);
 
     if (isRowEmpty(relevant)) {
+      skippedEmpty += 1;
+      return;
+    }
+    // The heading row again, as a sheet repeats it above a second section.
+    const header = matrix[headerIndex] ?? [];
+    if (
+      Object.values(mapping).every(
+        (i) => i === undefined || cellToString(row[i]) === "" || cellToString(row[i]) === cellToString(header[i]),
+      )
+    ) {
       skippedEmpty += 1;
       return;
     }
@@ -269,7 +288,7 @@ export function parseWorkbook(buffer: Buffer): {
       preconditions: read(row, "preconditions"),
       steps: read(row, "steps"),
       expectedResult: read(row, "expectedResult"),
-      testType: parseTestType(read(row, "testType")),
+      testType: mapping.testType === undefined && abnormal ? "NEGATIVE" : parseTestType(read(row, "testType")),
       priority: parsePriority(read(row, "priority")),
       // A sheet from before API was a platform says so in Test Type.
       platform:

@@ -153,6 +153,8 @@ function toProjectData(input: ProjectOutput) {
     name: input.name,
     description: input.description ?? null,
     version: input.version ?? null,
+    clientName: input.clientName ?? null,
+    serviceProvider: input.serviceProvider ?? null,
     status: input.status,
     startDate: input.startDate,
     endDate: input.endDate,

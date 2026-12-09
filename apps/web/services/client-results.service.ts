@@ -7,6 +7,7 @@ import type { ClientResultsPreview, ClientResultsSummary } from "@/types";
 import { cellToString } from "@/utils/excel";
 
 import { writeExecution } from "./execution.service";
+import { TEST_CASE_SHEET } from "./uat-checklist-sheets";
 
 /**
  * Bringing a client's verification back in: the UAT checklist (see
@@ -20,7 +21,8 @@ import { writeExecution } from "./execution.service";
  * is never written back, even if the client edited it.
  */
 
-const CHECKLIST_SHEET = "UAT Checklist";
+/** The sheet a checklist issued before 8 Dec 2026 kept its cases on. */
+const LEGACY_CHECKLIST_SHEET = "UAT Checklist";
 const COVER_SHEET = "Cover";
 
 const RESULTS: Record<string, ExecutionStatus> = {
@@ -70,17 +72,36 @@ function readChecklist(buffer: Buffer) {
   } catch {
     throw badRequest("The file could not be read as an Excel workbook");
   }
-  const sheet = workbook.Sheets[CHECKLIST_SHEET];
+  const cover = workbook.Sheets[COVER_SHEET];
+  const coverRows = cover ? XLSX.utils.sheet_to_json<unknown[]>(cover, { header: 1, defval: "" }) : [];
+  // The value beside a label: "Document No." | "ACME-UAT-20261208".
+  const coverValue = (...labels: string[]) => {
+    for (const row of coverRows) {
+      const at = row.findIndex((cell) => labels.includes(cellToString(cell)));
+      if (at === -1) continue;
+      const value = row.slice(at + 1).map((cell) => cellToString(cell)).find(Boolean);
+      if (value) return value;
+    }
+    return "";
+  };
+  const document = {
+    checklistNo: coverValue("Document No.") || null,
+    environment: environmentFromCover(coverValue("Environment", "Test Environment")),
+  };
+
+  const current = workbook.Sheets[TEST_CASE_SHEET];
+  if (current) {
+    const read = readCaseSheet(current);
+    // The day the client signed as verifier, in the Cover's sign-off table.
+    const signedOn = signOffDate(coverRows);
+    return { ...document, ...read, rows: read.rows.map((row) => ({ ...row, date: signedOn })) };
+  }
+  const sheet = workbook.Sheets[LEGACY_CHECKLIST_SHEET];
   if (!sheet) {
     throw badRequest(
-      `This is not a UAT checklist: it has no "${CHECKLIST_SHEET}" sheet. Upload the checklist the client returned, exported from Excel › For the client.`,
+      `This is not a UAT checklist: it has no "${TEST_CASE_SHEET}" sheet. Upload the checklist the client returned, exported from Excel › For the client.`,
     );
   }
-
-  const cover = workbook.Sheets[COVER_SHEET];
-  const coverRows = cover ? XLSX.utils.sheet_to_json<unknown[]>(cover, { header: 1 }) : [];
-  const coverValue = (label: string) =>
-    cellToString(coverRows.find((row) => cellToString(row[0]) === label)?.[1]);
 
   const [header = [], ...body] = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, blankrows: true });
   // Each column under its current name, else the one a checklist issued before
@@ -136,13 +157,77 @@ function readChecklist(buffer: Buffer) {
     });
   });
 
-  return {
-    checklistNo: coverValue("Document No.") || null,
-    environment: environmentFromCover(coverValue("Test Environment")),
-    rows,
-    problems,
-    blank,
+  return { ...document, rows, problems, blank };
+}
+
+/**
+ * The Date row of the Cover's sign-off table, under the client's roles
+ * (Tested, Verified, Approved by the client: the first three): the first one
+ * filled in. The document's own Date, above the table, is the issue date.
+ */
+function signOffDate(coverRows: unknown[][]): string {
+  const tableAt = coverRows.findIndex((row) => row.some((cell) => isNamed(cell, "Sign-Off")));
+  if (tableAt === -1) return "";
+  const roles = coverRows.slice(tableAt).find((row) => row.some((cell) => isNamed(cell, "Role")));
+  const dates = coverRows.slice(tableAt).find((row) => row.some((cell) => isNamed(cell, "Date")));
+  if (!roles || !dates) return "";
+  const clientRoles = roles
+    .map((cell, column) => (cellToString(cell) && !isNamed(cell, "Role") ? column : -1))
+    .filter((column) => column !== -1)
+    .slice(0, 3);
+  for (const column of clientRoles) {
+    // A merged cell's value sits in its first column.
+    const value = dateText(dates[column]) || dateText(dates[column + 1]);
+    if (value) return value;
+  }
+  return "";
+}
+
+/**
+ * The Test Case sheet (uat-checklist-sheets.ts): sections and module rows
+ * between the cases, the header repeated per section, and "Sign Off" over
+ * Tester | Verifier. A case is the client's once they have written their
+ * name under Verifier: its Status is their verdict and Comment their words.
+ */
+function readCaseSheet(sheet: XLSX.WorkSheet) {
+  const cells = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, blankrows: true, defval: "" });
+  // The rows start where the sheet's used range does, not always at row 1.
+  const top = XLSX.utils.decode_range(sheet["!ref"] ?? "A1").s.r;
+  const headerAt = cells.findIndex((row) => row.some((cell) => isNamed(cell, "Test Case ID")));
+  const header = cells[headerAt] ?? [];
+  const named = (row: unknown[], name: string) => row.findIndex((cell) => isNamed(cell, name));
+  const columns = {
+    tcId: named(header, "Test Case ID"),
+    status: named(header, "Status"),
+    comment: named(header, "Comment"),
+    verifier: named(cells[headerAt + 1] ?? [], "Verifier"),
   };
+  if (headerAt === -1 || columns.status < 0 || columns.verifier < 0) {
+    throw badRequest('The checklist needs its "Test Case ID", "Status" and "Verifier" columns');
+  }
+  const at = (row: unknown[], index: number) => (index < 0 ? "" : cellToString(row[index]));
+
+  const rows: ClientRow[] = [];
+  const problems: ClientResultsPreview["problems"] = [];
+  let blank = 0;
+  cells.forEach((row, index) => {
+    const tcId = at(row, columns.tcId);
+    if (index <= headerAt + 1 || !tcId || isNamed(tcId, "Test Case ID")) return;
+    const sheetRow = top + index + 1;
+    const verifier = at(row, columns.verifier);
+    if (!verifier) {
+      blank += 1;
+      return;
+    }
+    const result = at(row, columns.status);
+    const status = RESULTS[result.toLowerCase()];
+    if (!status) {
+      problems.push({ row: sheetRow, tcId, reason: `Verified, but Status "${result || "(empty)"}" is not Passed, Failed or Blocked` });
+      return;
+    }
+    rows.push({ row: sheetRow, tcId, status, remarks: at(row, columns.comment), testedBy: verifier, date: "" });
+  });
+  return { rows, problems, blank };
 }
 
 /** What importing would do, and the rows it would record, matched to cases. */

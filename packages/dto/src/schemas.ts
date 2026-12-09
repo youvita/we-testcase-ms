@@ -141,6 +141,9 @@ export const projectSchema = z
     name: trimmed(160).min(2, "Project name must be at least 2 characters"),
     description: optionalText(2000),
     version: optionalText(60),
+    /** Named on the UAT checklist's Cover and sign-off table. */
+    clientName: optionalText(160),
+    serviceProvider: optionalText(160),
     /**
      * One of the project's run environments, or null for none. Absent leaves
      * it as it is (as with memberIds) — a new project has none to choose yet.
