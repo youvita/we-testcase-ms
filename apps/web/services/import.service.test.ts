@@ -28,6 +28,43 @@ describe("parseWorkbook", () => {
     });
   });
 
+  it("skips the header row where a sheet repeats it, and section rows", () => {
+    const parsed = parseWorkbook(
+      workbook({
+        Cases: [
+          HEADER,
+          ["Normal"],
+          ["TC-1", "Login", "Sign in", "", "", ""],
+          HEADER,
+          ["TC-2", "Login", "Wrong password", "", "", ""],
+        ],
+      }),
+    );
+    expect(parsed.rows.map((r) => r.tcId)).toEqual(["TC-1", "TC-2"]);
+  });
+
+  it("takes the cases under an Abnormal section as negative ones, when the sheet has no Test Type", () => {
+    const header = ["No", "Test Case ID", "Test Activity", "Test Scenario", "Test Case Description"];
+    const parsed = parseWorkbook(
+      workbook({
+        Cases: [
+          ["I . Normal Test Case"],
+          header,
+          ["Access Token Normal Test Case"],
+          [1, "Nb-1", "Access Token", "Valid credentials", "Gets a token"],
+          ["II. Abnormal Test Case"],
+          header,
+          ["Access Token Abnormal Test Case"],
+          [2, "Ab-1", "Access Token", "Wrong secret", "Is refused"],
+        ],
+      }),
+    );
+    expect(parsed.rows.map((r) => [r.tcId, r.testType, r.title, r.preconditions])).toEqual([
+      ["Nb-1", "FUNCTIONAL", "Valid credentials", "Gets a token"],
+      ["Ab-1", "NEGATIVE", "Wrong secret", "Is refused"],
+    ]);
+  });
+
   it("prefers the sheet that has a title column over an instructions tab", () => {
     const parsed = parseWorkbook(
       workbook({

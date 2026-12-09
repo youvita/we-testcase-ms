@@ -15,37 +15,61 @@ import { buildClientAcceptancePdf, buildClientPackage, buildUatChecklist } from 
 
 beforeEach(resetDatabase);
 
-/** The checklist as a client returns it: results typed into rows 2, 3, … */
-function fillIn(checklist: Buffer, rows: (string | null)[][]) {
+/** A sheet's cells, row by row, blanks kept so indexes are sheet rows - 1. */
+const cells = (book: XLSX.WorkBook, name: string) =>
+  XLSX.utils.sheet_to_json<unknown[]>(book.Sheets[name]!, { header: 1, blankrows: true, defval: "" });
+
+/** The row of a TC ID on the Test Case sheet, 1-based. */
+const rowOf = (book: XLSX.WorkBook, tcId: string) => cells(book, "Test Case").findIndex((row) => row[1] === tcId) + 1;
+
+/**
+ * The checklist as a client returns it: per TC ID, Status and Comment (I, J)
+ * and their name under Verifier (M); and the day they signed, under
+ * "Verified by (client)" in the Cover's sign-off table.
+ */
+function verify(checklist: Buffer, results: Record<string, [string, string, string]>, signedOn?: string | number) {
   const book = XLSX.read(checklist, { type: "buffer" });
-  const sheet = book.Sheets["UAT Checklist"]!;
-  // Client's Result, Client's Comment, Verified By, Verify Date are columns L to O.
-  rows.forEach((cells, index) => XLSX.utils.sheet_add_aoa(sheet, [cells], { origin: `L${index + 2}` }));
+  const sheet = book.Sheets["Test Case"]!;
+  for (const [tcId, [status, comment, verifier]] of Object.entries(results)) {
+    const row = rowOf(book, tcId);
+    XLSX.utils.sheet_add_aoa(sheet, [[status, comment]], { origin: `I${row}` });
+    XLSX.utils.sheet_add_aoa(sheet, [[verifier]], { origin: `M${row}` });
+  }
+  if (signedOn !== undefined) {
+    const cover = cells(book, "Cover");
+    const table = cover.findIndex((row) => row[1] === "Sign-Off");
+    const dateRow = cover.findIndex((row, index) => index > table && row[1] === "Date") + 1;
+    XLSX.utils.sheet_add_aoa(book.Sheets.Cover!, [[signedOn]], { origin: `E${dateRow}` });
+  }
   return XLSX.write(book, { type: "buffer", bookType: "xlsx" }) as Buffer;
 }
 
+/** The value beside a label on the Cover. */
+const coverValue = (book: XLSX.WorkBook, label: string) => cells(book, "Cover").find((row) => row[1] === label)?.[2];
+
 describe("client results from a returned UAT checklist", () => {
-  it("records each result on its case, labelled with the client, and leaves the case text alone", async () => {
+  it("records each case the client verified, labelled with the client, and leaves the case text alone", async () => {
     const { project, module } = await createProject();
     const qa = await createUser("QA");
-    const signIn = await createTestCase(project.id, module.id, "TC-1", "Sign in");
+    await createTestCase(project.id, module.id, "TC-1", "Sign in");
     const signOut = await createTestCase(project.id, module.id, "TC-2", "Sign out");
     await createTestCase(project.id, module.id, "TC-3", "Remember me");
 
-    const returned = fillIn(await buildUatChecklist(project.id), [
-      ["Pass", "", "Sokha", "2026-12-05"],
-      ["fail", "Button does nothing", "Sokha", "2026-12-05"],
-      [null],
-    ]);
+    const returned = verify(
+      await buildUatChecklist(project.id),
+      { "TC-1": ["Passed", "", "Sokha"], "TC-2": ["failed", "Button does nothing", "Sokha"] },
+      "2026-12-05",
+    );
     // The client edited a title: it must not come back.
     const book = XLSX.read(returned, { type: "buffer" });
-    XLSX.utils.sheet_add_aoa(book.Sheets["UAT Checklist"]!, [["Renamed by the client"]], { origin: "D2" });
+    XLSX.utils.sheet_add_aoa(book.Sheets["Test Case"]!, [["Renamed by the client"]], { origin: `D${rowOf(book, "TC-1")}` });
     const file = XLSX.write(book, { type: "buffer", bookType: "xlsx" }) as Buffer;
 
     const preview = await previewClientResults(project.id, file);
     expect(preview).toMatchObject({
       results: { passed: 1, failed: 1, blocked: 0 },
       testers: ["Sokha"],
+      // TC-3: no name under Verifier.
       blank: 1,
       problems: [],
     });
@@ -79,16 +103,17 @@ describe("client results from a returned UAT checklist", () => {
     // under the number of the one they returned.
     const { zip, stem } = await buildClientPackage(project.id);
     const completed = await (await JSZip.loadAsync(zip)).files[`${stem}-uat-checklist-completed.xlsx`]!.async("nodebuffer");
-    const returnedBook = XLSX.read(completed, { type: "buffer" });
-    const cover = XLSX.utils.sheet_to_json<string[]>(returnedBook.Sheets.Cover!, { header: 1 });
-    expect(cover.find((row) => row[0] === "Document No.")?.[1]).toBe(preview.checklistNo);
-    expect(cover.find((row) => row[0] === "Status")?.[1]).toBe("Completed by the client: 2 of 3 test cases verified");
-    const rows = XLSX.utils.sheet_to_json<unknown[]>(returnedBook.Sheets["UAT Checklist"]!, { header: 1 }).slice(1);
-    // The date as a real date: day 46361 is 5 Dec 2026. Untested, it is left empty.
-    expect(rows.map((row) => row.slice(11))).toEqual([
-      ["Pass", "", "Sokha", 46361],
-      ["Fail", "Button does nothing", "Sokha", 46361],
-      ["", "", ""],
+    const completedBook = XLSX.read(completed, { type: "buffer" });
+    expect(coverValue(completedBook, "Document No.")).toBe(preview.checklistNo);
+    expect(coverValue(completedBook, "Status")).toBe("Completed by the client: 2 of 3 test cases verified");
+    const verdict = (tcId: string) => {
+      const row = cells(completedBook, "Test Case")[rowOf(completedBook, tcId) - 1]!;
+      return [row[8], row[9], row[12]];
+    };
+    expect(["TC-1", "TC-2", "TC-3"].map(verdict)).toEqual([
+      ["Passed", "", "Sokha"],
+      ["Failed", "Button does nothing", "Sokha"],
+      ["Not Run", "", ""],
     ]);
   });
 
@@ -101,10 +126,11 @@ describe("client results from a returned UAT checklist", () => {
     await importClientResults(
       project.id,
       qa.id,
-      fillIn(await buildUatChecklist(project.id), [
-        ["Pass", "", "Sokha", "2026-12-05"],
-        ["Fail", "Button does nothing", "Sokha", "2026-12-05"],
-      ]),
+      verify(
+        await buildUatChecklist(project.id),
+        { "TC-1": ["Passed", "", "Sokha"], "TC-2": ["Failed", "Button does nothing", "Sokha"] },
+        "2026-12-05",
+      ),
     );
     const list = async (clientFeedback?: string) =>
       (await listTestCases(project.id, testCaseQuerySchema.parse({ clientFeedback }))).items;
@@ -125,72 +151,55 @@ describe("client results from a returned UAT checklist", () => {
     expect((await list("failed")).map((tc) => tc.tcId)).toEqual(["TC-2"]);
   });
 
-  it("gives the client a Date column that takes dates, and reads them back as typed", async () => {
+  it("offers Status as a dropdown and Test Date as a date, and reads the sign-off date as typed", async () => {
     const { project, module } = await createProject();
     const qa = await createUser("QA");
     const signIn = await createTestCase(project.id, module.id, "TC-1", "Sign in");
+    await recordExecution(signIn.id, qa.id, { status: "PASSED" });
     const checklist = await buildUatChecklist(project.id);
 
     const files = await JSZip.loadAsync(checklist);
     const sheetXml = await files.file("xl/worksheets/sheet2.xml")!.async("string");
-    // Status (H) and Client's Result (L) are dropdowns.
-    expect(sheetXml).toMatch(/<dataValidation type="list"[^>]*sqref="H2:H501"[^>]*><formula1>&quot;Passed,Failed,Blocked,Not Run&quot;/);
-    expect(sheetXml).toMatch(/<dataValidation type="list"[^>]*sqref="L2:L501"[^>]*><formula1>&quot;Pass,Fail,Blocked&quot;/);
-    // Our Test Date (K) and the client's Verify Date (O) take dates.
-    expect(sheetXml).toMatch(/<dataValidation type="date"[^>]*sqref="K2:K501"/);
-    expect(sheetXml).toMatch(/<dataValidation type="date"[^>]*sqref="O2:O501"/);
-    expect(sheetXml).toMatch(/<col min="11" max="11"[^>]* style="3"\/>/);
-    // The client's columns, L to O, are shaded, header (4) and cells (5, or 6
-    // for the date) alike, empty ones included through the column style.
-    expect(sheetXml.match(/<c r="[L-O]1" s="(\d)"/g)).toEqual(['<c r="L1" s="4"', '<c r="M1" s="4"', '<c r="N1" s="4"', '<c r="O1" s="4"']);
-    expect(sheetXml).toMatch(/<col min="12" max="12"[^>]* style="5"\/>/);
-    expect(sheetXml).toMatch(/<col min="15" max="15"[^>]* style="6"\/>/);
-    expect(sheetXml).not.toMatch(/<c r="[A-K]1" s="4"/);
-    const styles = await files.file("xl/styles.xml")!.async("string");
-    expect(styles).toContain('<xf numFmtId="14"');
-    expect(styles).toContain('<fgColor rgb="FFFFF2CC"/>');
+    const row = rowOf(XLSX.read(checklist, { type: "buffer" }), "TC-1");
+    expect(sheetXml).toContain(`sqref="I${row}"`);
+    expect(sheetXml).toContain('<formula1>"Passed,Failed,Blocked,Not Run"</formula1>');
+    expect(sheetXml).toMatch(new RegExp(`<dataValidation type="date"[^>]*sqref="K${row}"`));
+    // Our Test Date is a real date, shown as one.
+    const cell = XLSX.read(checklist, { type: "buffer" }).Sheets["Test Case"]![`K${row}`];
+    expect(cell?.t).toBe("n");
+    expect(await files.file("xl/styles.xml")!.async("string")).toContain('formatCode="dd mmm yyyy"');
 
     // As Excel stores a typed date: 5 Dec 2026 is day 46361.
-    const book = XLSX.read(checklist, { type: "buffer" });
-    XLSX.utils.sheet_add_aoa(book.Sheets["UAT Checklist"]!, [["Pass", "", "Sokha", 46361]], { origin: "L2" });
-    await importClientResults(project.id, qa.id, XLSX.write(book, { type: "buffer", bookType: "xlsx" }) as Buffer);
-    expect((await prisma.testExecution.findFirstOrThrow({ where: { testCaseId: signIn.id } })).comment).toContain(
-      "tested 2026-12-05",
-    );
-
-    // And the completed checklist writes it back as a date, not text.
-    const { zip, stem } = await buildClientPackage(project.id);
-    const completed = await (await JSZip.loadAsync(zip)).files[`${stem}-uat-checklist-completed.xlsx`]!.async("nodebuffer");
-    const cell = XLSX.read(completed, { type: "buffer" }).Sheets["UAT Checklist"]!.O2;
-    expect(cell).toMatchObject({ t: "n", v: 46361 });
+    await importClientResults(project.id, qa.id, verify(checklist, { "TC-1": ["Passed", "", "Sokha"] }, 46361));
+    const theirs = await prisma.testExecution.findFirstOrThrow({ where: { testCaseId: signIn.id, clientTester: "Sokha" } });
+    expect(theirs.comment).toContain("tested 2026-12-05");
   });
 
   it("names the rows it cannot record, and records the rest", async () => {
     const { project, module } = await createProject();
     const qa = await createUser("QA");
     await createTestCase(project.id, module.id, "TC-1", "Sign in");
-    const checklist = await buildUatChecklist(project.id);
+    await createTestCase(project.id, module.id, "TC-2", "Sign out");
+    await createTestCase(project.id, module.id, "TC-3", "Remember me");
+    const checklist = verify(await buildUatChecklist(project.id), {
+      "TC-1": ["Maybe", "", "Sokha"],
+      "TC-2": ["Passed", "", "Sokha"],
+      "TC-3": ["Blocked", "No test data", "-"],
+    });
+    // A case the project does not have (any more).
     const book = XLSX.read(checklist, { type: "buffer" });
-    XLSX.utils.sheet_add_aoa(
-      book.Sheets["UAT Checklist"]!,
-      [
-        [2, "TC-404", "Login", "Gone", "", "", "", "", "", "", "", "Pass"],
-        [3, "TC-1", "Login", "Again", "", "", "", "", "", "", "", "Maybe"],
-      ],
-      { origin: "A3" },
-    );
-    XLSX.utils.sheet_add_aoa(book.Sheets["UAT Checklist"]!, [["Blocked", "No test data"]], { origin: "L2" });
+    const gone = rowOf(book, "TC-2");
+    XLSX.utils.sheet_add_aoa(book.Sheets["Test Case"]!, [["TC-404"]], { origin: `B${gone}` });
     const file = XLSX.write(book, { type: "buffer", bookType: "xlsx" }) as Buffer;
 
     const preview = await previewClientResults(project.id, file);
     expect(preview.results).toEqual({ passed: 0, failed: 0, blocked: 1 });
     expect(preview.problems).toEqual([
-      { row: 3, tcId: "TC-404", reason: "No test case with this TC ID in the project" },
-      { row: 4, tcId: "TC-1", reason: 'Result "Maybe" is not Pass, Fail or Blocked' },
+      { row: rowOf(book, "TC-1"), tcId: "TC-1", reason: 'Verified, but Status "Maybe" is not Passed, Failed or Blocked' },
+      { row: gone, tcId: "TC-404", reason: "No test case with this TC ID in the project" },
     ]);
-    // No "Tested By": recorded as the client, unnamed.
     await importClientResults(project.id, qa.id, file);
-    expect((await prisma.testExecution.findFirstOrThrow()).clientTester).toBe("Client");
+    expect((await prisma.testExecution.findFirstOrThrow()).clientTester).toBe("-");
   });
 
   it("still reads a checklist issued with the old Result, Remarks, Tested By, Date columns", async () => {

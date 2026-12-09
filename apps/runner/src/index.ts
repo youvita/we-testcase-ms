@@ -312,7 +312,16 @@ const describeResponseBody = async (response) => {
     let text = bytes.toString("utf8");
     if (/json/i.test(type) || /^\\s*[[{]/.test(text)) {
       try {
-        text = JSON.stringify(JSON.parse(text), null, 2);
+        // A very long value (a base64 image) is shortened, not the whole body
+        // cut: the JSON stays whole and the fields after it stay in.
+        text = JSON.stringify(
+          JSON.parse(text),
+          (key, value) =>
+            typeof value === "string" && value.length > 1000
+              ? value.slice(0, 60) + "… (" + value.length + " characters)"
+              : value,
+          2,
+        );
       } catch {
         // Not valid JSON after all: show it as it came.
       }
@@ -321,6 +330,31 @@ const describeResponseBody = async (response) => {
   } catch {
     return null;
   }
+};
+// Headers as the evidence shows them: names in lower case, credentials hidden
+// ("Bearer ***"), and secret values masked anywhere else.
+const describeHeaders = (headers) => {
+  const out = {};
+  for (const [name, raw] of Object.entries(headers ?? {})) {
+    const key = name.toLowerCase();
+    const value = String(raw);
+    out[key] = /^(proxy-)?authorization$/.test(key)
+      ? value.replace(/^(\\S+\\s+)?\\S.*$/, (whole, scheme) => (scheme ?? "") + "***")
+      : /cookie|token|secret|api-?key|password/.test(key)
+        ? "***"
+        : mask(value);
+  }
+  return out;
+};
+// What was sent: the script's headers, and the JSON content type Playwright
+// adds to an object body.
+const sentHeaders = (options) => {
+  const headers = describeHeaders(options?.headers);
+  if (!headers["content-type"] && options?.data !== undefined && typeof options.data === "object" && !Buffer.isBuffer(options.data)) {
+    headers["content-type"] = "application/json";
+  }
+  if (!headers["content-type"] && options?.form) headers["content-type"] = "application/x-www-form-urlencoded";
+  return headers;
 };
 const noteCall = (call) => {
   if (apiCalls.length < 50) apiCalls.push(call);
@@ -406,8 +440,11 @@ ${
             url: mask(String(response.url()).slice(0, 500)),
             status: response.status(),
             statusText: mask(String(response.statusText() ?? "")),
+            startedAt: new Date(startedAt).toISOString(),
             durationMs: Date.now() - startedAt,
+            requestHeaders: sentHeaders(options),
             requestBody,
+            responseHeaders: describeHeaders(response.headers()),
             responseType: String(response.headers()["content-type"] ?? "").split(";")[0] || null,
             responseBody: await describeResponseBody(response),
           });
@@ -420,7 +457,9 @@ ${
             url: mask(String(typeof target === "string" ? target : "(request)").slice(0, 500)),
             status: null,
             statusText: mask(reason),
+            startedAt: new Date(startedAt).toISOString(),
             durationMs: Date.now() - startedAt,
+            requestHeaders: sentHeaders(options),
             requestBody,
             responseType: null,
             responseBody: null,

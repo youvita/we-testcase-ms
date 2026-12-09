@@ -37,7 +37,7 @@ function hideCredentials(value: unknown): unknown {
  * A body as text: JSON with credentials hidden (pretty or on one line), a
  * form body with them hidden, anything else as it came.
  */
-function bodyText(body: string | null, pretty: boolean): string | null {
+export function bodyText(body: string | null, pretty: boolean): string | null {
   if (body === null) return null;
   const text = body.trim();
   if (!text) return null;

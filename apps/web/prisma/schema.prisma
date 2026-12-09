@@ -375,6 +375,11 @@ model Project {
   scriptHelpers          String?
   scriptHelpersUpdatedAt DateTime?
 
+  /// Who the project is delivered to and by, as the UAT checklist's Cover
+  /// and sign-off table name them, e.g. "MAXIMA Microfinance Plc" / "WeBill365".
+  clientName      String?
+  serviceProvider String?
+
   poQuestions PoQuestion[]
 
   @@index([status])

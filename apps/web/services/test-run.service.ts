@@ -1075,7 +1075,7 @@ export async function waitForRun(runId: string, timeoutMs = 10 * 60_000) {
 
 /** The requests that went wrong during a test, from its "network" artifact. */
 /** The API calls the script made (the "requests" artifact), as the run page shows them. */
-async function readApiCalls(artifacts: StoredArtifact[]): Promise<ApiCall[]> {
+export async function readApiCalls(artifacts: StoredArtifact[]): Promise<ApiCall[]> {
   const requests = artifacts.find((a) => a.kind === "requests");
   if (!requests) return [];
   try {

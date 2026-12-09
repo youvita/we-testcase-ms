@@ -109,7 +109,7 @@ describe("exporting the filtered test case list", () => {
     expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
   });
 
-  it("makes a UAT checklist of the listed cases, with our results and the client's columns left empty", async () => {
+  it("makes a UAT checklist of the listed cases in the client's layout, with our results and the Verifier left empty", async () => {
     const { project, module } = await createProject();
     const qa = await createUser("QA");
     const high = await createTestCase(project.id, module.id, "TC-1", "Sign in");
@@ -124,25 +124,26 @@ describe("exporting the filtered test case list", () => {
     const list = await listFilterFromQuery(project.id, new URLSearchParams({ priority: "HIGH" }));
     const buffer = await buildUatChecklist(project.id, { filter: list!.filter, filterLabels: list!.labels });
 
-    expect(XLSX.read(buffer).SheetNames).toEqual(["Cover", "UAT Checklist"]);
+    // No API cases: no Evidence sheet.
+    expect(XLSX.read(buffer).SheetNames).toEqual(["Cover", "Test Case"]);
     const cover = sheet(buffer, "Cover");
-    expect(cover.find((row) => row[0] === "Scope")?.[1]).toBe("Priority: High");
-    const [header, ...rows] = sheet(buffer, "UAT Checklist");
-    expect(header).toEqual([
-      "No.", "TC ID", "Module", "Test Case", "Preconditions", "Steps", "Expected Result",
-      "Status", "Actual Result", "Tested By", "Test Date",
-      "Client's Result", "Client's Comment", "Verified By", "Verify Date",
+    expect(cover.find((row) => row[1] === "Scope")?.[2]).toBe("Priority: High");
+    const rows = XLSX.utils.sheet_to_json<(string | number)[]>(XLSX.read(buffer).Sheets["Test Case"]!, { header: 1, defval: "" });
+    const header = rows.find((row) => row[1] === "Test Case ID")!;
+    expect(header.slice(0, 12)).toEqual([
+      "No", "Test Case ID", "Test Activity", "Test Scenario", "Test Case Description", "Test Step Description",
+      "Expected Result", "Actual Result", "Status", "Comment", "Test Date", "Sign Off",
     ]);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.slice(0, 7)).toEqual([1, "TC-1", "Login", "Sign in", "", "1. Open the app", "The home page shows"]);
-    // Our latest result, with the day as a real date; the client's side empty.
-    expect(rows[0]!.slice(7, 10)).toEqual(["Failed", "Nothing happens", qa.name]);
-    expect(typeof rows[0]![10]).toBe("number");
-    expect(rows[0]!.slice(11).filter(Boolean)).toEqual([]);
-    // A Result dropdown on the checklist sheet.
-    const zip = XLSX.read(buffer, { type: "buffer", bookFiles: true }) as unknown as { files: Record<string, { content: Buffer }> };
-    const sheetXml = Object.entries(zip.files).find(([name]) => name.endsWith("worksheets/sheet2.xml"))?.[1].content.toString();
-    expect(sheetXml).toContain("&quot;Pass,Fail,Blocked&quot;");
+    expect(rows[rows.indexOf(header) + 1]!.slice(11)).toEqual(["Tester", "Verifier"]);
+    const cases = rows.filter((row) => typeof row[0] === "number");
+    expect(cases).toHaveLength(1);
+    expect(cases[0]!.slice(0, 7)).toEqual([1, "TC-1", "Login", "Sign in", "", "1. Open the app", "The home page shows"]);
+    // Our latest result, with the day as a real date; the Verifier left for the client.
+    expect(cases[0]!.slice(7, 10)).toEqual(["Nothing happens", "Failed", ""]);
+    expect(typeof cases[0]![10]).toBe("number");
+    expect(cases[0]![11]).toBe(qa.name);
+    expect(cases[0]![12]).toBe("");
+    expect(rows.some((row) => row[0] === "Login Normal Test Case")).toBe(true);
   });
 
   it("packs the completed UAT checklist and the client acceptance into one zip", async () => {
@@ -157,7 +158,7 @@ describe("exporting the filtered test case list", () => {
       `${stem}-uat-checklist-completed.xlsx`,
     ]);
     const checklist = Buffer.from(await files[`${stem}-uat-checklist-completed.xlsx`]!.async("uint8array"));
-    expect(sheet(checklist, "Cover").find((row) => row[0] === "Document No.")?.[1]).toMatch(/-UAT-\d{8}$/);
+    expect(sheet(checklist, "Cover").find((row) => row[1] === "Document No.")?.[2]).toMatch(/-UAT-\d{8}$/);
     const pdf = Buffer.from(await files[`${stem}-client-acceptance.pdf`]!.async("uint8array"));
     expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
   });

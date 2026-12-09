@@ -58,6 +58,10 @@ import { getProject } from "./project.service";
 import { listRunEnvironments } from "./run-environment.service";
 import { buildWhere, NO_SUB_MODULE } from "./test-case.service";
 import { readableVars } from "@/utils/readable-vars";
+import { writeWorkbook } from "@/utils/xlsx-writer";
+
+import { readApiCalls, readArtifacts } from "./test-run.service";
+import { uatChecklistSheets, type UatCase } from "./uat-checklist-sheets";
 
 /**
  * Environment names a report can be narrowed to: the project's run
@@ -1574,6 +1578,7 @@ async function latestCompanyResults(testCaseIds: string[], environment?: string)
       actualResult: true,
       executedAt: true,
       tester: { select: { name: true } },
+      runItem: { select: { artifacts: true, error: true, code: true } },
     },
   });
 }
@@ -1739,39 +1744,12 @@ export async function buildClientAcceptancePdf(
 }
 
 /**
- * "2026-12-05" as an Excel date cell (days since 30 Dec 1899) — worked out in
- * UTC, so no time zone moves it a day. Other text stays as written.
- */
-function excelDate(text: string | undefined): XLSX.CellObject | string | undefined {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text ?? "");
-  if (!match) return text || undefined;
-  const [, year, month, day] = match.map(Number) as [number, number, number, number];
-  return { t: "n", v: (Date.UTC(year, month - 1, day) - Date.UTC(1899, 11, 30)) / 86_400_000 };
-}
-
-/** "2026-12-05": the day a result was recorded, on this server's calendar. */
-function localDay(at: Date) {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
-}
-
-/**
- * The UAT checklist's columns: the case, our own latest result, then what the
- * client fills in (read back by client-results.service.ts).
- */
-const UAT_CASE_COLUMNS = ["No.", "TC ID", "Module", "Test Case", "Preconditions", "Steps", "Expected Result"];
-const UAT_COMPANY_COLUMNS = ["Status", "Actual Result", "Tested By", "Test Date"];
-const UAT_CLIENT_COLUMNS = ["Client's Result", "Client's Comment", "Verified By", "Verify Date"];
-const UAT_CHECKLIST_HEADER = [...UAT_CASE_COLUMNS, ...UAT_COMPANY_COLUMNS, ...UAT_CLIENT_COLUMNS];
-const UAT_COMPANY_START = UAT_CASE_COLUMNS.length;
-const UAT_CLIENT_START = UAT_COMPANY_START + UAT_COMPANY_COLUMNS.length;
-const UAT_RESULTS = ["Pass", "Fail", "Blocked"];
-
-/**
  * The UAT checklist: the cases the client verifies themselves, outside the
- * app, before signing the client acceptance. Excel, so they can type or pick a
- * result per case and send it back. A Cover sheet says what it is and how to
- * fill it in; the checklist follows. Covers what the test case list shows.
+ * app, before signing the client acceptance — laid out as clients' own
+ * sign-off workbooks are (uat-checklist-sheets.ts): a Cover with the
+ * sign-off table, the Test Case sheet with our latest result and a Verifier
+ * column for the client, and the API cases' requests and responses as
+ * evidence. Covers what the test case list shows.
  */
 export async function buildUatChecklist(
   projectId: string,
@@ -1789,11 +1767,7 @@ export async function buildUatChecklist(
   } = {},
 ): Promise<Buffer> {
   const { environment, filter, filterLabels = [], preparedBy, issuedAt = new Date(), filledIn = false } = options;
-  const { project, testCases, moduleProgress, projectEnvironment } = await loadReportData(projectId, {
-    environment,
-    filter,
-  });
-  const now = issuedAt;
+  const { project, testCases, projectEnvironment } = await loadReportData(projectId, { environment, filter });
   const caseIds = testCases.map((tc) => tc.id);
   const [clientResults, companyResults] = await Promise.all([
     filledIn ? latestClientResults(caseIds) : [],
@@ -1802,126 +1776,54 @@ export async function buildUatChecklist(
   const companyResult = new Map(companyResults.map((result) => [result.testCaseId, result]));
   const clientResult = new Map(clientResults.map((result) => [result.testCaseId, result]));
   const returnedNo = clientResults.find((result) => result.clientChecklistNo)?.clientChecklistNo;
-  const resultLabel = { PASSED: "Pass", FAILED: "Fail", BLOCKED: "Blocked", NOT_RUN: "" } as const;
 
-  const cover = XLSX.utils.aoa_to_sheet([
-    ["UAT Checklist"],
-    [],
-    ["Document No.", returnedNo ?? signOffDocumentNo(project.name, "UAT", now)],
-    ...(filledIn
-      ? [["Status", `Completed by the client: ${clientResults.length} of ${testCases.length} test cases verified`]]
-      : []),
-    ["Project", project.name],
-    ["Version Delivered", project.version ?? "—"],
-    ["Test Environment", await describeEnvironment(project.id, environment ?? projectEnvironment)],
-    ["Scope", filter && filterLabels.length > 0 ? filterLabels.join(", ") : "All test cases"],
-    ["Modules", moduleProgress.map((m) => m.moduleName).join(", ") || "—"],
-    ["Test Cases", testCases.length],
-    ["Prepared By", preparedBy ?? "—"],
-    ["Issued", formatDate(now)],
-    [],
-    ["How to fill it in"],
-    ["1.", "On the test environment above, follow each case's Steps."],
-    ["2.", "Compare what happens with the Expected Result."],
-    ["3.", "Set Client's Result to Pass, Fail or Blocked. For Fail or Blocked, say what happened in Client's Comment."],
-    ["4.", "Fill in Verified By and Verify Date, then send this file back with the client acceptance."],
-    ["", "Status, Actual Result, Tested By and Test Date are our own latest result for each case, for reference: leave them as they are."],
-  ]);
-  cover["!cols"] = [{ wch: 20 }, { wch: 90 }];
-
-  const checklist = XLSX.utils.aoa_to_sheet([
-    UAT_CHECKLIST_HEADER,
-    ...testCases.map((tc, index) => {
+  const cases: UatCase[] = await Promise.all(
+    testCases.map(async (tc) => {
       const ours = companyResult.get(tc.id);
       const theirs = clientResult.get(tc.id);
-      return [
-        index + 1,
-        tc.tcId,
-        tc.subModule ? `${tc.module.name} › ${tc.subModule}` : tc.module.name,
+      const api = tc.platform === "API";
+      const run = ours?.runItem;
+      return {
+        tcId: tc.tcId,
+        activity: tc.subModule ? `${tc.module.name} › ${tc.subModule}` : tc.module.name,
         // For the client: plain words, not "vars.LOGIN_ID".
-        readableVars(tc.title),
-        readableVars(tc.preconditions) ?? "",
-        readableVars(tc.steps) ?? "",
-        readableVars(tc.expectedResult) ?? "",
-        ours ? EXECUTION_STATUS_LABELS[ours.status] : EXECUTION_STATUS_LABELS.NOT_RUN,
-        ours?.actualResult ?? "",
-        ours?.tester?.name ?? "",
-        ours ? excelDate(localDay(ours.executedAt)) : null,
-        resultLabel[theirs?.status ?? "NOT_RUN"],
-        theirs?.actualResult ?? "",
-        theirs?.clientTester ?? "",
-        // A real date where the client gave one (see excelDate), left empty —
-        // date-formatted — for them to fill in.
-        excelDate(theirs?.testedOn) ?? null,
-      ];
+        scenario: readableVars(tc.title),
+        description: readableVars(tc.preconditions) ?? "",
+        steps: readableVars(tc.steps) ?? "",
+        expected: readableVars(tc.expectedResult) ?? "",
+        abnormal: tc.testType === "NEGATIVE",
+        api,
+        ours: ours && {
+          status: ours.status,
+          actualResult: ours.actualResult,
+          executedAt: ours.executedAt,
+          tester: ours.tester.name,
+          failure: run?.error ? { error: run.error, code: run.code } : null,
+          calls: api && run ? await readApiCalls(readArtifacts(run.artifacts)) : [],
+        },
+        theirs: theirs && { status: theirs.status, remarks: theirs.actualResult, tester: theirs.clientTester },
+      };
     }),
-  ]);
-  checklist["!cols"] = [
-    { wch: 6 },
-    { wch: 14 },
-    { wch: 18 },
-    { wch: 36 },
-    { wch: 28 },
-    { wch: 44 },
-    { wch: 36 },
-    { wch: 10 },
-    { wch: 30 },
-    { wch: 16 },
-    { wch: 12 },
-    { wch: 14 },
-    { wch: 30 },
-    { wch: 16 },
-    { wch: 12 },
-  ];
-  checklist["!autofilter"] = {
-    ref: XLSX.utils.encode_range({
-      s: { c: 0, r: 0 },
-      e: { c: UAT_CHECKLIST_HEADER.length - 1, r: testCases.length },
-    }),
-  };
-
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, cover, "Cover");
-  XLSX.utils.book_append_sheet(workbook, checklist, "UAT Checklist");
-  const buffer = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" }) as Buffer;
-
-  // Sheet 2 is the checklist: bold header, wrapped cells, Status and Client's
-  // Result dropdowns, date columns that take dates, and the client's own
-  // columns shaded so they see what to fill in.
-  const column = (name: string) => XLSX.utils.encode_col(UAT_CHECKLIST_HEADER.indexOf(name));
-  const testDate = column("Test Date");
-  const verifyDate = column("Verify Date");
-  const clientColumns = UAT_CLIENT_COLUMNS.map((_, index) => XLSX.utils.encode_col(UAT_CLIENT_START + index));
-  return withListValidations(
-    withSheetStyles(buffer, [2], { dateColumns: [testDate, verifyDate], highlightColumns: clientColumns }),
-    [
-      {
-        column: column("Status"),
-        values: EXECUTION_STATUSES.map((status) => EXECUTION_STATUS_LABELS[status]),
-        errorTitle: "Unknown status",
-        error: `Pick ${EXECUTION_STATUSES.map((status) => EXECUTION_STATUS_LABELS[status]).join(", ")}.`,
-      },
-      {
-        column: testDate,
-        date: { promptTitle: "Test date", prompt: "The date we tested this case." },
-        errorTitle: "Not a date",
-        error: "Enter the date this case was tested, e.g. 05/12/2026.",
-      },
-      {
-        column: column("Client's Result"),
-        values: UAT_RESULTS,
-        errorTitle: "Unknown result",
-        error: "Pick Pass, Fail or Blocked.",
-      },
-      {
-        column: verifyDate,
-        date: { promptTitle: "Verify date", prompt: "The date you verified this case." },
-        errorTitle: "Not a date",
-        error: "Enter the date you verified this case, e.g. 05/12/2026.",
-      },
-    ],
-    2,
   );
+
+  const sheets = uatChecklistSheets(
+    {
+      project: project.name,
+      client: project.clientName,
+      serviceProvider: project.serviceProvider,
+      environment: await describeEnvironment(project.id, environment ?? projectEnvironment),
+      documentNo: returnedNo ?? signOffDocumentNo(project.name, "UAT", issuedAt),
+      version: project.version,
+      issuedAt,
+      preparedBy,
+      scope: filter && filterLabels.length > 0 ? filterLabels.join(", ") : undefined,
+      completed: filledIn
+        ? `Completed by the client: ${clientResults.length} of ${testCases.length} test cases verified`
+        : undefined,
+    },
+    cases,
+  );
+  return writeWorkbook(sheets);
 }
 
 /**

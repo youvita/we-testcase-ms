@@ -437,8 +437,14 @@ export type ApiCall = {
   /** Null when there was no response (refused, timed out). */
   status: number | null;
   statusText: string;
+  /** When it was sent (ISO). Absent from runs before it was recorded. */
+  startedAt?: string;
   durationMs: number;
+  /** The script's headers, lower-cased, credentials hidden. Absent from older runs. */
+  requestHeaders?: Record<string, string>;
   requestBody: string | null;
+  /** Absent from older runs. */
+  responseHeaders?: Record<string, string>;
   responseType: string | null;
   responseBody: string | null;
 };

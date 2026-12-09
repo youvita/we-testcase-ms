@@ -56,6 +56,18 @@ describe("mapHeaders", () => {
     expect(result.unmappedColumns).toEqual(["Summary"]);
   });
 
+  it("takes a later Test Case ID over a leading No column", () => {
+    const result = mapHeaders(["No", "Test Case ID", "Test Activity", "Test Scenario", "Test Step Description"]);
+    expect(result.mapping).toMatchObject({ tcId: 1, module: 2, title: 3, steps: 4 });
+    expect(result.unmappedColumns).toEqual(["No"]);
+  });
+
+  it("reads a Test Case Description beside a Test Scenario as the preconditions", () => {
+    expect(mapHeaders(["Test Scenario", "Test Case Description"]).mapping).toEqual({ title: 0, preconditions: 1 });
+    // On its own it is the title.
+    expect(mapHeaders(["Test Case Description"]).mapping).toEqual({ title: 0 });
+  });
+
   it("skips blank headings without reporting them", () => {
     const result = mapHeaders(["", "  ", "Title"]);
     expect(result.mapping.title).toBe(2);

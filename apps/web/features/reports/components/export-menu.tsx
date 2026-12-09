@@ -276,7 +276,7 @@ export function ExportMenu({
               <DropdownMenuItem
                 disabled={pending}
                 onSelect={() => void handleClientDocument("uat-checklist")}
-                title="Before testing: Excel for the client to verify the listed cases with, Pass / Fail per case"
+                title="For the client to verify the listed cases: our results, a Verifier column to sign, and API request/response evidence"
               >
                 <ClipboardCheck />
                 UAT checklist (Excel)

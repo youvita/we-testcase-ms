@@ -37,7 +37,7 @@ const HEADER_ALIASES: Record<CanonicalField, string[]> = {
     "srno",
     "serialno",
   ],
-  module: ["module", "modulename", "feature", "functionality", "component", "screen", "epic"],
+  module: ["module", "modulename", "feature", "functionality", "component", "screen", "epic", "testactivity", "activity"],
   subModule: ["submodule", "submodulename", "subfeature", "subfunction", "function", "section", "group"],
   title: [
     "testcase",
@@ -72,6 +72,8 @@ const HEADER_ALIASES: Record<CanonicalField, string[]> = {
     "actions",
     "when",
     "stepdescription",
+    "teststepdescription",
+    "teststep",
   ],
   expectedResult: [
     "expectedresult",
@@ -102,6 +104,15 @@ const HEADER_ALIASES: Record<CanonicalField, string[]> = {
   platform: ["platform", "device", "os", "environment"],
 };
 
+/**
+ * TC ID headings that are as often a row counter as an ID ("No", "S/N"). A
+ * sheet with both "No" and "Test Case ID" takes the ID from the latter.
+ */
+const WEAK_TC_ID_ALIASES = new Set(["id", "no", "sn", "srno", "serialno"]);
+
+/** Title headings that, beside another title column, describe the case instead. */
+const DESCRIPTION_ALIASES = new Set(["testcasedescription", "description", "testdescription"]);
+
 /** Strip everything but letters and digits so "TC ID" == "tc_id" == "TC-Id". */
 export function normalizeHeader(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -121,6 +132,7 @@ export function mapHeaders(headers: string[]): {
   const mapping: Partial<Record<CanonicalField, number>> = {};
   const mappedColumns: Record<string, string> = {};
   const unmappedColumns: string[] = [];
+  let weakTcIdColumn: number | undefined;
 
   headers.forEach((rawHeader, index) => {
     const header = (rawHeader ?? "").toString().trim();
@@ -128,6 +140,22 @@ export function mapHeaders(headers: string[]): {
 
     const normalized = normalizeHeader(header);
     if (!normalized) return;
+
+    // A real TC ID heading takes the ID from a row counter ("No") before it.
+    if (
+      mapping.tcId !== undefined &&
+      weakTcIdColumn === mapping.tcId &&
+      HEADER_ALIASES.tcId.includes(normalized) &&
+      !WEAK_TC_ID_ALIASES.has(normalized)
+    ) {
+      const weakHeader = Object.keys(mappedColumns).find((key) => mappedColumns[key] === "tcId")!;
+      delete mappedColumns[weakHeader];
+      unmappedColumns.push(weakHeader);
+      mapping.tcId = index;
+      mappedColumns[header] = "tcId";
+      weakTcIdColumn = undefined;
+      return;
+    }
 
     const field = (CANONICAL_FIELDS as readonly CanonicalField[]).find(
       (candidate) => {
@@ -138,6 +166,14 @@ export function mapHeaders(headers: string[]): {
       },
     );
 
+    if (field === "tcId" && WEAK_TC_ID_ALIASES.has(normalized)) weakTcIdColumn = index;
+    // "Test Scenario" then "Test Case Description": the scenario is the
+    // title, and the description says what the case sets out to check.
+    if (!field && DESCRIPTION_ALIASES.has(normalized) && mapping.title !== undefined && mapping.preconditions === undefined) {
+      mapping.preconditions = index;
+      mappedColumns[header] = "preconditions";
+      return;
+    }
     if (field) {
       mapping[field] = index;
       mappedColumns[header] = field;

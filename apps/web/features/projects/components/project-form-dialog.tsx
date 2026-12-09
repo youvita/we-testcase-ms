@@ -98,6 +98,8 @@ export function ProjectFormDialog({
       name: "",
       description: "",
       version: "",
+      clientName: "",
+      serviceProvider: "",
       status: "PLANNING",
       productOwnerId: "",
       memberIds: [],
@@ -126,6 +128,8 @@ export function ProjectFormDialog({
       name: project?.name ?? "",
       description: project?.description ?? "",
       version: project?.version ?? "",
+      clientName: project?.clientName ?? "",
+      serviceProvider: project?.serviceProvider ?? "",
       // Absent on create: a new project has no environments to choose from.
       defaultEnvironmentId: project
         ? (project.defaultEnvironmentId ?? NO_ENVIRONMENT)
@@ -325,6 +329,21 @@ export function ProjectFormDialog({
                   drafting offer only these.
                 </p>
               )}
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <FieldLabel htmlFor="clientName" info="Printed on the UAT checklist's Cover and sign-off table.">
+                  Client
+                </FieldLabel>
+                <Input id="clientName" placeholder="MAXIMA Microfinance Plc" {...register("clientName")} />
+              </div>
+              <div className="space-y-2">
+                <FieldLabel htmlFor="serviceProvider" info="Who delivers the project, on the UAT checklist's sign-off table.">
+                  Service provider
+                </FieldLabel>
+                <Input id="serviceProvider" placeholder="WeBill365" {...register("serviceProvider")} />
+              </div>
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
