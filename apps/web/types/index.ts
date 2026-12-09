@@ -116,11 +116,14 @@ export type TestCaseListItem = Pick<
   | "fixStatus"
   | "lastExecutedAt"
   | "updatedAt"
+  | "createdAt"
   | "moduleId"
   | "subModule"
   | "signedOffAt"
 > & {
   module: Pick<Module, "id" | "name">;
+  /** Who wrote it; null when made before that was recorded or the user is gone. */
+  createdBy: { id: string; name: string } | null;
   /** Present when the case has an automation script. */
   script: { updatedAt: Date } | null;
   /** No script saved yet, but the AI has started one. */
