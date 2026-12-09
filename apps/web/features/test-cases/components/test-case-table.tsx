@@ -17,6 +17,7 @@ import {
   MoreHorizontal,
   Pencil,
   Play,
+  Settings2,
   Sparkles,
   Trash2,
   TriangleAlert,
@@ -29,8 +30,11 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
@@ -56,8 +60,10 @@ import { FIX_STATUS_SHORT_LABELS } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { useQueryParams } from "@/hooks/use-query-params";
 import { LIST_QUERY_COOKIE } from "@/features/test-cases/list-query";
+import { OPTIONAL_COLUMNS, useColumnSettings } from "@/features/test-cases/column-settings";
 import { api, errorMessage } from "@/utils/api-client";
 import { formatRelative } from "@/utils/format";
+import { LocalTime } from "@/components/shared/local-time";
 import { copyBugReportFor } from "@/utils/copy-bug-report";
 import type { Paginated, Platform, SubModuleOption, TestCaseListItem } from "@/types";
 import { BulkWriteDialog } from "@/features/automation/components/bulk-write-dialog";
@@ -87,7 +93,7 @@ const FIX_STATUS_TEXT: Record<Exclude<FixStatus, "NONE">, string> = {
   NOT_A_BUG: "text-muted-foreground",
 };
 
-const COLUMNS: { key: SortKey; label: string; className?: string }[] = [
+const COLUMNS: { key: "tcId" | "module"; label: string; className?: string }[] = [
   { key: "tcId", label: "TC ID", className: "w-[130px]" },
   { key: "module", label: "Module", className: "w-[140px]" },
 ];
@@ -126,6 +132,7 @@ export function TestCaseTable({
   canManage: boolean;
 }) {
   const router = useRouter();
+  const columns = useColumnSettings();
   const [bulkWriteOpen, setBulkWriteOpen] = useState(false);
   const [bulkRunOpen, setBulkRunOpen] = useState(false);
   const [copyOpen, setCopyOpen] = useState(false);
@@ -374,7 +381,7 @@ export function TestCaseTable({
                 </TableHead>
               )}
 
-              {COLUMNS.map((column) => (
+              {COLUMNS.filter((column) => column.key !== "module" || columns.isShown("module")).map((column) => (
                 <TableHead key={column.key} className={column.className}>
                   <button
                     type="button"
@@ -389,44 +396,96 @@ export function TestCaseTable({
 
               <TableHead>Test Case</TableHead>
 
-              <TableHead className="w-[110px]">
-                <button
-                  type="button"
-                  onClick={() => toggleSort("testType")}
-                  className="inline-flex items-center font-medium hover:text-foreground"
-                >
-                  Test Type
-                  <SortIcon column="testType" />
-                </button>
+              {columns.isShown("testType") && (
+                <TableHead className="w-[110px]">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort("testType")}
+                    className="inline-flex items-center font-medium hover:text-foreground"
+                  >
+                    Test Type
+                    <SortIcon column="testType" />
+                  </button>
+                </TableHead>
+              )}
+
+              {columns.isShown("priority") && (
+                <TableHead className="w-[100px]">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort("priority")}
+                    className="inline-flex items-center font-medium hover:text-foreground"
+                  >
+                    Priority
+                    <SortIcon column="priority" />
+                  </button>
+                </TableHead>
+              )}
+
+              {columns.isShown("platform") && <TableHead className="w-[100px]">Platform</TableHead>}
+
+              {columns.isShown("status") && <TableHead className="w-[210px]">Status</TableHead>}
+
+              {columns.isShown("updatedAt") && (
+                <TableHead className="w-[140px]">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort("updatedAt")}
+                    className="inline-flex items-center font-medium hover:text-foreground"
+                  >
+                    Last Updated
+                    <SortIcon column="updatedAt" />
+                  </button>
+                </TableHead>
+              )}
+
+              {columns.isShown("createdBy") && <TableHead className="w-[140px]">Created By</TableHead>}
+
+              {columns.isShown("createdAt") && <TableHead className="w-[120px]">Created Date</TableHead>}
+
+              <TableHead className="w-[52px]">
+                {/* Above the rows' own menus: which columns the list shows. */}
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="relative size-8"
+                      aria-label="Choose columns"
+                      title="Choose columns"
+                    >
+                      <Settings2 className="size-4" />
+                      {columns.hiddenCount > 0 && (
+                        <span className="absolute right-1 top-1 size-1.5 rounded-full bg-primary" aria-hidden />
+                      )}
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-48">
+                    <DropdownMenuLabel>Columns</DropdownMenuLabel>
+                    <DropdownMenuCheckboxItem checked disabled>
+                      TC ID
+                    </DropdownMenuCheckboxItem>
+                    <DropdownMenuCheckboxItem checked disabled>
+                      Test Case
+                    </DropdownMenuCheckboxItem>
+                    {OPTIONAL_COLUMNS.map((column) => (
+                      <DropdownMenuCheckboxItem
+                        key={column.key}
+                        checked={columns.isShown(column.key)}
+                        // Stay open to pick several.
+                        onSelect={(event) => event.preventDefault()}
+                        onCheckedChange={(checked) => columns.setShown(column.key, checked === true)}
+                      >
+                        {column.label}
+                      </DropdownMenuCheckboxItem>
+                    ))}
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem disabled={columns.hiddenCount === 0} onSelect={columns.reset}>
+                      Show all columns
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </TableHead>
-
-              <TableHead className="w-[100px]">
-                <button
-                  type="button"
-                  onClick={() => toggleSort("priority")}
-                  className="inline-flex items-center font-medium hover:text-foreground"
-                >
-                  Priority
-                  <SortIcon column="priority" />
-                </button>
-              </TableHead>
-
-              <TableHead className="w-[100px]">Platform</TableHead>
-
-              <TableHead className="w-[210px]">Status</TableHead>
-
-              <TableHead className="w-[140px]">
-                <button
-                  type="button"
-                  onClick={() => toggleSort("updatedAt")}
-                  className="inline-flex items-center font-medium hover:text-foreground"
-                >
-                  Last Updated
-                  <SortIcon column="updatedAt" />
-                </button>
-              </TableHead>
-
-              <TableHead className="w-[52px]" />
             </TableRow>
           </TableHeader>
 
@@ -479,12 +538,14 @@ export function TestCaseTable({
                   </Link>
                 </TableCell>
 
-                <TableCell className="text-sm text-muted-foreground">
-                  {testCase.module.name}
-                  {testCase.subModule && (
-                    <span className="block text-xs text-foreground/80">› {testCase.subModule}</span>
-                  )}
-                </TableCell>
+                {columns.isShown("module") && (
+                  <TableCell className="text-sm text-muted-foreground">
+                    {testCase.module.name}
+                    {testCase.subModule && (
+                      <span className="block text-xs text-foreground/80">› {testCase.subModule}</span>
+                    )}
+                  </TableCell>
+                )}
 
                 <TableCell>
                   <Link
@@ -496,18 +557,25 @@ export function TestCaseTable({
                   <CaseMarkers testCase={testCase} />
                 </TableCell>
 
-                <TableCell>
-                  <TestTypeBadge testType={testCase.testType} />
-                </TableCell>
+                {columns.isShown("testType") && (
+                  <TableCell>
+                    <TestTypeBadge testType={testCase.testType} />
+                  </TableCell>
+                )}
 
-                <TableCell>
-                  <PriorityBadge priority={testCase.priority} />
-                </TableCell>
+                {columns.isShown("priority") && (
+                  <TableCell>
+                    <PriorityBadge priority={testCase.priority} />
+                  </TableCell>
+                )}
 
-                <TableCell>
-                  <PlatformBadge platform={testCase.platform} site={testCase.site} />
-                </TableCell>
+                {columns.isShown("platform") && (
+                  <TableCell>
+                    <PlatformBadge platform={testCase.platform} site={testCase.site} />
+                  </TableCell>
+                )}
 
+                {columns.isShown("status") && (
                 <TableCell>
                   {/* The result, then where the fix has got to. Two facts from
                       two people, so they are separated rather than merged into
@@ -548,10 +616,25 @@ export function TestCaseTable({
                     )}
                   </div>
                 </TableCell>
+                )}
 
-                <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                  {formatRelative(testCase.lastExecutedAt ?? testCase.updatedAt)}
-                </TableCell>
+                {columns.isShown("updatedAt") && (
+                  <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                    {formatRelative(testCase.lastExecutedAt ?? testCase.updatedAt)}
+                  </TableCell>
+                )}
+
+                {columns.isShown("createdBy") && (
+                  <TableCell className="text-sm text-muted-foreground">
+                    {testCase.createdBy?.name ?? "—"}
+                  </TableCell>
+                )}
+
+                {columns.isShown("createdAt") && (
+                  <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                    <LocalTime value={testCase.createdAt} dateOnly />
+                  </TableCell>
+                )}
 
                 <TableCell onClick={(event) => event.stopPropagation()}>
                   <DropdownMenu>

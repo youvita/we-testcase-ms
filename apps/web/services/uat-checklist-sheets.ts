@@ -12,8 +12,8 @@ import { SheetBuilder, type CellStyle } from "@/utils/xlsx-writer";
  * - Cover: document information and the sign-off table.
  * - Test Case: Normal then Abnormal cases, grouped by module, under a
  *   two-row header — the case, then Actual Result, Status, Comment, Test
- *   Date and Sign Off (Tester | Verifier). We fill in our latest result and
- *   tester; the client verifies by writing their name under Verifier, and
+ *   Date and Sign Off (Tester | Verifier). We fill in our latest result;
+ *   Test Date and Tester are left for the tester to sign; the client verifies by writing their name under Verifier, and
  *   where they disagree changes Status and says why in Comment.
  * - Evidence: for API cases, each one's request and response, as server
  *   logs show them.
@@ -61,6 +61,8 @@ export type UatCase = {
     tester: string;
     /** The automated run's failure, when it failed. */
     failure: { error: string; code: string } | null;
+    /** What went wrong, already in plain words: used instead of reading `failure`. */
+    summary?: string | null;
     calls: ApiCall[];
   };
   /** The client's, imported from a returned checklist (the completed copy only). */
@@ -80,6 +82,10 @@ export type UatCover = {
   scope?: string;
   /** "Completed by the client: 12 of 40 verified", on the completed copy. */
   completed?: string;
+  /** Under the title; "User Acceptance Test - Test Cases" by default. */
+  subtitle?: string;
+  /** More document information, after the rest: a run's details, say. */
+  details?: [string, string][];
 };
 
 // ---------------------------------------------------------------------------
@@ -121,7 +127,7 @@ function coverSheet(cover: UatCover, hasEvidence: boolean): SheetBuilder {
   const provider = cover.serviceProvider || "Service Provider";
 
   sheet.set(1, 1, cover.project, STYLE.title);
-  sheet.set(2, 1, "User Acceptance Test - Test Cases", STYLE.heading);
+  sheet.set(2, 1, cover.subtitle ?? "User Acceptance Test - Test Cases", STYLE.heading);
   if (cover.version) sheet.set(3, 1, `Version ${cover.version}`, STYLE.bold);
 
   let row = 5;
@@ -137,6 +143,7 @@ function coverSheet(cover: UatCover, hasEvidence: boolean): SheetBuilder {
     ...(cover.scope ? [["Scope", cover.scope] as [string, string]] : []),
     ...(cover.preparedBy ? [["Prepared By", cover.preparedBy] as [string, string]] : []),
     ...(cover.completed ? [["Status", cover.completed] as [string, string]] : []),
+    ...(cover.details ?? []),
   ];
   for (const [label, value] of info) {
     row += 1;
@@ -168,7 +175,7 @@ function coverSheet(cover: UatCover, hasEvidence: boolean): SheetBuilder {
   sheet.set(row, 1, "How to verify", STYLE.heading);
   const steps = [
     "On the environment above, follow each case's Test Step Description and compare what happens with its Expected Result.",
-    "Actual Result, Status, Test Date and Tester are our own result for the case.",
+    "Actual Result and Status are our own result for the case; Test Date and Tester are for the tester to fill in.",
     "If you agree, write your name under Verifier. If not, change Status to Failed or Blocked, say what happened in Comment, and write your name under Verifier.",
     ...(hasEvidence ? ["The Evidence sheet shows each API case's request and response."] : []),
     "Sign the Sign-Off table above and send this file back.",
@@ -292,8 +299,9 @@ function caseRow(sheet: SheetBuilder, row: number, tc: UatCase, no: number) {
   // The client's verdict where they gave one (the completed copy), else ours.
   sheet.set(row, COLUMN.status, EXECUTION_STATUS_LABELS[theirs?.status ?? ours?.status ?? "NOT_RUN"], STYLE.centred);
   sheet.set(row, COLUMN.comment, theirs?.remarks ?? "", STYLE.cell);
-  sheet.set(row, COLUMN.date, ours ? excelDay(ours.executedAt) : null, STYLE.date);
-  sheet.set(row, COLUMN.tester, ours?.tester ?? "", STYLE.cell);
+  // Left empty for whoever signs: they write the day they tested and their name.
+  sheet.set(row, COLUMN.date, null, STYLE.date);
+  sheet.set(row, COLUMN.tester, "", STYLE.cell);
   sheet.set(row, COLUMN.verifier, theirs?.tester ?? "", STYLE.cell);
 }
 
@@ -305,7 +313,11 @@ function caseRow(sheet: SheetBuilder, row: number, tc: UatCase, no: number) {
 function actualResult(ours: NonNullable<UatCase["ours"]>): string {
   if (ours.calls.length === 0) return ours.actualResult ?? "";
   const failure =
-    ours.status !== "PASSED" && ours.failure ? summariseFailure(ours.failure.error, ours.failure.code).actualResult : null;
+    ours.summary !== undefined
+      ? ours.summary
+      : ours.status !== "PASSED" && ours.failure
+        ? summariseFailure(ours.failure.error, ours.failure.code).actualResult
+        : null;
   return [failure, answer(ours.calls.at(-1)!)].filter(Boolean).join("\n");
 }
 
@@ -427,11 +439,6 @@ export function uatChecklistSheets(cover: UatCover, cases: UatCase[]): SheetBuil
 /** "8 December 2026". */
 function formatLongDate(at: Date) {
   return at.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
-}
-
-/** The day `at` falls on, on this server's calendar, as an Excel date (days since 30 Dec 1899). */
-function excelDay(at: Date) {
-  return (Date.UTC(at.getFullYear(), at.getMonth(), at.getDate()) - Date.UTC(1899, 11, 30)) / 86_400_000;
 }
 
 /** [[3, 5], [8, 8]] from rows 3, 4, 5, 8. */

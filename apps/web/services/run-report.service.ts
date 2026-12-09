@@ -1,24 +1,25 @@
-import * as XLSX from "xlsx";
+import type { ExecutionStatus } from "@prisma/client";
 
 import { conflict, badRequest, notFound } from "@/lib/api";
-import { PLATFORM_LABELS, PRIORITY_LABELS } from "@/lib/constants";
+import { PLATFORM_LABELS } from "@/lib/constants";
 import { prisma } from "@/lib/prisma";
 import { formatDateTime } from "@/utils/format";
 import { summariseFailure } from "@/utils/playwright-failure";
-import { withSheetStyles } from "@/utils/xlsx-format";
+import { readableVars } from "@/utils/readable-vars";
+import { writeWorkbook } from "@/utils/xlsx-writer";
 
 import { describeEnvironment, reportFileSlug, signOffDocumentNo } from "./report.service";
-import { automatedActualResult, readArtifacts } from "./test-run.service";
+import { readApiCalls, readArtifacts } from "./test-run.service";
+import { uatChecklistSheets, type UatCase } from "./uat-checklist-sheets";
 
 /**
- * The sign-off report of one automated run — a smoke test, say — as Excel:
- * what ran, against which environment, how each case went, the evidence, and
- * room to sign. Built from the run alone, so a run that does not record its
- * results on the test cases can still be signed off.
+ * The sign-off report of one automated run — a smoke test, say — as Excel,
+ * laid out as the UAT checklist is (uat-checklist-sheets.ts): a Cover with
+ * the run's details and the sign-off table, its cases with their results and
+ * a Verifier column, and the API cases' requests and responses as evidence.
+ * Built from the run alone, so a run that does not record its results on the
+ * test cases can still be signed off.
  */
-
-/** Excel refuses a cell longer than this. */
-const EXCEL_CELL_MAX = 32_767;
 
 const ITEM_STATUS_LABELS = {
   QUEUED: "Not run",
@@ -37,8 +38,14 @@ const RUN_STATUS_LABELS = {
   CANCELLED: "Cancelled",
 } as const;
 
-const clip = (text: string) =>
-  text.length > EXCEL_CELL_MAX ? `${text.slice(0, EXCEL_CELL_MAX - 1)}…` : text;
+/** A run item's outcome as a test result: a script that could not run blocked the case. */
+const ITEM_RESULT = {
+  QUEUED: "NOT_RUN",
+  PASSED: "PASSED",
+  FAILED: "FAILED",
+  ERROR: "BLOCKED",
+  SKIPPED: "NOT_RUN",
+} as const satisfies Record<keyof typeof ITEM_STATUS_LABELS, ExecutionStatus>;
 
 function duration(ms: number | null | undefined) {
   if (ms == null) return "—";
@@ -63,9 +70,9 @@ export async function buildRunSignOffReport(
         select: {
           id: true,
           name: true,
-          description: true,
           version: true,
-          productOwner: { select: { name: true } },
+          clientName: true,
+          serviceProvider: true,
         },
       },
       items: {
@@ -75,8 +82,12 @@ export async function buildRunSignOffReport(
             select: {
               tcId: true,
               title: true,
+              preconditions: true,
+              steps: true,
+              expectedResult: true,
+              testType: true,
               platform: true,
-              priority: true,
+              subModule: true,
               module: { select: { name: true } },
             },
           },
@@ -107,48 +118,6 @@ export async function buildRunSignOffReport(
   const executed = total - notRun;
   const totalMs = items.reduce((sum, item) => sum + (item.durationMs ?? 0), 0);
 
-  // What each case's failure reads as, and its evidence: for an API case the
-  // requests and responses (credentials hidden), as its recorded result has.
-  const rows = await Promise.all(
-    items.map(async (item) => {
-      const failure =
-        item.status === "FAILED" && item.error
-          ? summariseFailure(item.error, item.code).actualResult
-          : item.status === "ERROR"
-            ? (item.error?.split("\n")[0] ?? "The script could not run.")
-            : null;
-      const artifacts = readArtifacts(item.artifacts);
-      const evidence =
-        item.testCase!.platform === "API"
-          ? await automatedActualResult("API", artifacts, failure)
-          : [
-              failure,
-              artifacts.length > 0
-                ? `Evidence files on the run page: ${artifacts.map((a) => a.fileName).join(", ")}`
-                : null,
-            ]
-              .filter(Boolean)
-              .join("\n\n") || null;
-      return { item, failure, evidence };
-    }),
-  );
-
-  const modules = [...new Set(items.map((item) => item.testCase!.module.name))];
-  const byModule = modules.map((name) => {
-    const inModule = items.filter((item) => item.testCase!.module.name === name);
-    const n = (status: keyof typeof ITEM_STATUS_LABELS) =>
-      inModule.filter((item) => item.status === status).length;
-    return [
-      name,
-      inModule.length,
-      n("PASSED"),
-      n("FAILED"),
-      n("ERROR"),
-      n("SKIPPED") + n("QUEUED"),
-      percent(n("PASSED"), inModule.length),
-    ];
-  });
-
   const completed = run.status === "PASSED" || run.status === "FAILED";
   const criteria = [
     {
@@ -176,127 +145,79 @@ export async function buildRunSignOffReport(
     ? "Ready for sign-off"
     : "Not ready for sign-off: exit criteria not met";
 
-  const summaryRows: (string | number)[][] = [
-    ["Test Sign-off Report — Automated Run"],
-    [],
-    ["Document Information"],
-    ["Document No.", signOffDocumentNo(project.name, "TSR", runDate, run.code ?? undefined)],
-    ["Project", project.name],
-    ["Description", project.description ?? "—"],
-    ["Version Tested", project.version ?? "—"],
-    ["Prepared By", options.preparedBy ?? "—"],
-    ["Generated", formatDateTime(now)],
-    [],
-    ["Test Run"],
-    ["Run", label],
-    ...(run.scenarioName ? [["Scenario", run.scenarioName]] : []),
-    ...(run.smoke ? [["Type", "Smoke test"]] : []),
-    ["Test Environment", await describeEnvironment(project.id, run.environmentName)],
-    ["Started By", run.createdBy.name],
-    ["Started", formatDateTime(run.startedAt ?? run.createdAt)],
-    ["Finished", run.finishedAt ? formatDateTime(run.finishedAt) : "—"],
-    ["Execution", run.inOrder ? "One at a time, in order" : "Side by side"],
-    [
-      "Platforms",
-      [...new Set(items.map((item) => PLATFORM_LABELS[item.testCase!.platform]))].join(", ") || "—",
-    ],
-    ["Run Status", RUN_STATUS_LABELS[run.status]],
-    [],
-    ["Execution Summary"],
-    ["Total Test Cases", total],
-    ["Passed", passed],
-    ["Failed", failed],
-    ["Script Error", errored],
-    ["Not Run", notRun],
-    ["Executed", executed],
-    ["Pass Rate %", percent(passed, executed)],
-    ["Total Duration", duration(totalMs)],
-    [],
-    ["Results by Module"],
-    ["Module", "Test Cases", "Passed", "Failed", "Script Error", "Not Run", "Pass Rate %"],
-    ...byModule,
-    [],
-    ["Exit Criteria", "Result", "Detail"],
-    ...criteria.map((c) => [c.name, c.met ? "Met" : "Not met", c.detail]),
-    [],
-    ["Conclusion", conclusion],
-    [],
-    ["Sign-off"],
-    ["Role", "Name", "Signature", "Date"],
-    ["QA Lead", "", "", ""],
-    ["Product Owner", project.productOwner?.name ?? "", "", ""],
-  ];
-
-  const workbook = XLSX.utils.book_new();
-  const summary = XLSX.utils.aoa_to_sheet(summaryRows);
-  summary["!cols"] = [{ wch: 34 }, { wch: 48 }, { wch: 18 }, { wch: 14 }, { wch: 14 }, { wch: 10 }, { wch: 12 }];
-  XLSX.utils.book_append_sheet(workbook, summary, "Summary");
-
-  const resultsHeader = [
-    "#",
-    "TC ID",
-    "Module",
-    "Test Case",
-    "Platform",
-    "Priority",
-    "Status",
-    "Duration",
-    "Finished At",
-    "Failure",
-  ];
-  const results = XLSX.utils.aoa_to_sheet([
-    resultsHeader,
-    ...rows.map(({ item, failure }, index) => [
-      index + 1,
-      item.testCase!.tcId,
-      item.testCase!.module.name,
-      item.testCase!.title,
-      PLATFORM_LABELS[item.testCase!.platform],
-      PRIORITY_LABELS[item.testCase!.priority],
-      ITEM_STATUS_LABELS[item.status],
-      duration(item.durationMs),
-      item.finishedAt ? formatDateTime(item.finishedAt) : "",
-      failure ? clip(failure) : "",
-    ]),
-  ]);
-  results["!cols"] = [
-    { wch: 5 },
-    { wch: 26 },
-    { wch: 16 },
-    { wch: 50 },
-    { wch: 10 },
-    { wch: 10 },
-    { wch: 12 },
-    { wch: 10 },
-    { wch: 20 },
-    { wch: 50 },
-  ];
-  results["!autofilter"] = {
-    ref: XLSX.utils.encode_range({ s: { c: 0, r: 0 }, e: { c: resultsHeader.length - 1, r: rows.length } }),
-  };
-  XLSX.utils.book_append_sheet(workbook, results, "Results");
-  const styledSheets = [2];
-
-  const withEvidence = rows.filter((row) => row.evidence);
-  if (withEvidence.length > 0) {
-    const evidence = XLSX.utils.aoa_to_sheet([
-      ["TC ID", "Test Case", "Status", "Evidence"],
-      ...withEvidence.map(({ item, evidence }) => [
-        item.testCase!.tcId,
-        item.testCase!.title,
-        ITEM_STATUS_LABELS[item.status],
-        clip(evidence!),
-      ]),
-    ]);
-    evidence["!cols"] = [{ wch: 26 }, { wch: 40 }, { wch: 12 }, { wch: 100 }];
-    XLSX.utils.book_append_sheet(workbook, evidence, "Evidence");
-    styledSheets.push(3);
-  }
-
-  const buffer = withSheetStyles(
-    XLSX.write(workbook, { type: "buffer", bookType: "xlsx" }) as Buffer,
-    styledSheets,
+  // Each case as the checklist lists it, with this run's result: a failure
+  // in plain words, and for an API case its calls as evidence.
+  const cases: UatCase[] = await Promise.all(
+    items.map(async (item) => {
+      const tc = item.testCase!;
+      const artifacts = readArtifacts(item.artifacts);
+      const summary =
+        item.status === "FAILED" && item.error
+          ? summariseFailure(item.error, item.code).actualResult
+          : item.status === "ERROR"
+            ? (item.error?.split("\n")[0] ?? "The script could not run.")
+            : null;
+      const files = tc.platform !== "API" && artifacts.length > 0
+        ? `Evidence files on the run page: ${artifacts.map((a) => a.fileName).join(", ")}`
+        : null;
+      const ran = item.status !== "QUEUED" && item.status !== "SKIPPED";
+      return {
+        tcId: tc.tcId,
+        activity: tc.subModule ? `${tc.module.name} › ${tc.subModule}` : tc.module.name,
+        scenario: readableVars(tc.title),
+        description: readableVars(tc.preconditions) ?? "",
+        steps: readableVars(tc.steps) ?? "",
+        expected: readableVars(tc.expectedResult) ?? "",
+        abnormal: tc.testType === "NEGATIVE",
+        api: tc.platform === "API",
+        ours: ran
+          ? {
+              status: ITEM_RESULT[item.status],
+              actualResult: [summary, files].filter(Boolean).join("\n\n") || null,
+              executedAt: item.finishedAt ?? runDate,
+              tester: run.createdBy.name,
+              failure: null,
+              summary,
+              calls: tc.platform === "API" ? await readApiCalls(artifacts) : [],
+            }
+          : undefined,
+      };
+    }),
   );
+
+  const sheets = uatChecklistSheets(
+    {
+      project: project.name,
+      client: project.clientName,
+      serviceProvider: project.serviceProvider,
+      environment: await describeEnvironment(project.id, run.environmentName),
+      documentNo: signOffDocumentNo(project.name, "TSR", runDate, run.code ?? undefined),
+      version: project.version,
+      issuedAt: now,
+      preparedBy: options.preparedBy,
+      subtitle: `Test Sign-off Report - ${run.smoke ? "Smoke Test" : "Automated Run"}`,
+      details: [
+        ["Run", label],
+        ...(run.scenarioName ? [["Scenario", run.scenarioName] as [string, string]] : []),
+        ...(run.smoke ? [["Type", "Smoke test"] as [string, string]] : []),
+        ["Started By", run.createdBy.name],
+        ["Started", formatDateTime(run.startedAt ?? run.createdAt)],
+        ["Finished", run.finishedAt ? formatDateTime(run.finishedAt) : "—"],
+        ["Execution", run.inOrder ? "One at a time, in order" : "Side by side"],
+        ["Platforms", [...new Set(items.map((item) => PLATFORM_LABELS[item.testCase!.platform]))].join(", ") || "—"],
+        ["Run Status", RUN_STATUS_LABELS[run.status]],
+        [
+          "Results",
+          `${total} test cases: ${passed} passed, ${failed} failed, ${errored} script error, ${notRun} not run · ` +
+            `pass rate ${percent(passed, executed)} · ${duration(totalMs)}`,
+        ],
+        ...criteria.map((c) => [c.name, `${c.met ? "Met" : "Not met"}: ${c.detail}`] as [string, string]),
+        ["Conclusion", conclusion],
+      ],
+    },
+    cases,
+  );
+  const buffer = await writeWorkbook(sheets);
   // e.g. WEBILL365-BA-Report-20261207.xlsx, dated the day the run started.
   const filename = `${reportFileSlug(project.name).toUpperCase()}-Report-${runDate.toISOString().slice(0, 10).replace(/-/g, "")}.xlsx`;
   return { buffer, filename };

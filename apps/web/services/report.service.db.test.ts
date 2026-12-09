@@ -138,11 +138,10 @@ describe("exporting the filtered test case list", () => {
     const cases = rows.filter((row) => typeof row[0] === "number");
     expect(cases).toHaveLength(1);
     expect(cases[0]!.slice(0, 7)).toEqual([1, "TC-1", "Login", "Sign in", "", "1. Open the app", "The home page shows"]);
-    // Our latest result, with the day as a real date; the Verifier left for the client.
+    // Our latest result.
     expect(cases[0]!.slice(7, 10)).toEqual(["Nothing happens", "Failed", ""]);
-    expect(typeof cases[0]![10]).toBe("number");
-    expect(cases[0]![11]).toBe(qa.name);
-    expect(cases[0]![12]).toBe("");
+    // Test Date, Tester and Verifier are left for people to fill in.
+    expect(cases[0]!.slice(10)).toEqual(["", "", ""]);
     expect(rows.some((row) => row[0] === "Login Normal Test Case")).toBe(true);
   });
 

@@ -164,9 +164,8 @@ describe("client results from a returned UAT checklist", () => {
     expect(sheetXml).toContain(`sqref="I${row}"`);
     expect(sheetXml).toContain('<formula1>"Passed,Failed,Blocked,Not Run"</formula1>');
     expect(sheetXml).toMatch(new RegExp(`<dataValidation type="date"[^>]*sqref="K${row}"`));
-    // Our Test Date is a real date, shown as one.
-    const cell = XLSX.read(checklist, { type: "buffer" }).Sheets["Test Case"]![`K${row}`];
-    expect(cell?.t).toBe("n");
+    // Test Date is left empty, formatted to show a date once one is typed.
+    expect(XLSX.read(checklist, { type: "buffer" }).Sheets["Test Case"]![`K${row}`]?.v).toBeUndefined();
     expect(await files.file("xl/styles.xml")!.async("string")).toContain('formatCode="dd mmm yyyy"');
 
     // As Excel stores a typed date: 5 Dec 2026 is day 46361.

@@ -122,6 +122,8 @@ export async function listTestCases(
         fixStatus: true,
         lastExecutedAt: true,
         updatedAt: true,
+        createdAt: true,
+        createdBy: { select: { id: true, name: true } },
         moduleId: true,
         subModule: true,
         signedOffAt: true,
