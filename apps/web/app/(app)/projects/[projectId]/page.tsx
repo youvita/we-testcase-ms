@@ -17,6 +17,7 @@ import {
 
 import { ProjectTour } from "@/components/coach-marks/tours";
 import { Breadcrumbs } from "@/components/layout/breadcrumbs";
+import type { LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -26,10 +27,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { PageHeader } from "@/components/shared/page-header";
-import {
-  PlatformBadge,
-  ProjectStatusBadge,
-} from "@/components/shared/priority-badge";
+import { ProjectStatusBadge } from "@/components/shared/priority-badge";
 import { StatCard } from "@/components/shared/stat-card";
 import { DailyExecutionChart } from "@/features/dashboard/components/daily-execution-chart";
 import { ModuleProgressList } from "@/features/dashboard/components/module-progress-list";
@@ -37,6 +35,8 @@ import { StatusDonut } from "@/features/dashboard/components/status-donut";
 import { ModuleManager } from "@/features/modules/components/module-manager";
 import { ExportMenu } from "@/features/reports/components/export-menu";
 import { withBasePath } from "@/lib/base-path";
+import { PLATFORM_LABELS } from "@/lib/constants";
+import { cn } from "@/lib/utils";
 import { canManageProjects } from "@/lib/permissions";
 import {
   hasProjectAccess,
@@ -106,46 +106,43 @@ export default async function ProjectOverviewPage({
 
       <PageHeader
         title={project.name}
-        description={project.description ?? undefined}
-        actions={
+        beside={
+          // What the project is at a glance: its state, and which version.
           <>
-            <span data-tour="project-export" className="inline-flex">
-              <ExportMenu projectId={projectId} format="pdf" environments={reportEnvironments} />
-            </span>
-            <Button asChild>
-              <Link href={`/projects/${projectId}/test-cases`} data-tour="project-test-cases">
-                <ListChecks className="mr-2 size-4" />
-                Test cases
-              </Link>
-            </Button>
+            <ProjectStatusBadge status={project.status} />
+            {project.version && (
+              <span className="text-sm text-muted-foreground">
+                <span aria-hidden className="mr-2.5 text-muted-foreground/50">·</span>
+                v{project.version}
+              </span>
+            )}
           </>
         }
-      >
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground">
-          <ProjectStatusBadge status={project.status} />
-          <span className="flex flex-wrap gap-1">
-            {project.platforms.map((platform) => (
-              <PlatformBadge key={platform} platform={platform} />
-            ))}
+        description={project.description ?? undefined}
+        actions={
+          <span data-tour="project-export" className="inline-flex">
+            <ExportMenu projectId={projectId} format="pdf" environments={reportEnvironments} />
           </span>
-          {project.version && <span>Version {project.version}</span>}
-          {/* The way to the project's environments: where it runs by default,
-              or a prompt to add some. */}
-          <Link
-            href={`/projects/${projectId}/environments`}
-            title="Environments"
-            className="inline-flex items-center gap-1.5 hover:text-foreground hover:underline"
-          >
-            <Server className="size-3.5" />
-            {project.defaultEnvironment?.name ??
-              project.environment ??
-              (project.runEnvironments.length > 0 ? "No default environment" : "Add environments")}
-          </Link>
-          <span>PO: {project.productOwner?.name ?? "Unassigned"}</span>
+        }
+      >
+        <Details>
+          {project.platforms.length > 0 && (
+            <span>
+              Platform{" "}
+              <span className="text-foreground">
+                {project.platforms.map((platform) => PLATFORM_LABELS[platform]).join(" · ")}
+              </span>
+            </span>
+          )}
+          <span>
+            PO <span className="text-foreground">{project.productOwner?.name ?? "Unassigned"}</span>
+          </span>
           {project.members.length > 0 && (
             <span>
-              In charge:{" "}
-              {project.members.map((member) => member.name).join(", ")}
+              In charge{" "}
+              <span className="text-foreground">
+                {project.members.map((member) => member.name).join(", ")}
+              </span>
             </span>
           )}
           {(project.startDate || project.endDate) && (
@@ -153,51 +150,40 @@ export default async function ProjectOverviewPage({
               {formatDate(project.startDate)} – {formatDate(project.endDate)}
             </span>
           )}
-        </div>
+        </Details>
 
-        {/* The project's other pages, in a row of their own: beside the title
-            they squeezed the project name. */}
-        <nav aria-label="Project pages" className="flex flex-wrap gap-2">
-          <Button variant="outline" asChild>
-            <Link href={`/projects/${projectId}/failed`} data-tour="project-failed">
-              <BugPlay className="mr-2 size-4" />
-              Failed &amp; blocked
-              {problemCount > 0 && (
-                <span className="ml-2 rounded-full bg-destructive/10 px-1.5 text-xs font-semibold text-destructive">
-                  {problemCount}
-                </span>
-              )}
-            </Link>
-          </Button>
-          <Button variant="outline" asChild>
-            <Link href={`/projects/${projectId}/automation`} data-tour="project-automation">
-              <Bot className="mr-2 size-4" />
-              Automation
-            </Link>
-          </Button>
-          <Button variant="outline" asChild>
-            <Link href={`/projects/${projectId}/environments`} data-tour="project-environments">
-              <Server className="mr-2 size-4" />
-              Environments
-            </Link>
-          </Button>
-          <Button variant="outline" asChild>
-            <Link href={`/projects/${projectId}/requirements`} data-tour="project-requirements">
-              <FileText className="mr-2 size-4" />
-              Requirements
-            </Link>
-          </Button>
-          <Button variant="outline" asChild>
-            <Link href={`/projects/${projectId}/test-cases/trash`}>
-              <Trash2 className="mr-2 size-4" />
-              Trash
-              {trashed > 0 && (
-                <span className="ml-2 rounded-full bg-muted px-1.5 text-xs font-semibold text-muted-foreground">
-                  {trashed}
-                </span>
-              )}
-            </Link>
-          </Button>
+        {/* The project's pages, as a tab bar under the details. Trash sits
+            apart at the far end: somewhere to look, not somewhere to work. */}
+        <nav
+          aria-label="Project pages"
+          className="flex items-end gap-1 overflow-x-auto border-b"
+        >
+          <PageTab href={`/projects/${projectId}/test-cases`} icon={ListChecks} tour="project-test-cases">
+            Test cases
+            <TabCount>{stats.total}</TabCount>
+          </PageTab>
+          <PageTab href={`/projects/${projectId}/failed`} icon={BugPlay} tour="project-failed">
+            Failed &amp; blocked
+            {problemCount > 0 && <TabCount tone="problem">{problemCount}</TabCount>}
+          </PageTab>
+          <PageTab href={`/projects/${projectId}/automation`} icon={Bot} tour="project-automation">
+            Automation
+          </PageTab>
+          <PageTab href={`/projects/${projectId}/requirements`} icon={FileText} tour="project-requirements">
+            Requirements
+          </PageTab>
+          <PageTab href={`/projects/${projectId}/environments`} icon={Server} tour="project-environments">
+            Environments
+            <TabCount>{project.runEnvironments.length}</TabCount>
+          </PageTab>
+          <PageTab
+            href={`/projects/${projectId}/test-cases/trash`}
+            icon={Trash2}
+            className="ml-auto text-xs"
+          >
+            Trash
+            {trashed > 0 && <TabCount>{trashed}</TabCount>}
+          </PageTab>
         </nav>
       </PageHeader>
 
@@ -288,5 +274,66 @@ export default async function ProjectOverviewPage({
         </Card>
       )}
     </div>
+  );
+}
+
+/** A line of project details, with a dot between each. */
+function Details({ children }: { children: React.ReactNode }) {
+  const items = (Array.isArray(children) ? children : [children]).flat().filter(Boolean);
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm text-muted-foreground">
+      {items.map((item, index) => (
+        <span key={index} className="inline-flex items-center gap-2">
+          {index > 0 && (
+            <span aria-hidden className="text-muted-foreground/50">
+              ·
+            </span>
+          )}
+          {item}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function PageTab({
+  href,
+  icon: Icon,
+  tour,
+  className,
+  children,
+}: {
+  href: string;
+  icon: LucideIcon;
+  tour?: string;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <Link
+      href={href}
+      data-tour={tour}
+      className={cn(
+        "-mb-px inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-t-md border-b-2 border-transparent px-3 py-2.5 text-sm font-medium text-muted-foreground transition-colors",
+        "hover:border-foreground/30 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        className,
+      )}
+    >
+      <Icon className="size-4" aria-hidden />
+      {children}
+    </Link>
+  );
+}
+
+function TabCount({ tone, children }: { tone?: "problem"; children: React.ReactNode }) {
+  return (
+    <span
+      className={cn(
+        "rounded-full px-1.5 text-xs font-semibold tabular-nums",
+        tone === "problem" ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground",
+      )}
+    >
+      {children}
+    </span>
   );
 }
