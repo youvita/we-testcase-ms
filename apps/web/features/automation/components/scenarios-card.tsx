@@ -50,6 +50,7 @@ import {
 } from "@/components/ui/select";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { PlatformBadge } from "@/components/shared/priority-badge";
+import { PLATFORM_LABELS } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import {
   looksLikeSignIn,
@@ -778,17 +779,27 @@ function AddCasesDialog({
   onClose: () => void;
 }) {
   const [query, setQuery] = useState("");
+  const [platform, setPlatform] = useState<ScenarioCaseDto["platform"] | null>(null);
   // In the order picked: that is the order they are added in.
   const [picked, setPicked] = useState<string[]>([]);
+
+  /** The platforms among the cases, with how many each has, in the usual order. */
+  const platforms = useMemo(() => {
+    const counts = new Map<ScenarioCaseDto["platform"], number>();
+    for (const c of automatedCases) counts.set(c.platform, (counts.get(c.platform) ?? 0) + 1);
+    return (Object.keys(PLATFORM_LABELS) as ScenarioCaseDto["platform"][])
+      .filter((key) => counts.has(key))
+      .map((key) => ({ key, count: counts.get(key)! }));
+  }, [automatedCases]);
+
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return automatedCases;
-    return automatedCases.filter((c) =>
-      [c.tcId, c.title, c.module].some((text) =>
-        text.toLowerCase().includes(q),
-      ),
+    return automatedCases.filter(
+      (c) =>
+        (!platform || c.platform === platform) &&
+        (!q || [c.tcId, c.title, c.module].some((text) => text.toLowerCase().includes(q))),
     );
-  }, [automatedCases, query]);
+  }, [automatedCases, query, platform]);
 
   function toggle(id: string, on: boolean) {
     setPicked((current) =>
@@ -817,6 +828,29 @@ function AddCasesDialog({
             autoFocus
           />
         </div>
+
+        {/* Only worth showing when the cases are on more than one platform. */}
+        {platforms.length > 1 && (
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter by platform">
+            {[
+              { key: null, label: "All", count: automatedCases.length },
+              ...platforms.map((p) => ({ ...p, label: PLATFORM_LABELS[p.key] })),
+            ].map((option) => (
+              <Button
+                key={option.key ?? "all"}
+                type="button"
+                size="sm"
+                variant={platform === option.key ? "secondary" : "ghost"}
+                aria-pressed={platform === option.key}
+                className={cn("h-7 rounded-full px-3", platform === option.key && "ring-1 ring-border")}
+                onClick={() => setPlatform(option.key)}
+              >
+                {option.label}
+                <span className="ml-1.5 text-xs text-muted-foreground">{option.count}</span>
+              </Button>
+            ))}
+          </div>
+        )}
 
         <div className="max-h-80 overflow-y-auto rounded-md border">
           {shown.length === 0 ? (
