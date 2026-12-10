@@ -280,9 +280,30 @@ export async function duplicateRunEnvironment(environmentId: string) {
   return toDto(row, await defaultIdOf(row.projectId));
 }
 
-/** Past runs keep their environment name; they only lose the link. */
+/**
+ * Past runs keep their environment name; they only lose the link. Deleting
+ * the default hands it to the oldest environment left, so a project with
+ * environments still runs somewhere by default.
+ */
 export async function deleteRunEnvironment(environmentId: string) {
-  await prisma.runEnvironment.delete({ where: { id: environmentId } });
+  await prisma.$transaction(async (tx) => {
+    const deleted = await tx.runEnvironment.delete({
+      where: { id: environmentId },
+      select: { projectId: true, defaultOf: { select: { id: true } } },
+    });
+    if (deleted.defaultOf.length === 0) return;
+    const next = await tx.runEnvironment.findFirst({
+      where: { projectId: deleted.projectId },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      select: { id: true },
+    });
+    if (next) {
+      await tx.project.update({
+        where: { id: deleted.projectId },
+        data: { defaultEnvironmentId: next.id },
+      });
+    }
+  });
 }
 
 /**

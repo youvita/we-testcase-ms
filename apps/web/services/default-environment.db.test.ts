@@ -11,6 +11,7 @@ import { createProject as createProjectViaService, updateProject } from "./proje
 import { buildExcelReport, listReportEnvironments } from "./report.service";
 import {
   createRunEnvironment,
+  deleteRunEnvironment,
   duplicateRunEnvironment,
   listRunEnvironments,
   resolveEnvironmentForRunner,
@@ -44,6 +45,26 @@ describe("default run environment", () => {
       ["PRO", true],
       ["UAT", false],
     ]);
+  });
+
+  it("passes to the oldest environment left when the default is deleted", async () => {
+    const { project } = await createProject();
+    const uat = await createRunEnvironment(project.id, env("UAT"));
+    const sit = await createRunEnvironment(project.id, env("SIT"));
+    const pro = await createRunEnvironment(project.id, env("PRO"));
+    const defaultId = async () =>
+      (await prisma.project.findUniqueOrThrow({ where: { id: project.id } })).defaultEnvironmentId;
+
+    // Deleting one that is not the default leaves the default alone.
+    await deleteRunEnvironment(pro.id);
+    expect(await defaultId()).toBe(uat.id);
+
+    await deleteRunEnvironment(uat.id);
+    expect(await defaultId()).toBe(sit.id);
+
+    // The last one gone: nothing left to run on.
+    await deleteRunEnvironment(sit.id);
+    expect(await defaultId()).toBeNull();
   });
 
   it("can only be set to one of the project's own environments", async () => {
