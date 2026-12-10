@@ -37,6 +37,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import { ResetColumnsButton, useColumnLayout, type ColumnDef } from "@/components/shared/column-layout";
 import { EmptyState } from "@/components/shared/empty-state";
 import {
   PlatformBadge,
@@ -79,6 +80,26 @@ type ProjectView = "card" | "list";
  * thousands) and already fully loaded by the server component, so a round trip
  * per keystroke would be wasted work.
  */
+type ProjectColumn = "project" | "progress" | "po" | "modules" | "timeline";
+
+/** The list's columns; the last three show only on wider screens, as before. */
+const PROJECT_COLUMNS: ColumnDef<ProjectColumn>[] = [
+  { key: "project", label: "Project", fill: true },
+  { key: "progress", label: "Progress", width: 240 },
+  { key: "po", label: "Product owner (PO)", width: 180, from: "md" },
+  { key: "modules", label: "Modules", width: 100, from: "lg" },
+  { key: "timeline", label: "Timeline", width: 200, from: "xl" },
+];
+
+/** Shows a column only from its breakpoint up, as the list always has. */
+const FROM_CLASS: Record<ProjectColumn, string | undefined> = {
+  project: undefined,
+  progress: undefined,
+  po: "hidden md:table-cell",
+  modules: "hidden lg:table-cell text-right",
+  timeline: "hidden xl:table-cell",
+};
+
 export function ProjectList({
   projects,
   productOwners,
@@ -121,6 +142,9 @@ export function ProjectList({
     });
   }, [projects, search, statusFilter]);
   const paging = useClientPagination(filtered, `${search}|${statusFilter}`);
+  const layout = useColumnLayout("wtc:projects-layout", PROJECT_COLUMNS, {
+    trailing: canManage ? 48 : undefined,
+  });
 
   async function handleDelete() {
     if (!deleting) return;
@@ -164,6 +188,8 @@ export function ProjectList({
         </div>
 
         <div className="flex-1" />
+
+        {view === "list" && <ResetColumnsButton layout={layout} />}
 
         <span data-tour="projects-view" className="inline-flex">
           <ViewToggle value={view} onChange={setView} />
@@ -297,17 +323,20 @@ export function ProjectList({
         </div>
       ) : (
         <Card data-tour="projects-list" className="overflow-hidden">
-          <Table containerClassName={SCROLL_BOX}>
+          <Table containerClassName={SCROLL_BOX} {...layout.tableProps}>
+            {layout.colgroup}
             <TableHeader className={cn(STICKY_HEADER, "bg-card")}>
-              <TableRow>
-                <TableHead>Project</TableHead>
-                <TableHead className="w-[240px]">Progress</TableHead>
-                <TableHead className="hidden md:table-cell">Product owner (PO)</TableHead>
-                <TableHead className="hidden lg:table-cell text-right">
-                  Modules
-                </TableHead>
-                <TableHead className="hidden xl:table-cell">Timeline</TableHead>
-                {canManage && <TableHead className="w-12" />}
+              <TableRow className={layout.headRowClassName}>
+                {layout.order.map((column) =>
+                  layout.head(
+                    column,
+                    <span className="block truncate">
+                      {PROJECT_COLUMNS.find((c) => c.key === column)!.label}
+                    </span>,
+                    FROM_CLASS[column],
+                  ),
+                )}
+                {canManage && <TableHead />}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -322,53 +351,11 @@ export function ProjectList({
                   className="cursor-pointer"
                   onClick={() => router.push(`/projects/${project.id}`)}
                 >
-                  <TableCell>
-                    <div className="min-w-0 space-y-1">
-                      <Link
-                        href={`/projects/${project.id}`}
-                        className="block truncate font-medium"
-                      >
-                        {project.name}
-                      </Link>
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                        <ProjectStatusBadge status={project.status} />
-                        {project.version && <span>v{project.version}</span>}
-                        <ProjectEnvironment project={project} />
-                        {project.platforms.map((platform) => (
-                          <PlatformBadge key={platform} platform={platform} />
-                        ))}
-                      </div>
-                    </div>
-                  </TableCell>
-
-                  <TableCell>
-                    <div className="space-y-1.5">
-                      <div className="flex items-baseline justify-between gap-2 text-xs">
-                        <span className="text-muted-foreground">
-                          {project.stats.executed} of {project.stats.total}{" "}
-                          executed
-                        </span>
-                        <span className="font-semibold tabular-nums">
-                          {project.stats.executionRate}%
-                        </span>
-                      </div>
-                      <StatusMeter stats={project.stats} />
-                    </div>
-                  </TableCell>
-
-                  <TableCell className="hidden md:table-cell text-sm text-muted-foreground">
-                    {project.productOwner?.name ?? "Unassigned"}
-                  </TableCell>
-
-                  <TableCell className="hidden lg:table-cell text-right text-sm tabular-nums text-muted-foreground">
-                    {project.moduleCount}
-                  </TableCell>
-
-                  <TableCell className="hidden xl:table-cell whitespace-nowrap text-xs text-muted-foreground">
-                    {project.startDate || project.endDate
-                      ? `${formatDate(project.startDate)} – ${formatDate(project.endDate)}`
-                      : "—"}
-                  </TableCell>
+                  {layout.order.map((column) => (
+                    <TableCell key={column} {...layout.cell(column, FROM_CLASS[column])}>
+                      <ProjectCell column={column} project={project} />
+                    </TableCell>
+                  ))}
 
                   {canManage && (
                     <TableCell
@@ -563,4 +550,50 @@ function ProjectActions({
 function ProjectEnvironment({ project }: { project: ProjectWithStats }) {
   const name = project.defaultEnvironment?.name ?? project.environment;
   return name ? <span title="Default run environment">{name}</span> : null;
+}
+
+/** What one column of the project list shows for a project. */
+function ProjectCell({ column, project }: { column: ProjectColumn; project: ProjectWithStats }) {
+  switch (column) {
+    case "project":
+      return (
+        <div className="min-w-0 space-y-1">
+          <Link href={`/projects/${project.id}`} className="block truncate font-medium">
+            {project.name}
+          </Link>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <ProjectStatusBadge status={project.status} />
+            {project.version && <span>v{project.version}</span>}
+            <ProjectEnvironment project={project} />
+            {project.platforms.map((platform) => (
+              <PlatformBadge key={platform} platform={platform} />
+            ))}
+          </div>
+        </div>
+      );
+    case "progress":
+      return (
+        <div className="space-y-1.5">
+          <div className="flex items-baseline justify-between gap-2 text-xs">
+            <span className="text-muted-foreground">
+              {project.stats.executed} of {project.stats.total} executed
+            </span>
+            <span className="font-semibold tabular-nums">{project.stats.executionRate}%</span>
+          </div>
+          <StatusMeter stats={project.stats} />
+        </div>
+      );
+    case "po":
+      return <span className="text-sm text-muted-foreground">{project.productOwner?.name ?? "Unassigned"}</span>;
+    case "modules":
+      return <span className="text-sm tabular-nums text-muted-foreground">{project.moduleCount}</span>;
+    case "timeline":
+      return (
+        <span className="whitespace-nowrap text-xs text-muted-foreground">
+          {project.startDate || project.endDate
+            ? `${formatDate(project.startDate)} – ${formatDate(project.endDate)}`
+            : "—"}
+        </span>
+      );
+  }
 }

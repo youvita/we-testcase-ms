@@ -215,8 +215,10 @@ export function ProjectFormDialog({
   }
 
   function removeDraft(name: string) {
-    setDrafts((list) => list.filter((d) => d.name !== name));
-    if (draftDefault === name) setDraftDefault(null);
+    const left = drafts.filter((d) => d.name !== name);
+    setDrafts(left);
+    // The default goes to the first one left, as deleting a saved one does.
+    if (draftDefault === name) setDraftDefault(left[0]?.name ?? null);
   }
   const memberIds = watch("memberIds") ?? [];
   const platforms = watch("platforms") ?? [];

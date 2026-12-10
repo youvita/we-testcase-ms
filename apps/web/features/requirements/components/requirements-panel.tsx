@@ -57,6 +57,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
+import { ResetColumnsButton, useColumnLayout, type ColumnDef } from "@/components/shared/column-layout";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { PaginationControls } from "@/components/shared/pagination-controls";
 import { EmptyState } from "@/components/shared/empty-state";
@@ -111,6 +112,14 @@ const groupKey = (req: RequirementDto) => `${req.docId}\u0000${req.section ?? ""
 
 /** Past this many, sections start collapsed so the page opens as an overview. */
 const COLLAPSE_FROM = 40;
+
+type RequirementColumn = "code" | "requirement" | "testCases";
+
+const REQUIREMENT_COLUMNS: ColumnDef<RequirementColumn>[] = [
+  { key: "code", label: "Code", width: 120 },
+  { key: "requirement", label: "Requirement", fill: true },
+  { key: "testCases", label: "Test cases", width: 220 },
+];
 
 export function RequirementsPanel({
   projectId,
@@ -411,6 +420,13 @@ export function RequirementsPanel({
     }
   }
 
+  // Code, Requirement and Test cases can be resized and moved; the checkbox,
+  // the arrow and the row menu stay put.
+  const layout = useColumnLayout("wtc:requirements-layout", REQUIREMENT_COLUMNS, {
+    leading: [...(canManage ? [48] : []), grouped ? 56 : 32],
+    trailing: canManage ? 40 : undefined,
+  });
+
   if (requirements.length === 0) {
     return (
       <EmptyState
@@ -494,6 +510,7 @@ export function RequirementsPanel({
               {allCollapsed ? "Expand all" : "Collapse all"}
             </Button>
           )}
+          <ResetColumnsButton layout={layout} />
         </div>
 
         {canManage && (
@@ -544,11 +561,12 @@ export function RequirementsPanel({
       )}
 
       <Card className="overflow-hidden">
-        <Table containerClassName={SCROLL_BOX}>
+        <Table containerClassName={SCROLL_BOX} {...layout.tableProps}>
+          {layout.colgroup}
           <TableHeader className={cn(STICKY_HEADER, "bg-card")}>
-            <TableRow>
+            <TableRow className={layout.headRowClassName}>
               {canManage && (
-                <TableHead className="w-12 pl-4">
+                <TableHead className="pl-4">
                   <Checkbox
                     aria-label="Select all on this page"
                     checked={checkedFor(onPage)}
@@ -556,11 +574,16 @@ export function RequirementsPanel({
                   />
                 </TableHead>
               )}
-              <TableHead className={grouped ? "w-14" : "w-8"} />
-              <TableHead className="w-[120px]">Code</TableHead>
-              <TableHead>Requirement</TableHead>
-              <TableHead className="w-[220px]">Test cases</TableHead>
-              {canManage && <TableHead className="w-10" />}
+              <TableHead />
+              {layout.order.map((column) =>
+                layout.head(
+                  column,
+                  <span className="block truncate">
+                    {REQUIREMENT_COLUMNS.find((c) => c.key === column)!.label}
+                  </span>,
+                ),
+              )}
+              {canManage && <TableHead />}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -711,39 +734,47 @@ export function RequirementsPanel({
                             )}
                           </Button>
                         </TableCell>
-                        <TableCell className="font-mono text-xs">{req.code}</TableCell>
-                        <TableCell>
-                          <div className="flex items-start gap-2">
-                            <span
-                              className={cn(
-                                "font-medium",
-                                req.status === "REMOVED" && "text-muted-foreground line-through",
-                              )}
-                            >
-                              {req.title}
-                            </span>
-                            <ChangeBadge requirement={req} />
-                            {req.status === "ACTIVE" && <VerifiedMark requirement={req} />}
-                            {req.openQuestions && <OpenQuestionCount text={req.openQuestions} />}
-                            <PoQuestionBadge questions={questionsFor(req.id)} />
-                          </div>
-                          <p className="text-xs text-muted-foreground">
-                            {/* Under a section heading, both are already said. */}
-                        {(grouped
-                          ? []
-                          : [
-                              req.section,
-                              docs.length > 1 ? req.docTitle : null,
-                              req.docVersion > 1 ? `v${req.docVersion}` : null,
-                            ])
-                              .filter(Boolean)
-                              .join(" · ")}
-                          </p>
-                          {canManage && <ChangeReview requirement={req} />}
-                        </TableCell>
-                        <TableCell>
-                          <CoverageCell projectId={projectId} requirement={req} />
-                        </TableCell>
+                        {layout.order.map((column) =>
+                          column === "code" ? (
+                            <TableCell key={column} {...layout.cell(column, "font-mono text-xs")}>
+                              {req.code}
+                            </TableCell>
+                          ) : column === "testCases" ? (
+                            <TableCell key={column} {...layout.cell(column)}>
+                              <CoverageCell projectId={projectId} requirement={req} />
+                            </TableCell>
+                          ) : (
+                            <TableCell key={column} {...layout.cell(column)}>
+                              <div className="flex items-start gap-2">
+                                <span
+                                  className={cn(
+                                    "font-medium",
+                                    req.status === "REMOVED" && "text-muted-foreground line-through",
+                                  )}
+                                >
+                                  {req.title}
+                                </span>
+                                <ChangeBadge requirement={req} />
+                                {req.status === "ACTIVE" && <VerifiedMark requirement={req} />}
+                                {req.openQuestions && <OpenQuestionCount text={req.openQuestions} />}
+                                <PoQuestionBadge questions={questionsFor(req.id)} />
+                              </div>
+                              <p className="text-xs text-muted-foreground">
+                                {/* Under a section heading, both are already said. */}
+                            {(grouped
+                              ? []
+                              : [
+                                  req.section,
+                                  docs.length > 1 ? req.docTitle : null,
+                                  req.docVersion > 1 ? `v${req.docVersion}` : null,
+                                ])
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </p>
+                              {canManage && <ChangeReview requirement={req} />}
+                            </TableCell>
+                          ),
+                        )}
                         {canManage && (
                           <TableCell>
                             <DropdownMenu>

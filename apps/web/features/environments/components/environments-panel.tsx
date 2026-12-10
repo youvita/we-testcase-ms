@@ -713,3 +713,71 @@ function VariableField({
     </div>
   );
 }
+
+/**
+ * One environment, opened for editing where it is used: before a run, to
+ * check its base URLs and variables, and after one, when a failure points at
+ * a wrong URL or variable. The list is fetched on opening, so the form starts
+ * from what is saved now.
+ */
+export function EditEnvironmentButton({
+  projectId,
+  environmentId,
+  iconOnly = false,
+}: {
+  projectId: string;
+  environmentId: string;
+  /** A square icon button, to sit beside an environment picker. */
+  iconOnly?: boolean;
+}) {
+  const [environments, setEnvironments] = useState<RunEnvironmentDto[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const editing = environments?.find((env) => env.id === environmentId) ?? null;
+
+  async function open() {
+    setLoading(true);
+    try {
+      const list = await api.get<RunEnvironmentDto[]>(`/api/projects/${projectId}/run-environments`);
+      if (!list.some((env) => env.id === environmentId)) {
+        toast.error("This environment has been deleted.");
+        return;
+      }
+      setEnvironments(list);
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const icon = loading ? <Loader2 className="size-4 animate-spin" /> : <Pencil className="size-4" />;
+
+  return (
+    <>
+      {iconOnly ? (
+        <Button
+          variant="outline"
+          size="icon"
+          className="size-9"
+          disabled={loading}
+          onClick={() => void open()}
+          aria-label="Edit environment"
+          title="Edit environment: base URLs and variables"
+        >
+          {icon}
+        </Button>
+      ) : (
+        <Button size="sm" variant="outline" disabled={loading} onClick={() => void open()}>
+          <span className="mr-2">{icon}</span>
+          Edit environment
+        </Button>
+      )}
+      <EnvironmentDialog
+        projectId={projectId}
+        environment={editing}
+        onClose={() => setEnvironments(null)}
+        otherEnvironments={environments?.filter((env) => env.id !== environmentId)}
+      />
+    </>
+  );
+}

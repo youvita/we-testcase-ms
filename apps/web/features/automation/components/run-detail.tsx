@@ -5,7 +5,7 @@ import { useClientPagination } from "@/hooks/use-client-pagination";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Bug, ChevronDown, ChevronLeft, ChevronRight, Download, Expand, Loader2, Pencil, PlayCircle, Sparkles, Square, XCircle } from "lucide-react";
+import { AlertTriangle, Bug, ChevronDown, ChevronLeft, ChevronRight, Download, Expand, Loader2, PlayCircle, Sparkles, Square, XCircle } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -24,7 +24,7 @@ import { RunStatusBadge, formatDuration, isRunActive } from "./run-status-badge"
 import { RunPrompts } from "./run-prompts";
 import { LiveView } from "./live-view";
 import { QrPreviews } from "./qr-previews";
-import { EnvironmentDialog } from "@/features/environments/components/environments-panel";
+import { EditEnvironmentButton } from "@/features/environments/components/environments-panel";
 import { TriageCard } from "./triage-card";
 import { CodeView } from "@/components/shared/code-view";
 import { errorHeadline, findErrorLine } from "@/utils/error-line";
@@ -193,7 +193,7 @@ export function RunDetail({
             <div className="flex flex-wrap items-center gap-2">
               {!active && run.purpose === "RUN" && <SignOffReportButton runId={run.id} />}
               {canManage && run.environmentId && (
-                <EditRunEnvironmentButton projectId={projectId} environmentId={run.environmentId} />
+                <EditEnvironmentButton projectId={projectId} environmentId={run.environmentId} />
               )}
             </div>
             {canManage && !active && unexplained.length > 0 && (
@@ -597,47 +597,6 @@ function SignOffReportButton({ runId }: { runId: string }) {
       {pending ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Download className="mr-2 size-4" />}
       Download report
     </Button>
-  );
-}
-
-/**
- * The run's environment, opened for editing here: a wrong base URL or
- * variable is often what a failed run shows, and the fix is one form away.
- */
-function EditRunEnvironmentButton({ projectId, environmentId }: { projectId: string; environmentId: string }) {
-  const [environments, setEnvironments] = useState<RunEnvironmentDto[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const editing = environments?.find((env) => env.id === environmentId) ?? null;
-
-  async function open() {
-    setLoading(true);
-    try {
-      const list = await api.get<RunEnvironmentDto[]>(`/api/projects/${projectId}/run-environments`);
-      if (!list.some((env) => env.id === environmentId)) {
-        toast.error("This run's environment has been deleted.");
-        return;
-      }
-      setEnvironments(list);
-    } catch (error) {
-      toast.error(errorMessage(error));
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  return (
-    <>
-      <Button size="sm" variant="outline" disabled={loading} onClick={() => void open()}>
-        {loading ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Pencil className="mr-2 size-4" />}
-        Edit environment
-      </Button>
-      <EnvironmentDialog
-        projectId={projectId}
-        environment={editing}
-        onClose={() => setEnvironments(null)}
-        otherEnvironments={environments?.filter((env) => env.id !== environmentId)}
-      />
-    </>
   );
 }
 
