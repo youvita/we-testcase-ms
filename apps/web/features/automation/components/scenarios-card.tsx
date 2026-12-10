@@ -50,6 +50,7 @@ import {
 } from "@/components/ui/select";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { PlatformBadge } from "@/components/shared/priority-badge";
+import { EditEnvironmentButton } from "@/features/environments/components/environments-panel";
 import { PLATFORM_LABELS } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import {
@@ -622,6 +623,10 @@ function ScenarioEditor({
                 ))}
               </SelectContent>
             </Select>
+          )}
+          {environmentId && (
+            // Check or change its base URLs and variables before running.
+            <EditEnvironmentButton projectId={projectId} environmentId={environmentId} iconOnly />
           )}
           <Button
             disabled={!environmentId || dirty || running || runnable === 0}
