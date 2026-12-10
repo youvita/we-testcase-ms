@@ -16,6 +16,7 @@ import {
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import { ResetColumnsButton, useColumnLayout, type ColumnDef } from "@/components/shared/column-layout";
 import { EmptyState } from "@/components/shared/empty-state";
 import { RoleBadge } from "@/components/shared/priority-badge";
 import { SearchInput } from "@/components/shared/search-input";
@@ -48,6 +49,14 @@ import { formatDate, initials } from "@/utils/format";
 import { ResetPasswordDialog } from "./reset-password-dialog";
 import { UserFormDialog } from "./user-form-dialog";
 
+type UserColumn = "user" | "role" | "status" | "createdAt";
+
+const USER_COLUMNS: ColumnDef<UserColumn>[] = [
+  { key: "user", label: "User", fill: true },
+  { key: "role", label: "Role", width: 140 },
+  { key: "status", label: "Status", width: 120 },
+  { key: "createdAt", label: "Created", width: 140 },
+];
 
 function StatusPill({ isActive }: { isActive: boolean }) {
   return (
@@ -98,6 +107,7 @@ export function UserTable({
     );
   }, [users, search]);
   const paging = useClientPagination(filtered, search);
+  const layout = useColumnLayout("wtc:users-layout", USER_COLUMNS, { trailing: 48 });
 
   async function toggleActive(user: PublicUser) {
     setPendingId(user.id);
@@ -141,12 +151,15 @@ export function UserTable({
 
   return (
     <div data-tour="users-table" className="space-y-4">
-      <SearchInput
-        value={search}
-        onChange={setSearch}
-        placeholder="Search by name, username or email…"
-        className="max-w-sm"
-      />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <SearchInput
+          value={search}
+          onChange={setSearch}
+          placeholder="Search by name, username or email…"
+          className="max-w-sm"
+        />
+        <ResetColumnsButton layout={layout} />
+      </div>
 
       {filtered.length === 0 ? (
         <EmptyState
@@ -156,14 +169,19 @@ export function UserTable({
         />
       ) : (
         <div className="overflow-hidden rounded-lg border bg-background">
-          <Table containerClassName={SCROLL_BOX}>
+          <Table containerClassName={SCROLL_BOX} {...layout.tableProps}>
+            {layout.colgroup}
             <TableHeader className={cn(STICKY_HEADER, "bg-background")}>
-              <TableRow>
-                <TableHead>User</TableHead>
-                <TableHead>Role</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Created</TableHead>
-                <TableHead className="w-12 text-right">
+              <TableRow className={layout.headRowClassName}>
+                {layout.order.map((column) =>
+                  layout.head(
+                    column,
+                    <span className="block truncate">
+                      {USER_COLUMNS.find((c) => c.key === column)!.label}
+                    </span>,
+                  ),
+                )}
+                <TableHead className="text-right">
                   <span className="sr-only">Actions</span>
                 </TableHead>
               </TableRow>
@@ -175,41 +193,37 @@ export function UserTable({
 
                 return (
                   <TableRow key={user.id}>
-                    <TableCell className="py-3">
-                      <div className="flex items-center gap-3">
-                        <Avatar className="size-8">
-                          {user.image && (
-                            <AvatarImage src={user.image} alt="" />
-                          )}
-                          <AvatarFallback className="text-xs">
-                            {initials(user.name)}
-                          </AvatarFallback>
-                        </Avatar>
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-medium">
-                            {user.name}
-                            {isSelf && (
-                              <span className="ml-2 text-xs font-normal text-muted-foreground">
-                                (you)
-                              </span>
-                            )}
-                          </p>
-                          <p className="truncate text-xs text-muted-foreground">
-                            {user.username && <>@{user.username} · </>}
-                            {user.email}
-                          </p>
-                        </div>
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <RoleBadge role={user.role} />
-                    </TableCell>
-                    <TableCell>
-                      <StatusPill isActive={user.isActive} />
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap text-sm text-muted-foreground">
-                      {formatDate(user.createdAt)}
-                    </TableCell>
+                    {layout.order.map((column) => {
+                      switch (column) {
+                        case "user":
+                          return (
+                            <TableCell key={column} {...layout.cell(column, "py-3")}>
+                              <UserCell user={user} isSelf={isSelf} />
+                            </TableCell>
+                          );
+                        case "role":
+                          return (
+                            <TableCell key={column} {...layout.cell(column)}>
+                              <RoleBadge role={user.role} />
+                            </TableCell>
+                          );
+                        case "status":
+                          return (
+                            <TableCell key={column} {...layout.cell(column)}>
+                              <StatusPill isActive={user.isActive} />
+                            </TableCell>
+                          );
+                        case "createdAt":
+                          return (
+                            <TableCell
+                              key={column}
+                              {...layout.cell(column, "whitespace-nowrap text-sm text-muted-foreground")}
+                            >
+                              {formatDate(user.createdAt)}
+                            </TableCell>
+                          );
+                      }
+                    })}
                     <TableCell className="text-right">
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
@@ -344,6 +358,28 @@ export function UserTable({
           onConfirm={() => confirmDelete(deleting)}
         />
       )}
+    </div>
+  );
+}
+
+/** A user's avatar, name and how they sign in. */
+function UserCell({ user, isSelf }: { user: PublicUser; isSelf: boolean }) {
+  return (
+    <div className="flex items-center gap-3">
+      <Avatar className="size-8 shrink-0">
+        {user.image && <AvatarImage src={user.image} alt="" />}
+        <AvatarFallback className="text-xs">{initials(user.name)}</AvatarFallback>
+      </Avatar>
+      <div className="min-w-0">
+        <p className="truncate text-sm font-medium">
+          {user.name}
+          {isSelf && <span className="ml-2 text-xs font-normal text-muted-foreground">(you)</span>}
+        </p>
+        <p className="truncate text-xs text-muted-foreground">
+          {user.username && <>@{user.username} · </>}
+          {user.email}
+        </p>
+      </div>
     </div>
   );
 }

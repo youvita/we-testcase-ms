@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import { ResetColumnsButton, useColumnLayout, type ColumnDef } from "@/components/shared/column-layout";
 import {
   Table,
   TableBody,
@@ -34,6 +35,17 @@ import { NewRunDialog } from "./new-run-dialog";
 import { RunStatusBadge, formatDuration, isRunActive } from "./run-status-badge";
 
 const POLL_MS = 3000;
+
+type RunColumn = "run" | "status" | "results" | "environment" | "startedBy" | "duration";
+
+const RUN_COLUMNS: ColumnDef<RunColumn>[] = [
+  { key: "run", label: "Run", width: 160 },
+  { key: "status", label: "Status", width: 120 },
+  { key: "results", label: "Results", fill: true },
+  { key: "environment", label: "Environment", width: 140 },
+  { key: "startedBy", label: "Started by", width: 200 },
+  { key: "duration", label: "Duration", width: 100 },
+];
 
 /**
  * Runs: start one, and follow the ones going. Environments live on their own
@@ -110,6 +122,8 @@ export function AutomationWorkspace({
   const pickedNumbers = picked.map((run) => `#${run.code ?? run.number}`).join(", ");
   const recorded = picked.filter((run) => run.recordResults).length;
 
+  const layout = useColumnLayout("wtc:runs-layout", RUN_COLUMNS, { leading: canManage ? [40] : [] });
+
   function toggle(runId: string, on: boolean) {
     setSelected((current) => {
       const next = new Set(current);
@@ -157,7 +171,8 @@ export function AutomationWorkspace({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-base font-semibold">Runs</h2>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <ResetColumnsButton layout={layout} />
           <Button
             variant="outline"
             disabled={automatedCount === 0}
@@ -229,11 +244,12 @@ export function AutomationWorkspace({
         <Card data-tour="auto-runs" className="overflow-hidden">
           {/* The runs scroll inside the card, under a header that stays put,
               so the page — buttons, pages — stays where it is. */}
-          <Table containerClassName={SCROLL_BOX}>
+          <Table containerClassName={SCROLL_BOX} {...layout.tableProps}>
+            {layout.colgroup}
             <TableHeader className={cn(STICKY_HEADER, "bg-card")}>
-              <TableRow>
+              <TableRow className={layout.headRowClassName}>
                 {canManage && (
-                  <TableHead className="w-10">
+                  <TableHead>
                     <Checkbox
                       aria-label="Select every run you can delete on this page"
                       disabled={pageDeletable.length === 0}
@@ -244,12 +260,13 @@ export function AutomationWorkspace({
                     />
                   </TableHead>
                 )}
-                <TableHead className="w-20">Run</TableHead>
-                <TableHead className="w-28">Status</TableHead>
-                <TableHead>Results</TableHead>
-                <TableHead>Environment</TableHead>
-                <TableHead>Started by</TableHead>
-                <TableHead className="text-right">Duration</TableHead>
+                {layout.order.map((column) =>
+                  layout.head(
+                    column,
+                    <span className="block truncate">{RUN_COLUMNS.find((c) => c.key === column)!.label}</span>,
+                    column === "duration" ? "text-right" : undefined,
+                  ),
+                )}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -280,60 +297,25 @@ export function AutomationWorkspace({
                       />
                     </TableCell>
                   )}
-                  <TableCell className="font-medium">
-                    <Link
-                      href={`/projects/${projectId}/automation/runs/${run.id}`}
-                      onClick={(e) => e.stopPropagation()}
+                  {layout.order.map((column) => (
+                    <TableCell
+                      key={column}
+                      {...layout.cell(
+                        column,
+                        column === "run"
+                          ? "font-medium"
+                          : column === "duration"
+                            ? "text-right text-sm text-muted-foreground"
+                            : column === "startedBy"
+                              ? "text-sm text-muted-foreground"
+                              : column === "status"
+                                ? undefined
+                                : "text-sm",
+                      )}
                     >
-                      <span className="font-mono">#{run.code ?? run.number}</span>
-                    </Link>
-                    {run.scenarioName && (
-                      <span
-                        className="ml-2 inline-block max-w-40 truncate rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 align-middle text-xs text-primary"
-                        title={`Scenario: ${run.scenarioName}`}
-                      >
-                        {run.scenarioName}
-                      </span>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    <RunStatusBadge status={run.status} />
-                  </TableCell>
-                  <TableCell className="text-sm">
-                    <span className="text-status-passed">
-                      {run.passed} passed
-                    </span>
-                    {run.failed > 0 && (
-                      <span className="text-status-failed">
-                        {" "}
-                        · {run.failed} failed
-                      </span>
-                    )}
-                    {run.errored > 0 && (
-                      <span className="text-status-blocked">
-                        {" "}
-                        · {run.errored} error
-                      </span>
-                    )}
-                    <span className="text-muted-foreground">
-                      {" "}
-                      / {run.total}
-                    </span>
-                  </TableCell>
-                  <TableCell className="text-sm">
-                    {run.environmentName}
-                  </TableCell>
-                  <TableCell className="text-sm text-muted-foreground">
-                    {run.createdBy.name} · {formatRelative(run.createdAt)}
-                  </TableCell>
-                  <TableCell className="text-right text-sm text-muted-foreground">
-                    {run.startedAt && run.finishedAt
-                      ? formatDuration(
-                          new Date(run.finishedAt).getTime() -
-                            new Date(run.startedAt).getTime(),
-                        )
-                      : "—"}
-                  </TableCell>
+                      <RunCell column={column} run={run} projectId={projectId} />
+                    </TableCell>
+                  ))}
                 </TableRow>
               ))}
             </TableBody>
@@ -402,4 +384,53 @@ export function AutomationWorkspace({
       />
     </div>
   );
+}
+
+/** What one column of the runs list shows for a run. */
+function RunCell({ column, run, projectId }: { column: RunColumn; run: TestRunDto; projectId: string }) {
+  switch (column) {
+    case "run":
+      return (
+        <>
+          <Link href={`/projects/${projectId}/automation/runs/${run.id}`} onClick={(e) => e.stopPropagation()}>
+            <span className="font-mono">#{run.code ?? run.number}</span>
+          </Link>
+          {run.scenarioName && (
+            <span
+              className="ml-2 inline-block max-w-40 truncate rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 align-middle text-xs text-primary"
+              title={`Scenario: ${run.scenarioName}`}
+            >
+              {run.scenarioName}
+            </span>
+          )}
+        </>
+      );
+    case "status":
+      return <RunStatusBadge status={run.status} />;
+    case "results":
+      return (
+        <>
+          <span className="text-status-passed">{run.passed} passed</span>
+          {run.failed > 0 && <span className="text-status-failed"> · {run.failed} failed</span>}
+          {run.errored > 0 && <span className="text-status-blocked"> · {run.errored} error</span>}
+          <span className="text-muted-foreground"> / {run.total}</span>
+        </>
+      );
+    case "environment":
+      return <>{run.environmentName}</>;
+    case "startedBy":
+      return (
+        <>
+          {run.createdBy.name} · {formatRelative(run.createdAt)}
+        </>
+      );
+    case "duration":
+      return (
+        <>
+          {run.startedAt && run.finishedAt
+            ? formatDuration(new Date(run.finishedAt).getTime() - new Date(run.startedAt).getTime())
+            : "—"}
+        </>
+      );
+  }
 }

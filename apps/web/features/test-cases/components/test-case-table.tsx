@@ -1,10 +1,6 @@
 "use client";
 
-import {
-  useRef,
-  useState,
-  type DragEvent,
-  type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useState, type KeyboardEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -64,13 +60,8 @@ import { FIX_STATUS_SHORT_LABELS } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { useQueryParams } from "@/hooks/use-query-params";
 import { LIST_QUERY_COOKIE } from "@/features/test-cases/list-query";
-import {
-  OPTIONAL_COLUMNS,
-  clampWidth,
-  useColumnSettings,
-  type MovableColumn,
-  type SizableColumn,
-} from "@/features/test-cases/column-settings";
+import { OPTIONAL_COLUMNS, useColumnSettings } from "@/features/test-cases/column-settings";
+import { useColumnLayout, type ColumnDef } from "@/components/shared/column-layout";
 import { api, errorMessage } from "@/utils/api-client";
 import { formatRelative } from "@/utils/format";
 import { LocalTime } from "@/components/shared/local-time";
@@ -103,26 +94,35 @@ const FIX_STATUS_TEXT: Record<Exclude<FixStatus, "NONE">, string> = {
   NOT_A_BUG: "text-muted-foreground",
 };
 
-const HEADERS: Record<SizableColumn, { label: string; sort?: SortKey }> = {
-  tcId: { label: "TC ID", sort: "tcId" },
-  module: { label: "Module", sort: "module" },
-  title: { label: "Test Case" },
-  testType: { label: "Test Type", sort: "testType" },
-  priority: { label: "Priority", sort: "priority" },
-  platform: { label: "Platform" },
-  status: { label: "Status" },
-  updatedAt: { label: "Last Updated", sort: "updatedAt" },
-  createdBy: { label: "Created By" },
-  createdAt: { label: "Created Date" },
-};
+type DataColumn =
+  | "tcId"
+  | "module"
+  | "title"
+  | "testType"
+  | "priority"
+  | "platform"
+  | "status"
+  | "updatedAt"
+  | "createdBy"
+  | "createdAt";
 
-/** Widths of the columns that are not sized by hand. */
-const CHECKBOX_WIDTH = 48;
-const ACTIONS_WIDTH = 52;
-/** Test Case never gets narrower than this while it fills the leftover room. */
-const TITLE_MIN_WIDTH = 160;
-
-type DropAt = { column: MovableColumn; side: "before" | "after" };
+/** The data columns, in their default order. TC ID stays first: it is what a row is. */
+const DATA_COLUMNS: (ColumnDef<DataColumn> & { sort?: SortKey })[] = [
+  { key: "tcId", label: "TC ID", sort: "tcId", width: 130, minWidth: 80, pinned: true },
+  { key: "module", label: "Module", sort: "module", width: 140 },
+  { key: "title", label: "Test Case", fill: true },
+  { key: "testType", label: "Test Type", sort: "testType", width: 110 },
+  { key: "priority", label: "Priority", sort: "priority", width: 100 },
+  { key: "platform", label: "Platform", width: 100 },
+  { key: "status", label: "Status", width: 210 },
+  { key: "updatedAt", label: "Last Updated", sort: "updatedAt", width: 140 },
+  { key: "createdBy", label: "Created By", width: 140 },
+  { key: "createdAt", label: "Created Date", width: 120 },
+];
+const HEADERS = Object.fromEntries(DATA_COLUMNS.map((c) => [c.key, c])) as Record<
+  DataColumn,
+  (typeof DATA_COLUMNS)[number]
+>;
 
 /**
  * Which rows are ticked, tagged with the row set they were ticked in.
@@ -254,220 +254,42 @@ export function TestCaseTable({
     );
   }
 
-  // ── Column layout: order, widths, dragging ──────────────────────────────
+  // Columns can be resized and moved; the layout is kept in this browser
+  // (the key predates the shared hook, so saved layouts carry over).
+  const layout = useColumnLayout("wtc:test-case-layout", DATA_COLUMNS, {
+    shown: (key) => key === "tcId" || key === "title" || columns.isShown(key),
+    leading: canManage ? [48] : [],
+    trailing: 52,
+  });
 
-  const tableRef = useRef<HTMLTableElement>(null);
-  /** Set while a column edge is dragged, so the header does not start moving too. */
-  const resizingRef = useRef(false);
-  /** The width of the column being resized, shown live and saved on release. */
-  const [liveWidth, setLiveWidth] = useState<{ column: SizableColumn; width: number } | null>(null);
-  const [dragging, setDragging] = useState<MovableColumn | null>(null);
-  const [dropAt, setDropAt] = useState<DropAt | null>(null);
-
-  const widthOf = (column: SizableColumn) =>
-    liveWidth?.column === column ? liveWidth.width : columns.widthOf(column);
-
-  const shownColumns = columns.order.filter(
-    (column) => column === "title" || columns.isShown(column),
-  );
-  const dataColumns: SizableColumn[] = ["tcId", ...shownColumns];
-
-  // One column takes up the room the others leave: Test Case, until someone
-  // sizes it, then the actions column at the far right. The table is never
-  // narrower than its box, and scrolls sideways once the columns are wider.
-  const titleWidth = widthOf("title");
-  const sizedTotal =
-    (canManage ? CHECKBOX_WIDTH : 0) +
-    dataColumns.reduce((sum, column) => sum + (widthOf(column) ?? 0), 0) +
-    (titleWidth === undefined ? ACTIONS_WIDTH : 0);
-  const tableWidth = `max(100%, ${sizedTotal + (titleWidth === undefined ? TITLE_MIN_WIDTH : ACTIONS_WIDTH)}px)`;
-  // Before anyone sizes a column the browser lays the table out, squeezing it
-  // to fit the screen as it always has; the widths are only hints then.
-  const fixedLayout = columns.sized || liveWidth !== null;
-
-  /**
-   * The first time a column is sized, the others keep the widths they have on
-   * screen, so nothing jumps when the table switches to set widths. Test Case
-   * still takes the leftover room.
-   */
-  function keepWidthsOnScreen() {
-    if (columns.sized || !tableRef.current) return;
-    const widths: Partial<Record<SizableColumn, number>> = {};
-    for (const th of tableRef.current.querySelectorAll<HTMLElement>("thead th[data-col]")) {
-      const column = th.dataset.col as SizableColumn;
-      if (column !== "title") widths[column] = th.getBoundingClientRect().width;
-    }
-    columns.setWidths(widths);
-  }
-
-  function startResize(column: SizableColumn, event: ReactPointerEvent<HTMLElement>) {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    event.stopPropagation();
-
-    const handle = event.currentTarget;
-    const startX = event.clientX;
-    const startWidth = handle.closest("th")?.getBoundingClientRect().width ?? 0;
-    let width: number | null = null;
-
-    keepWidthsOnScreen();
-    resizingRef.current = true;
-    handle.setPointerCapture(event.pointerId);
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-
-    const onMove = (move: PointerEvent) => {
-      width = clampWidth(column, startWidth + move.clientX - startX);
-      setLiveWidth({ column, width });
-    };
-    const onEnd = () => {
-      handle.removeEventListener("pointermove", onMove);
-      handle.removeEventListener("pointerup", onEnd);
-      handle.removeEventListener("pointercancel", onEnd);
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-      resizingRef.current = false;
-      if (width !== null) columns.setWidths({ [column]: width });
-      setLiveWidth(null);
-    };
-    handle.addEventListener("pointermove", onMove);
-    handle.addEventListener("pointerup", onEnd);
-    handle.addEventListener("pointercancel", onEnd);
-  }
-
-  /** Double-clicking a column's edge: as wide as its widest cell on one line, as Excel does. */
-  function autoFit(column: SizableColumn) {
-    const table = tableRef.current;
-    const box = table?.parentElement;
-    if (!table || !box) return;
-
-    let widest = 0;
-    for (const cell of table.querySelectorAll<HTMLElement>(`[data-col="${column}"]`)) {
-      // A copy of the cell's content, laid out without a width limit.
-      const probe = document.createElement("div");
-      probe.className = cell.className;
-      probe.style.cssText =
-        "position:absolute;left:0;top:0;visibility:hidden;width:max-content;white-space:nowrap;overflow:visible";
-      for (const child of cell.childNodes) {
-        if (child instanceof HTMLElement && "resizeHandle" in child.dataset) continue;
-        if (child instanceof HTMLElement && "dropMarker" in child.dataset) continue;
-        probe.append(child.cloneNode(true));
-      }
-      box.append(probe);
-      widest = Math.max(widest, probe.getBoundingClientRect().width);
-      probe.remove();
-    }
-    if (widest > 0) {
-      keepWidthsOnScreen();
-      columns.setWidths({ [column]: Math.ceil(widest) + 2 });
-    }
-  }
-
-  /** Lets a header be dragged onto another one to move its column there. */
-  function dragProps(column: MovableColumn) {
-    return {
-      draggable: true,
-      onDragStart: (event: DragEvent<HTMLElement>) => {
-        if (resizingRef.current) {
-          event.preventDefault();
-          return;
-        }
-        event.dataTransfer.effectAllowed = "move";
-        // Firefox starts no drag without data.
-        event.dataTransfer.setData("text/plain", HEADERS[column].label);
-        setDragging(column);
-      },
-      onDragOver: (event: DragEvent<HTMLElement>) => {
-        if (!dragging) return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = "move";
-        const rect = event.currentTarget.getBoundingClientRect();
-        const side = event.clientX < rect.left + rect.width / 2 ? "before" : "after";
-        if (dropAt?.column !== column || dropAt.side !== side) setDropAt({ column, side });
-      },
-      onDragLeave: (event: DragEvent<HTMLElement>) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropAt(null);
-      },
-      onDrop: (event: DragEvent<HTMLElement>) => {
-        event.preventDefault();
-        if (dragging && dropAt) columns.move(dragging, dropAt.column, dropAt.side);
-        setDragging(null);
-        setDropAt(null);
-      },
-      onDragEnd: () => {
-        setDragging(null);
-        setDropAt(null);
-      },
-    };
-  }
-
-  function headerCell(column: SizableColumn) {
+  function headerCell(column: DataColumn) {
     const { label, sort: sortKey } = HEADERS[column];
-    const movable = column !== "tcId";
-    const marker =
-      movable && dragging && dragging !== column && dropAt?.column === column ? dropAt.side : null;
-
-    return (
-      <TableHead
-        key={column}
-        data-col={column}
-        className={cn(
-          "relative overflow-hidden",
-          movable && "cursor-grab active:cursor-grabbing",
-          dragging === column && "opacity-50",
-        )}
-        {...(movable ? dragProps(column) : {})}
-      >
-        {sortKey ? (
-          // Not a <button>: Firefox will not start a drag from one.
-          <span
-            role="button"
-            tabIndex={0}
-            onClick={() => toggleSort(sortKey)}
-            onKeyDown={(event: KeyboardEvent) => {
-              if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                toggleSort(sortKey);
-              }
-            }}
-            className="inline-flex max-w-full cursor-pointer items-center rounded-sm font-medium hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <span className="truncate">{label}</span>
-            <SortIcon column={sortKey} />
-          </span>
-        ) : (
-          <span className="block truncate">{label}</span>
-        )}
-
-        {marker && (
-          <span
-            data-drop-marker
-            aria-hidden
-            className={cn(
-              "pointer-events-none absolute inset-y-1 w-0.5 rounded-full bg-primary",
-              marker === "before" ? "left-0" : "right-0",
-            )}
-          />
-        )}
-
+    return layout.head(
+      column,
+      sortKey ? (
+        // Not a <button>: Firefox will not start a drag from one.
         <span
-          data-resize-handle
-          aria-hidden
-          title="Drag to resize · double-click to fit"
-          onPointerDown={(event) => startResize(column, event)}
-          onDoubleClick={() => autoFit(column)}
-          className={cn(
-            "absolute inset-y-0 right-0 z-10 flex w-2 cursor-col-resize touch-none justify-end",
-            "after:my-2 after:block after:w-px after:bg-border after:opacity-0 after:transition-opacity group-hover/head:after:opacity-100",
-            "hover:after:w-0.5 hover:after:bg-primary hover:after:opacity-100",
-            liveWidth?.column === column && "after:w-0.5 after:bg-primary after:opacity-100",
-          )}
-        />
-      </TableHead>
+          role="button"
+          tabIndex={0}
+          onClick={() => toggleSort(sortKey)}
+          onKeyDown={(event: KeyboardEvent) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              toggleSort(sortKey);
+            }
+          }}
+          className="inline-flex max-w-full cursor-pointer items-center rounded-sm font-medium hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span className="truncate">{label}</span>
+          <SortIcon column={sortKey} />
+        </span>
+      ) : (
+        <span className="block truncate">{label}</span>
+      ),
     );
   }
 
-  function bodyCell(column: MovableColumn, testCase: TestCaseListItem) {
+  function bodyCell(column: Exclude<DataColumn, "tcId">, testCase: TestCaseListItem) {
     let className: string | undefined;
     let content: ReactNode;
 
@@ -520,7 +342,7 @@ export function TestCaseTable({
     }
 
     return (
-      <TableCell key={column} data-col={column} className={cn("overflow-hidden", className)}>
+      <TableCell key={column} {...layout.cell(column, className)}>
         {content}
       </TableCell>
     );
@@ -654,21 +476,10 @@ export function TestCaseTable({
       )}
 
       <div className="rounded-lg border bg-background">
-        <Table
-          ref={tableRef}
-          containerClassName={SCROLL_BOX}
-          className={fixedLayout ? "table-fixed" : undefined}
-          style={fixedLayout ? { width: tableWidth } : undefined}
-        >
-          <colgroup>
-            {canManage && <col style={{ width: CHECKBOX_WIDTH }} />}
-            {dataColumns.map((column) => (
-              <col key={column} style={{ width: widthOf(column) }} />
-            ))}
-            <col style={{ width: titleWidth === undefined ? ACTIONS_WIDTH : undefined }} />
-          </colgroup>
+        <Table containerClassName={SCROLL_BOX} {...layout.tableProps}>
+          {layout.colgroup}
           <TableHeader className={cn(STICKY_HEADER, "bg-background")}>
-            <TableRow className="group/head">
+            <TableRow className={layout.headRowClassName}>
               {canManage && (
                 <TableHead className="pl-4">
                   <Checkbox
@@ -691,7 +502,7 @@ export function TestCaseTable({
                 </TableHead>
               )}
 
-              {dataColumns.map(headerCell)}
+              {layout.order.map(headerCell)}
 
               <TableHead className="text-right">
                 {/* Above the rows' own menus: which columns the list shows. */}
@@ -705,7 +516,7 @@ export function TestCaseTable({
                       title="Choose columns"
                     >
                       <Settings2 className="size-4" />
-                      {columns.customized && (
+                      {(columns.hiddenCount > 0 || layout.customized) && (
                         <span className="absolute right-1 top-1 size-1.5 rounded-full bg-primary" aria-hidden />
                       )}
                     </Button>
@@ -733,7 +544,13 @@ export function TestCaseTable({
                     <DropdownMenuItem disabled={columns.hiddenCount === 0} onSelect={columns.showAll}>
                       Show all columns
                     </DropdownMenuItem>
-                    <DropdownMenuItem disabled={!columns.customized} onSelect={columns.reset}>
+                    <DropdownMenuItem
+                      disabled={columns.hiddenCount === 0 && !layout.customized}
+                      onSelect={() => {
+                        columns.showAll();
+                        layout.reset();
+                      }}
+                    >
                       Reset columns
                     </DropdownMenuItem>
                     <p className="px-2 pb-1.5 pt-1 text-xs text-muted-foreground">
@@ -771,7 +588,7 @@ export function TestCaseTable({
                   </TableCell>
                 )}
 
-                <TableCell data-col="tcId" className="overflow-hidden font-mono text-xs">
+                <TableCell {...layout.cell("tcId", "font-mono text-xs")}>
                   <Link
                     href={`/projects/${projectId}/test-cases/${testCase.id}`}
                     className="inline-flex items-center gap-1.5"
@@ -794,7 +611,7 @@ export function TestCaseTable({
                   </Link>
                 </TableCell>
 
-                {shownColumns.map((column) => bodyCell(column, testCase))}
+                {layout.order.map((column) => column !== "tcId" && bodyCell(column, testCase))}
 
                 <TableCell className="text-right" onClick={(event) => event.stopPropagation()}>
                   <DropdownMenu>
