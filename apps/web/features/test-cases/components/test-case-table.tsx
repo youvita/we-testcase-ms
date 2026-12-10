@@ -1,6 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import {
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -60,7 +64,13 @@ import { FIX_STATUS_SHORT_LABELS } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { useQueryParams } from "@/hooks/use-query-params";
 import { LIST_QUERY_COOKIE } from "@/features/test-cases/list-query";
-import { OPTIONAL_COLUMNS, useColumnSettings } from "@/features/test-cases/column-settings";
+import {
+  OPTIONAL_COLUMNS,
+  clampWidth,
+  useColumnSettings,
+  type MovableColumn,
+  type SizableColumn,
+} from "@/features/test-cases/column-settings";
 import { api, errorMessage } from "@/utils/api-client";
 import { formatRelative } from "@/utils/format";
 import { LocalTime } from "@/components/shared/local-time";
@@ -93,10 +103,26 @@ const FIX_STATUS_TEXT: Record<Exclude<FixStatus, "NONE">, string> = {
   NOT_A_BUG: "text-muted-foreground",
 };
 
-const COLUMNS: { key: "tcId" | "module"; label: string; className?: string }[] = [
-  { key: "tcId", label: "TC ID", className: "w-[130px]" },
-  { key: "module", label: "Module", className: "w-[140px]" },
-];
+const HEADERS: Record<SizableColumn, { label: string; sort?: SortKey }> = {
+  tcId: { label: "TC ID", sort: "tcId" },
+  module: { label: "Module", sort: "module" },
+  title: { label: "Test Case" },
+  testType: { label: "Test Type", sort: "testType" },
+  priority: { label: "Priority", sort: "priority" },
+  platform: { label: "Platform" },
+  status: { label: "Status" },
+  updatedAt: { label: "Last Updated", sort: "updatedAt" },
+  createdBy: { label: "Created By" },
+  createdAt: { label: "Created Date" },
+};
+
+/** Widths of the columns that are not sized by hand. */
+const CHECKBOX_WIDTH = 48;
+const ACTIONS_WIDTH = 52;
+/** Test Case never gets narrower than this while it fills the leftover room. */
+const TITLE_MIN_WIDTH = 160;
+
+type DropAt = { column: MovableColumn; side: "before" | "after" };
 
 /**
  * Which rows are ticked, tagged with the row set they were ticked in.
@@ -228,6 +254,278 @@ export function TestCaseTable({
     );
   }
 
+  // ── Column layout: order, widths, dragging ──────────────────────────────
+
+  const tableRef = useRef<HTMLTableElement>(null);
+  /** Set while a column edge is dragged, so the header does not start moving too. */
+  const resizingRef = useRef(false);
+  /** The width of the column being resized, shown live and saved on release. */
+  const [liveWidth, setLiveWidth] = useState<{ column: SizableColumn; width: number } | null>(null);
+  const [dragging, setDragging] = useState<MovableColumn | null>(null);
+  const [dropAt, setDropAt] = useState<DropAt | null>(null);
+
+  const widthOf = (column: SizableColumn) =>
+    liveWidth?.column === column ? liveWidth.width : columns.widthOf(column);
+
+  const shownColumns = columns.order.filter(
+    (column) => column === "title" || columns.isShown(column),
+  );
+  const dataColumns: SizableColumn[] = ["tcId", ...shownColumns];
+
+  // One column takes up the room the others leave: Test Case, until someone
+  // sizes it, then the actions column at the far right. The table is never
+  // narrower than its box, and scrolls sideways once the columns are wider.
+  const titleWidth = widthOf("title");
+  const sizedTotal =
+    (canManage ? CHECKBOX_WIDTH : 0) +
+    dataColumns.reduce((sum, column) => sum + (widthOf(column) ?? 0), 0) +
+    (titleWidth === undefined ? ACTIONS_WIDTH : 0);
+  const tableWidth = `max(100%, ${sizedTotal + (titleWidth === undefined ? TITLE_MIN_WIDTH : ACTIONS_WIDTH)}px)`;
+  // Before anyone sizes a column the browser lays the table out, squeezing it
+  // to fit the screen as it always has; the widths are only hints then.
+  const fixedLayout = columns.sized || liveWidth !== null;
+
+  /**
+   * The first time a column is sized, the others keep the widths they have on
+   * screen, so nothing jumps when the table switches to set widths. Test Case
+   * still takes the leftover room.
+   */
+  function keepWidthsOnScreen() {
+    if (columns.sized || !tableRef.current) return;
+    const widths: Partial<Record<SizableColumn, number>> = {};
+    for (const th of tableRef.current.querySelectorAll<HTMLElement>("thead th[data-col]")) {
+      const column = th.dataset.col as SizableColumn;
+      if (column !== "title") widths[column] = th.getBoundingClientRect().width;
+    }
+    columns.setWidths(widths);
+  }
+
+  function startResize(column: SizableColumn, event: ReactPointerEvent<HTMLElement>) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+
+    const handle = event.currentTarget;
+    const startX = event.clientX;
+    const startWidth = handle.closest("th")?.getBoundingClientRect().width ?? 0;
+    let width: number | null = null;
+
+    keepWidthsOnScreen();
+    resizingRef.current = true;
+    handle.setPointerCapture(event.pointerId);
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+
+    const onMove = (move: PointerEvent) => {
+      width = clampWidth(column, startWidth + move.clientX - startX);
+      setLiveWidth({ column, width });
+    };
+    const onEnd = () => {
+      handle.removeEventListener("pointermove", onMove);
+      handle.removeEventListener("pointerup", onEnd);
+      handle.removeEventListener("pointercancel", onEnd);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      resizingRef.current = false;
+      if (width !== null) columns.setWidths({ [column]: width });
+      setLiveWidth(null);
+    };
+    handle.addEventListener("pointermove", onMove);
+    handle.addEventListener("pointerup", onEnd);
+    handle.addEventListener("pointercancel", onEnd);
+  }
+
+  /** Double-clicking a column's edge: as wide as its widest cell on one line, as Excel does. */
+  function autoFit(column: SizableColumn) {
+    const table = tableRef.current;
+    const box = table?.parentElement;
+    if (!table || !box) return;
+
+    let widest = 0;
+    for (const cell of table.querySelectorAll<HTMLElement>(`[data-col="${column}"]`)) {
+      // A copy of the cell's content, laid out without a width limit.
+      const probe = document.createElement("div");
+      probe.className = cell.className;
+      probe.style.cssText =
+        "position:absolute;left:0;top:0;visibility:hidden;width:max-content;white-space:nowrap;overflow:visible";
+      for (const child of cell.childNodes) {
+        if (child instanceof HTMLElement && "resizeHandle" in child.dataset) continue;
+        if (child instanceof HTMLElement && "dropMarker" in child.dataset) continue;
+        probe.append(child.cloneNode(true));
+      }
+      box.append(probe);
+      widest = Math.max(widest, probe.getBoundingClientRect().width);
+      probe.remove();
+    }
+    if (widest > 0) {
+      keepWidthsOnScreen();
+      columns.setWidths({ [column]: Math.ceil(widest) + 2 });
+    }
+  }
+
+  /** Lets a header be dragged onto another one to move its column there. */
+  function dragProps(column: MovableColumn) {
+    return {
+      draggable: true,
+      onDragStart: (event: DragEvent<HTMLElement>) => {
+        if (resizingRef.current) {
+          event.preventDefault();
+          return;
+        }
+        event.dataTransfer.effectAllowed = "move";
+        // Firefox starts no drag without data.
+        event.dataTransfer.setData("text/plain", HEADERS[column].label);
+        setDragging(column);
+      },
+      onDragOver: (event: DragEvent<HTMLElement>) => {
+        if (!dragging) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        const rect = event.currentTarget.getBoundingClientRect();
+        const side = event.clientX < rect.left + rect.width / 2 ? "before" : "after";
+        if (dropAt?.column !== column || dropAt.side !== side) setDropAt({ column, side });
+      },
+      onDragLeave: (event: DragEvent<HTMLElement>) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropAt(null);
+      },
+      onDrop: (event: DragEvent<HTMLElement>) => {
+        event.preventDefault();
+        if (dragging && dropAt) columns.move(dragging, dropAt.column, dropAt.side);
+        setDragging(null);
+        setDropAt(null);
+      },
+      onDragEnd: () => {
+        setDragging(null);
+        setDropAt(null);
+      },
+    };
+  }
+
+  function headerCell(column: SizableColumn) {
+    const { label, sort: sortKey } = HEADERS[column];
+    const movable = column !== "tcId";
+    const marker =
+      movable && dragging && dragging !== column && dropAt?.column === column ? dropAt.side : null;
+
+    return (
+      <TableHead
+        key={column}
+        data-col={column}
+        className={cn(
+          "relative overflow-hidden",
+          movable && "cursor-grab active:cursor-grabbing",
+          dragging === column && "opacity-50",
+        )}
+        {...(movable ? dragProps(column) : {})}
+      >
+        {sortKey ? (
+          // Not a <button>: Firefox will not start a drag from one.
+          <span
+            role="button"
+            tabIndex={0}
+            onClick={() => toggleSort(sortKey)}
+            onKeyDown={(event: KeyboardEvent) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                toggleSort(sortKey);
+              }
+            }}
+            className="inline-flex max-w-full cursor-pointer items-center rounded-sm font-medium hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span className="truncate">{label}</span>
+            <SortIcon column={sortKey} />
+          </span>
+        ) : (
+          <span className="block truncate">{label}</span>
+        )}
+
+        {marker && (
+          <span
+            data-drop-marker
+            aria-hidden
+            className={cn(
+              "pointer-events-none absolute inset-y-1 w-0.5 rounded-full bg-primary",
+              marker === "before" ? "left-0" : "right-0",
+            )}
+          />
+        )}
+
+        <span
+          data-resize-handle
+          aria-hidden
+          title="Drag to resize · double-click to fit"
+          onPointerDown={(event) => startResize(column, event)}
+          onDoubleClick={() => autoFit(column)}
+          className={cn(
+            "absolute inset-y-0 right-0 z-10 flex w-2 cursor-col-resize touch-none justify-end",
+            "after:my-2 after:block after:w-px after:bg-border after:opacity-0 after:transition-opacity group-hover/head:after:opacity-100",
+            "hover:after:w-0.5 hover:after:bg-primary hover:after:opacity-100",
+            liveWidth?.column === column && "after:w-0.5 after:bg-primary after:opacity-100",
+          )}
+        />
+      </TableHead>
+    );
+  }
+
+  function bodyCell(column: MovableColumn, testCase: TestCaseListItem) {
+    let className: string | undefined;
+    let content: ReactNode;
+
+    switch (column) {
+      case "module":
+        className = "text-sm text-muted-foreground";
+        content = (
+          <>
+            {testCase.module.name}
+            {testCase.subModule && (
+              <span className="block text-xs text-foreground/80">› {testCase.subModule}</span>
+            )}
+          </>
+        );
+        break;
+      case "title":
+        content = (
+          <>
+            <Link href={`/projects/${projectId}/test-cases/${testCase.id}`} className="font-medium">
+              {testCase.title}
+            </Link>
+            <CaseMarkers testCase={testCase} />
+          </>
+        );
+        break;
+      case "testType":
+        content = <TestTypeBadge testType={testCase.testType} />;
+        break;
+      case "priority":
+        content = <PriorityBadge priority={testCase.priority} />;
+        break;
+      case "platform":
+        content = <PlatformBadge platform={testCase.platform} site={testCase.site} />;
+        break;
+      case "status":
+        content = <CaseStatus testCase={testCase} />;
+        break;
+      case "updatedAt":
+        className = "whitespace-nowrap text-xs text-muted-foreground";
+        content = formatRelative(testCase.lastExecutedAt ?? testCase.updatedAt);
+        break;
+      case "createdBy":
+        className = "text-sm text-muted-foreground";
+        content = testCase.createdBy?.name ?? "—";
+        break;
+      case "createdAt":
+        className = "whitespace-nowrap text-xs text-muted-foreground";
+        content = <LocalTime value={testCase.createdAt} dateOnly />;
+        break;
+    }
+
+    return (
+      <TableCell key={column} data-col={column} className={cn("overflow-hidden", className)}>
+        {content}
+      </TableCell>
+    );
+  }
+
   /** Undo a delete: bring the cases straight back from the Trash. */
   async function restore(ids: string[]) {
     try {
@@ -356,11 +654,23 @@ export function TestCaseTable({
       )}
 
       <div className="rounded-lg border bg-background">
-        <Table containerClassName={SCROLL_BOX}>
+        <Table
+          ref={tableRef}
+          containerClassName={SCROLL_BOX}
+          className={fixedLayout ? "table-fixed" : undefined}
+          style={fixedLayout ? { width: tableWidth } : undefined}
+        >
+          <colgroup>
+            {canManage && <col style={{ width: CHECKBOX_WIDTH }} />}
+            {dataColumns.map((column) => (
+              <col key={column} style={{ width: widthOf(column) }} />
+            ))}
+            <col style={{ width: titleWidth === undefined ? ACTIONS_WIDTH : undefined }} />
+          </colgroup>
           <TableHeader className={cn(STICKY_HEADER, "bg-background")}>
-            <TableRow>
+            <TableRow className="group/head">
               {canManage && (
-                <TableHead className="w-12 pl-4">
+                <TableHead className="pl-4">
                   <Checkbox
                     checked={
                       allSelected
@@ -381,69 +691,9 @@ export function TestCaseTable({
                 </TableHead>
               )}
 
-              {COLUMNS.filter((column) => column.key !== "module" || columns.isShown("module")).map((column) => (
-                <TableHead key={column.key} className={column.className}>
-                  <button
-                    type="button"
-                    onClick={() => toggleSort(column.key)}
-                    className="inline-flex items-center font-medium hover:text-foreground"
-                  >
-                    {column.label}
-                    <SortIcon column={column.key} />
-                  </button>
-                </TableHead>
-              ))}
+              {dataColumns.map(headerCell)}
 
-              <TableHead>Test Case</TableHead>
-
-              {columns.isShown("testType") && (
-                <TableHead className="w-[110px]">
-                  <button
-                    type="button"
-                    onClick={() => toggleSort("testType")}
-                    className="inline-flex items-center font-medium hover:text-foreground"
-                  >
-                    Test Type
-                    <SortIcon column="testType" />
-                  </button>
-                </TableHead>
-              )}
-
-              {columns.isShown("priority") && (
-                <TableHead className="w-[100px]">
-                  <button
-                    type="button"
-                    onClick={() => toggleSort("priority")}
-                    className="inline-flex items-center font-medium hover:text-foreground"
-                  >
-                    Priority
-                    <SortIcon column="priority" />
-                  </button>
-                </TableHead>
-              )}
-
-              {columns.isShown("platform") && <TableHead className="w-[100px]">Platform</TableHead>}
-
-              {columns.isShown("status") && <TableHead className="w-[210px]">Status</TableHead>}
-
-              {columns.isShown("updatedAt") && (
-                <TableHead className="w-[140px]">
-                  <button
-                    type="button"
-                    onClick={() => toggleSort("updatedAt")}
-                    className="inline-flex items-center font-medium hover:text-foreground"
-                  >
-                    Last Updated
-                    <SortIcon column="updatedAt" />
-                  </button>
-                </TableHead>
-              )}
-
-              {columns.isShown("createdBy") && <TableHead className="w-[140px]">Created By</TableHead>}
-
-              {columns.isShown("createdAt") && <TableHead className="w-[120px]">Created Date</TableHead>}
-
-              <TableHead className="w-[52px]">
+              <TableHead className="text-right">
                 {/* Above the rows' own menus: which columns the list shows. */}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
@@ -455,7 +705,7 @@ export function TestCaseTable({
                       title="Choose columns"
                     >
                       <Settings2 className="size-4" />
-                      {columns.hiddenCount > 0 && (
+                      {columns.customized && (
                         <span className="absolute right-1 top-1 size-1.5 rounded-full bg-primary" aria-hidden />
                       )}
                     </Button>
@@ -480,9 +730,15 @@ export function TestCaseTable({
                       </DropdownMenuCheckboxItem>
                     ))}
                     <DropdownMenuSeparator />
-                    <DropdownMenuItem disabled={columns.hiddenCount === 0} onSelect={columns.reset}>
+                    <DropdownMenuItem disabled={columns.hiddenCount === 0} onSelect={columns.showAll}>
                       Show all columns
                     </DropdownMenuItem>
+                    <DropdownMenuItem disabled={!columns.customized} onSelect={columns.reset}>
+                      Reset columns
+                    </DropdownMenuItem>
+                    <p className="px-2 pb-1.5 pt-1 text-xs text-muted-foreground">
+                      Drag a header to move it, or its edge to resize. Double-click the edge to fit.
+                    </p>
                   </DropdownMenuContent>
                 </DropdownMenu>
               </TableHead>
@@ -515,7 +771,7 @@ export function TestCaseTable({
                   </TableCell>
                 )}
 
-                <TableCell className="font-mono text-xs">
+                <TableCell data-col="tcId" className="overflow-hidden font-mono text-xs">
                   <Link
                     href={`/projects/${projectId}/test-cases/${testCase.id}`}
                     className="inline-flex items-center gap-1.5"
@@ -538,105 +794,9 @@ export function TestCaseTable({
                   </Link>
                 </TableCell>
 
-                {columns.isShown("module") && (
-                  <TableCell className="text-sm text-muted-foreground">
-                    {testCase.module.name}
-                    {testCase.subModule && (
-                      <span className="block text-xs text-foreground/80">› {testCase.subModule}</span>
-                    )}
-                  </TableCell>
-                )}
+                {shownColumns.map((column) => bodyCell(column, testCase))}
 
-                <TableCell>
-                  <Link
-                    href={`/projects/${projectId}/test-cases/${testCase.id}`}
-                    className="font-medium"
-                  >
-                    {testCase.title}
-                  </Link>
-                  <CaseMarkers testCase={testCase} />
-                </TableCell>
-
-                {columns.isShown("testType") && (
-                  <TableCell>
-                    <TestTypeBadge testType={testCase.testType} />
-                  </TableCell>
-                )}
-
-                {columns.isShown("priority") && (
-                  <TableCell>
-                    <PriorityBadge priority={testCase.priority} />
-                  </TableCell>
-                )}
-
-                {columns.isShown("platform") && (
-                  <TableCell>
-                    <PlatformBadge platform={testCase.platform} site={testCase.site} />
-                  </TableCell>
-                )}
-
-                {columns.isShown("status") && (
-                <TableCell>
-                  {/* The result, then where the fix has got to. Two facts from
-                      two people, so they are separated rather than merged into
-                      one pill. */}
-                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-                    <StatusBadge status={testCase.status} />
-                    {/* The result above is the client's, from their UAT checklist. */}
-                    {testCase.clientResult && (
-                      <span
-                        className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-muted-foreground"
-                        title={[
-                          `${testCase.clientResult.tester} (client)`,
-                          testCase.clientResult.testedOn && `tested ${testCase.clientResult.testedOn}`,
-                          testCase.clientResult.remarks,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      >
-                        <span aria-hidden>•</span>
-                        <UserCheck className="size-3.5" aria-hidden />
-                        Client
-                      </span>
-                    )}
-                    {testCase.fixStatus !== "NONE" && (
-                      <>
-                        <span className="text-muted-foreground" aria-hidden>
-                          •
-                        </span>
-                        <span
-                          className={cn(
-                            "whitespace-nowrap text-xs font-medium",
-                            FIX_STATUS_TEXT[testCase.fixStatus],
-                          )}
-                        >
-                          {FIX_STATUS_SHORT_LABELS[testCase.fixStatus]}
-                        </span>
-                      </>
-                    )}
-                  </div>
-                </TableCell>
-                )}
-
-                {columns.isShown("updatedAt") && (
-                  <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                    {formatRelative(testCase.lastExecutedAt ?? testCase.updatedAt)}
-                  </TableCell>
-                )}
-
-                {columns.isShown("createdBy") && (
-                  <TableCell className="text-sm text-muted-foreground">
-                    {testCase.createdBy?.name ?? "—"}
-                  </TableCell>
-                )}
-
-                {columns.isShown("createdAt") && (
-                  <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                    <LocalTime value={testCase.createdAt} dateOnly />
-                  </TableCell>
-                )}
-
-                <TableCell onClick={(event) => event.stopPropagation()}>
+                <TableCell className="text-right" onClick={(event) => event.stopPropagation()}>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button
@@ -855,5 +1015,44 @@ function CaseMarkers({ testCase }: { testCase: TestCaseListItem }) {
         </span>
       )}
     </span>
+  );
+}
+
+/** The result, then where the fix has got to. */
+function CaseStatus({ testCase }: { testCase: TestCaseListItem }) {
+  return (
+    // Two facts from two people, so they are separated rather than merged into one pill.
+    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+      <StatusBadge status={testCase.status} />
+      {/* The result above is the client's, from their UAT checklist. */}
+      {testCase.clientResult && (
+        <span
+          className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-muted-foreground"
+          title={[
+            `${testCase.clientResult.tester} (client)`,
+            testCase.clientResult.testedOn && `tested ${testCase.clientResult.testedOn}`,
+            testCase.clientResult.remarks,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        >
+          <span aria-hidden>•</span>
+          <UserCheck className="size-3.5" aria-hidden />
+          Client
+        </span>
+      )}
+      {testCase.fixStatus !== "NONE" && (
+        <>
+          <span className="text-muted-foreground" aria-hidden>
+            •
+          </span>
+          <span
+            className={cn("whitespace-nowrap text-xs font-medium", FIX_STATUS_TEXT[testCase.fixStatus])}
+          >
+            {FIX_STATUS_SHORT_LABELS[testCase.fixStatus]}
+          </span>
+        </>
+      )}
+    </div>
   );
 }
