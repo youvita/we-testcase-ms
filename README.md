@@ -245,33 +245,79 @@ and blocked case with expected vs actual result and the QA comment.
 
 Project → **Requirements** (`/projects/:id/requirements`).
 
-1. **Documents** — upload a PRD/FRD (PDF, Word `.docx`, Markdown, text, HTML) or
-   paste it. Only the extracted text is kept. Scanned PDFs have no text and need
-   OCR first.
-2. **Requirements** — Claude reads the document into requirements: code, title,
-   description, acceptance criteria and the *open questions* a tester would need
-   answered. Long documents are read in parts.
-   **Upload new version** (document menu) replaces the text, keeps the old one,
-   and reads it against the requirements found before: Claude is shown them so
-   the same requirement keeps its code, and one that still gets a new code is
-   matched by its text. Each requirement is marked **New in v3**, **Changed in
-   v3** (with a before/after diff) or **Not found in v3**; a likely rename asks
-   QA to confirm. Nothing is deleted — QA confirms a requirement *removed* or
-   keeps it, and links to test cases stay on the requirement throughout.
-   When a requirement's text changes (a new version, a hand edit or a merge),
-   the test cases that verify it are marked **Requirement changed** — on the
-   list, with a filter, and on the case with what changed. Editing the case or
-   *Still correct* clears it.
-3. **Draft test cases** — select requirements, pick platform and depth, and
-   Claude writes black-box cases (preconditions, steps with test data, expected
-   result, type, priority, module).
-4. **Review drafts** — each draft says where it came from (a document, or the
-   pages explored), and the *AI runs* filter lists the runs newest first, so
-   what was just generated is one pick away. Edit, accept or reject, one by
-   one or in bulk. Accepting
-   creates the test case (and its module if new) with a TC ID derived from the
-   requirement, e.g. `TC-FR-012-01`, linked for traceability. Nothing the AI
-   writes becomes a test case without this step.
+The page has three steps.
+
+1. **Documents** — upload the PRD, FRD and any API spec (PDF, Word `.docx`,
+   Markdown, text, HTML, Excel, Swagger / OpenAPI or a Postman collection), one
+   file or several at once, or paste the text. Only the extracted text is kept;
+   scanned PDFs need OCR first. The same text twice is refused. What happens next
+   depends on the type:
+   - **FRD** — the [IA](#the-ia) is generated from it straight away (with the
+     PRDs as background) and waits for review. An FRD that should not go into
+     the IA can be read directly instead (its ⋯ menu).
+   - **PRD** — product background for the AI; it is not read into requirements.
+   - **API spec, other specs** — read straight into requirements, one per
+     endpoint or section.
+2. **Requirements** — one list to work from: the IA's features and
+   sub-features (grouped by module) and the requirements read directly. Each has
+   a code, title, description, acceptance criteria and the *open questions* a
+   tester would need answered. The PO verifies them; select some, pick platform
+   and depth, and Claude drafts black-box cases (preconditions, steps with test
+   data, expected result, type, priority, module).
+3. **Test case drafts** — each draft says where it came from, and the *AI
+   runs* filter lists the runs newest first. Edit, accept or reject, one by one
+   or in bulk. Accepting creates the test case (and its module if new) with a TC
+   ID from its requirement, e.g. `TC-1.2-01` or `TC-FR-012-01` (the module's
+   prefix box sets another), linked for traceability. Nothing the AI writes
+   becomes a test case without this step.
+
+A document read directly takes a new version with **Upload new version** (⋯):
+the old text is kept, Claude reads the new one against the requirements found
+before so the same requirement keeps its code, and each is marked **New in
+v3**, **Changed in v3** (with a before/after diff) or **Not found in v3**; a
+likely rename asks QA to confirm. Nothing is deleted — QA confirms a
+requirement *removed* or keeps it, and links to test cases stay on the
+requirement. When a requirement's text changes (a new version, an IA change, a
+hand edit or a merge) or it is removed, the test cases that verify it are
+flagged **Requirement changed** or **removed** — on the list, with a filter,
+and on the case with what changed. Editing the case, *Still correct* or
+*Move to Trash* clears it.
+
+### The IA
+
+The IA (information architecture) is the product as the IA Excel template has
+it: Module › Feature › Sub-feature › Sub-feature L2, each with its Change Type,
+description, navigation path, steps, next screen, business rules, user role,
+priority and open questions. It has its own page, **Requirements › IA**
+(`/projects/:id/requirements/ia`), opened from the IA's row under Documents.
+
+- **Generated, never applied unseen.** Claude reads the FRDs (and PRDs as
+  background) into a **proposal**: every item marked *New*, *Changed* (changed
+  cells tinted) or *Removed*, and the test cases it would flag listed. Untick a
+  change to leave it out, edit any cell, then **Apply**. Each applied version is
+  kept under *History*; *Download IA Excel* exports it in the template's layout.
+  A filled-in template uploaded under Documents is imported as a proposal too.
+- **Every item gets a Change Type and a priority.** The document's own, or
+  Claude's judgement (High for sign-in, money, data and the main flow; Low for
+  cosmetic or rare parts); a priority already set is never replaced.
+- **Applying writes the requirements.** The IA becomes a document of its own,
+  "‹Project› — IA", with one requirement per feature and sub-feature, coded by
+  Item ID. A kept item keeps its Item ID, so its requirement and test cases stay
+  linked; a changed item flags its cases; a removed or cancelled one retires its
+  requirement (it can no longer be drafted) and flags its cases.
+- **Releases.** A release's FRD can describe the whole product again or only
+  what it adds, changes and removes — as a new document or as *Upload new
+  version*. *Generate IA* ticks only what the IA has not taken in, and the IA
+  keeps everything the new text does not mention. Items the documents leave out
+  are proposed *Removed* only when *These documents describe the whole product*
+  is ticked. Text the IA was already generated from can only fill empty fields,
+  never reword them.
+- **Drafting keeps the detail.** The IA's requirements carry only what its rows
+  say, so drafting also gets the FRDs it came from — every version an applied IA
+  used, newest first, the newer one winning where they disagree — and the PRDs.
+- **An FRD the IA came from** is marked *Used for the IA* and cannot be read
+  into requirements of its own (that would list them twice); requirements read
+  from it earlier can be removed in one click.
 
 Documents can be kept in a feature folder (chosen on upload, or *Move to
 folder…*); the pencil on a folder's heading renames it — every document in
@@ -288,7 +334,7 @@ and a row's ⋯ → **Quick view** shows the case's text, requirements and lates
 result in a side panel, stepping through the page with ← →.
 
 **No document? Explore the app.** *Explore the app* (on the test case list,
-or in Review drafts) suggests cases from the application
+for projects with a Web platform) suggests cases from the application
 itself: the runner opens up to five pages — after signing in with an automated
 case's script, for pages behind login — and captures each page's outline and a
 screenshot; Claude suggests positive, negative, validation and boundary cases
