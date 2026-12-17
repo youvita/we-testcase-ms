@@ -432,7 +432,7 @@ export function RequirementsPanel({
       <EmptyState
         icon={FileText}
         title="No requirements yet"
-        description="Add a PRD or FRD in Documents and the AI reads it into requirements here. You can also add requirements by hand."
+        description="Requirements come from the IA (generated from the PRD and FRD under Documents, applied on the IA page) and from API specs added under Documents. You can also add requirements by hand."
         action={
           <div className="flex gap-2">
             <Button onClick={onOpenDocuments}>Go to documents</Button>
@@ -963,7 +963,7 @@ function Detail({
   );
 }
 
-function GenerateDialog({
+export function GenerateDialog({
   open,
   onOpenChange,
   count,

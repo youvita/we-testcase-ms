@@ -9,7 +9,8 @@
  *   a chain of screens. A lower-case, several-word segment ("select a payment")
  *   is what the user does, written on the arrow to the next screen.
  * - Next Screen "Filter panel → Payment History" is where the user goes after
- *   the steps, hop by hop. "Same screen" stays put.
+ *   the steps, hop by hop. "Stays on Payment History" (or the older "Same
+ *   screen") stays put.
  * - A feature sits on the screen at the end of its path. A sub-feature whose
  *   path is "Same as parent" sits where its parent lands: Verify OTP on OTP
  *   Verification, after 2FA Login on Login.
@@ -143,7 +144,7 @@ export function readIaItems(content: string): StoryboardItem[] {
 }
 
 const SAME_AS_PARENT = /^(same as (the )?parent|as parent|same|-|—)?$/i;
-const SAME_SCREEN = /^(same (screen|page|view)|stays?( on the same (screen|page))?|no change|-|—)$/i;
+const SAME_SCREEN = /^(same (screen|page|view)|stays?( on\b.*)?|no change|-|—)$/i;
 const OVERLAY = /\b(dialog|modal|pop-?up|panel|sheet|toast|snackbar|message|alert|drawer|menu|picker|bottom sheet)\b/i;
 
 /** "Export dialog → back to Payment History" → ["Export dialog", "Payment History"]. */

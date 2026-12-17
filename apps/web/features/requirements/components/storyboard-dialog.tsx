@@ -601,7 +601,7 @@ function ItemPanel({
           {item.testCases.length === 0 ? (
             <p className="text-muted-foreground">
               {item.requirementId
-                ? "None yet: generate them from this requirement on the Requirements tab."
+                ? "None yet: generate them from this requirement under Requirements."
                 : "Not read as a requirement yet: use Read requirements on the document."}
             </p>
           ) : (

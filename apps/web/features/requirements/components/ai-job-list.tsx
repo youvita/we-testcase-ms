@@ -19,11 +19,12 @@ const KIND_LABELS: Record<AiJobDto["kind"], string> = {
   EXPLORE_APP: "Exploring the app",
   GENERATE_FRD: "Writing an FRD",
   SUGGEST_CASE_UPDATE: "Updating a case from a PO answer",
+  DRAFT_IA: "Drafting the IA",
 };
 
 /** The kinds of job the Requirements page shows, as a query string. */
 export const REQUIREMENT_JOBS_QUERY =
-  "kind=EXTRACT_REQUIREMENTS&kind=GENERATE_TEST_CASES&kind=EXPLORE_APP";
+  "kind=EXTRACT_REQUIREMENTS&kind=GENERATE_TEST_CASES&kind=EXPLORE_APP&kind=DRAFT_IA";
 
 /** How many finished jobs to keep on screen under the running ones. */
 const RECENT = 3;

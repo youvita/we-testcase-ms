@@ -6,6 +6,7 @@ import {
   EXECUTION_STATUSES,
   FIX_STATUSES,
   GENERATION_DEPTHS,
+  IA_LEVELS,
   PLATFORMS,
   WEB_SITES,
   PRIORITIES,
@@ -1209,3 +1210,60 @@ export type RunPromptCreateInput = z.input<typeof runPromptCreateSchema>;
 export const runPromptAnswerSchema = z.object({
   answer: z.string().max(500).refine((v) => v.trim().length > 0, "Type the value the test asks for"),
 });
+
+// ---------------------------------------------------------------------------
+// IA
+// ---------------------------------------------------------------------------
+
+const iaText = (max: number) => z.string().trim().max(max).default("");
+
+/** An IA item's text, as QA edits it. */
+export const iaItemFieldsSchema = z.object({
+  name: z.string().trim().min(1, "Name the item").max(300),
+  changeType: iaText(40),
+  description: iaText(5000),
+  navigationPath: iaText(1000),
+  steps: iaText(10000),
+  nextScreen: iaText(1000),
+  rules: iaText(10000),
+  userRole: iaText(300),
+  priority: iaText(40),
+  openQuestions: iaText(5000),
+});
+
+export type IaItemFieldsInput = z.input<typeof iaItemFieldsSchema>;
+
+/** A new item: the last child of its parent, or a new module at the end. */
+export const iaAddItemSchema = iaItemFieldsSchema.extend({
+  parentCode: z.string().trim().min(1).nullish().transform((value) => value || null),
+});
+
+export type IaAddItemInput = z.input<typeof iaAddItemSchema>;
+
+export const iaUpdateItemSchema = iaItemFieldsSchema.partial();
+
+export type IaUpdateItemInput = z.input<typeof iaUpdateItemSchema>;
+
+/** Draft the IA from these documents (PRDs as background, the rest read). */
+export const iaDraftSchema = z.object({
+  docIds: z.array(z.string().min(1)).min(1, "Pick at least one document").max(20),
+  /**
+   * The documents describe the whole product: an item of the current IA they
+   * no longer mention is proposed for removal. Off, the draft only adds and
+   * updates — for documents that cover part of the product.
+   */
+  removeUnmentioned: z.boolean().default(false),
+  model: z.enum(AI_MODELS).optional(),
+  instructions: z.string().trim().max(2000).optional(),
+});
+
+export type IaDraftInput = z.input<typeof iaDraftSchema>;
+
+/** Apply a proposal, leaving out the changes QA rejected (by Item ID). */
+export const iaApplySchema = z.object({
+  reject: z.array(z.string().min(1)).max(2000).default([]),
+});
+
+export type IaApplyInput = z.input<typeof iaApplySchema>;
+
+export const iaLevelSchema = z.enum(IA_LEVELS);

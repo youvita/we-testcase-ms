@@ -74,6 +74,19 @@ describe("the IA storyboard", () => {
     ]);
   });
 
+  it("draws the same board from the spelled-out path and Stays on…", () => {
+    const spelled = ia([
+      row("Feature", "1.1", "1", "Payment History", "Home > Payments > Payment History", "Payment History", "Updated"),
+      row("Sub-feature", "1.1.1", "1.1", "Search Payment", "Home > Payments > Payment History", "Stays on Payment History"),
+      row("Sub-feature", "1.1.2", "1.1", "Date Filter", "Home > Payments > Payment History", "Filter panel → Payment History"),
+      row("Feature", "1.2", "1", "Payment Details", "Home > Payments > Payment History > select a payment", "Payment Details"),
+    ]);
+    const board = buildStoryboard(spelled);
+    const legacy = buildStoryboard(PAYMENTS);
+    expect(board.screens.map((s) => [s.name, s.itemIds])).toEqual(legacy.screens.map((s) => [s.name, s.itemIds]));
+    expect(board.edges).toEqual(legacy.edges);
+  });
+
   it("puts a sub-feature where its parent lands", () => {
     const board = buildStoryboard(
       ia([

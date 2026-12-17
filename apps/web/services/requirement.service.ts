@@ -24,6 +24,89 @@ import { assertProjectExists } from "./project.service";
 // Documents
 // ---------------------------------------------------------------------------
 
+/**
+ * Refuse a change made from the Documents tab to the IA document: it is
+ * written from the project's IA (ia.service.ts), so an upload, a reading by
+ * the AI, an undo or a delete there would be overwritten — or would cut the
+ * IA's requirements loose. It is changed on the IA page.
+ */
+export async function assertUploadedDoc(docId: string) {
+  const doc = await prisma.requirementDoc.findUnique({ where: { id: docId }, select: { iaManaged: true } });
+  if (!doc) throw notFound("Document");
+  if (doc.iaManaged) {
+    throw badRequest("This document is written from the project's IA. Change it on the IA page (Requirements › IA).");
+  }
+}
+
+/**
+ * The documents the project's IA was generated from — by any applied version
+ * or the proposal waiting for review. Their requirements come from the IA's
+ * items, so they are not read into requirements of their own: that would
+ * list every feature twice.
+ */
+export async function iaSourceDocIds(
+  projectId: string,
+  options: { appliedOnly?: boolean } = {},
+): Promise<Set<string>> {
+  const versions = await prisma.iaVersion.findMany({
+    where: { projectId, status: { in: options.appliedOnly ? ["APPLIED"] : ["APPLIED", "PROPOSED"] } },
+    select: { sources: true },
+  });
+  const ids = new Set<string>();
+  for (const { sources } of versions) {
+    for (const source of (sources ?? []) as { docId?: string }[]) if (source.docId) ids.add(source.docId);
+  }
+  return ids;
+}
+
+/**
+ * Each document's versions that an applied IA version was generated from. A
+ * release's file of only its changes, uploaded as a new version, leaves the
+ * earlier version still describing the rest — so all of them count.
+ */
+export async function iaSourceVersions(projectId: string): Promise<Map<string, Set<number>>> {
+  const versions = await prisma.iaVersion.findMany({
+    where: { projectId, status: "APPLIED" },
+    select: { sources: true },
+  });
+  const used = new Map<string, Set<number>>();
+  for (const { sources } of versions) {
+    for (const source of (sources ?? []) as { docId?: string; version?: number }[]) {
+      if (!source.docId || typeof source.version !== "number") continue;
+      if (!used.has(source.docId)) used.set(source.docId, new Set());
+      used.get(source.docId)!.add(source.version);
+    }
+  }
+  return used;
+}
+
+/** Refuse to read an IA source into requirements of its own (iaSourceDocIds). */
+export async function assertNotIaSource(projectId: string, docId: string) {
+  if ((await iaSourceDocIds(projectId)).has(docId)) {
+    throw badRequest(
+      "This document was used to generate the IA, so its requirements are the IA's items. Reading it too would list them twice. To take in its changes, regenerate the IA under Requirements › Documents.",
+    );
+  }
+}
+
+/**
+ * Remove the requirements an IA source was read into before the IA used it:
+ * the IA's items cover them now. Their test cases keep the link, unflagged —
+ * they were not wrong, only counted against the duplicate.
+ */
+export async function removeIaSourceRequirements(docId: string): Promise<{ removed: number }> {
+  const doc = await prisma.requirementDoc.findUnique({ where: { id: docId }, select: { projectId: true } });
+  if (!doc) throw notFound("Document");
+  if (!(await iaSourceDocIds(doc.projectId)).has(docId)) {
+    throw badRequest("This document was not used to generate the IA: its requirements are its own.");
+  }
+  const { count } = await prisma.requirement.updateMany({
+    where: { docId, status: "ACTIVE" },
+    data: { status: "REMOVED", possibleMatchId: null },
+  });
+  return { removed: count };
+}
+
 export async function createRequirementDoc(
   projectId: string,
   userId: string,
@@ -36,6 +119,16 @@ export async function createRequirementDoc(
   },
 ) {
   await assertProjectExists(projectId);
+  // The same file again adds nothing, and regenerating the IA from it would only reword it.
+  const same = await prisma.requirementDoc.findFirst({
+    where: { projectId, iaManaged: false, charCount: input.content.length, content: input.content },
+    select: { title: true, version: true },
+  });
+  if (same) {
+    throw badRequest(
+      `This is the same text as "${same.title}" (v${same.version}), already added. To update a document, use Upload new version on it.`,
+    );
+  }
   return prisma.requirementDoc.create({
     data: {
       projectId,
@@ -54,7 +147,7 @@ export async function createRequirementDoc(
 export async function listRequirementDocs(
   projectId: string,
 ): Promise<RequirementDocDto[]> {
-  const [docs, specs, storyboards] = await Promise.all([
+  const [docs, specs, storyboards, iaSources] = await Promise.all([
     prisma.requirementDoc.findMany({
       where: { projectId },
       orderBy: { createdAt: "asc" },
@@ -66,6 +159,7 @@ export async function listRequirementDocs(
         charCount: true,
         version: true,
         folder: true,
+        iaManaged: true,
         createdAt: true,
         createdBy: { select: { id: true, name: true } },
         // The latest archived version: whoever replaced it uploaded the current one.
@@ -90,6 +184,7 @@ export async function listRequirementDocs(
       },
       select: { id: true },
     }),
+    iaSourceDocIds(projectId),
   ]);
   const specIds = new Set(specs.map((spec) => spec.id));
   const storyboardIds = new Set(storyboards.map((doc) => doc.id));
@@ -97,6 +192,7 @@ export async function listRequirementDocs(
     ...doc,
     isApiSpec: specIds.has(doc.id),
     hasStoryboard: storyboardIds.has(doc.id),
+    iaSource: iaSources.has(doc.id),
     createdAt: createdAt.toISOString(),
     versionAt: (latest?.replacedAt ?? createdAt).toISOString(),
     versionBy: latest?.replacedBy ?? doc.createdBy,
@@ -142,7 +238,7 @@ export async function setRequirementDocFolder(docId: string, folder: string | nu
 
 /**
  * Rename a feature folder: all of the project's documents in it move to the
- * new name — and with them, their requirements on the Requirements tab. A
+ * new name — and with them, their requirements under Requirements. A
  * name another folder already has joins the two.
  */
 export async function renameRequirementDocFolder(projectId: string, from: string, to: string) {

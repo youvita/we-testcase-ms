@@ -223,6 +223,8 @@ export async function getTestCase(
               // Shown with the case's own open questions.
               openQuestions: true,
               doc: { select: { title: true, version: true } },
+              // A removed one's cases are flagged to retire, not to update.
+              status: true,
             },
           },
         },

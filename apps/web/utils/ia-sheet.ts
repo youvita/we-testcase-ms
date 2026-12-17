@@ -7,6 +7,10 @@ import type { WorkBook } from "xlsx";
 export const IA_PROJECT_CELL = "B4";
 export const IA_VERSION_CELL = "F4";
 
+/** The template's first item row, and how many rows it has formulas for. */
+export const IA_FIRST_ROW = 10;
+export const IA_MAX_ROWS = 500;
+
 /**
  * The Target Version typed in an IA sheet; null for any other workbook, or
  * when it is left empty. Only the template: its labels sit where it puts them.

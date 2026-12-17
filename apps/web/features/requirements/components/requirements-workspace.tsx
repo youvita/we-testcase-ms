@@ -10,6 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ClaudeConnectionDialog } from "@/features/ai/components/claude-connection-dialog";
 import type {
   AiJobDto,
+  IaDto,
   Platform,
   PoQuestionDto,
   RunEnvironmentDto,
@@ -47,6 +48,7 @@ export function RequirementsWorkspace({
   projectVersion,
   docs,
   requirements,
+  ia,
   drafts,
   jobs: initialJobs,
   platforms,
@@ -55,6 +57,7 @@ export function RequirementsWorkspace({
   environments,
   signInCases,
   openExplore = false,
+  openGenerate = false,
   questions,
   po,
   focus,
@@ -67,6 +70,8 @@ export function RequirementsWorkspace({
   projectVersion: string | null;
   docs: RequirementDocDto[];
   requirements: RequirementDto[];
+  /** The project's IA, and the proposal waiting for review. */
+  ia: IaDto;
   drafts: TestCaseDraftDto[];
   jobs: AiJobDto[];
   platforms: Platform[];
@@ -77,6 +82,8 @@ export function RequirementsWorkspace({
   signInCases: SignInCase[];
   /** Arrived with ?explore=1: open "Explore the app" straight away. */
   openExplore?: boolean;
+  /** Arrived with ?generate=ia, from the IA page: open Generate IA under Documents. */
+  openGenerate?: boolean;
   /** Questions for the PO about requirements and pending drafts. */
   questions: PoQuestionDto[];
   po: PoContext;
@@ -93,7 +100,13 @@ export function RequirementsWorkspace({
   const [tab, setTab] = useState(
     focus?.tab ??
       (showUnverified ? "requirements" : undefined) ??
-      (openExplore || drafts.length > 0 ? "drafts" : docs.length === 0 ? "documents" : "requirements"),
+      (openGenerate
+        ? "documents"
+        : openExplore || drafts.length > 0
+        ? "drafts"
+        : openGenerate || docs.length === 0 || ia.proposal || requirements.length === 0
+          ? "documents"
+          : "requirements"),
   );
   // A notification opened while already on this page changes only the URL.
   const focusTab = focus?.tab;
@@ -106,8 +119,11 @@ export function RequirementsWorkspace({
     if (showUnverified) setTab("requirements");
   }, [showUnverified]);
   const shownFocus = focus;
-  const [exploreOpen, setExploreOpen] = useState(openExplore);
-  const canExplore = platforms.includes("WEB");
+  /** The IA has a page of its own. */
+  const iaHref = `/projects/${projectId}/requirements/ia`;
+  const openIa = () => router.push(iaHref);
+  // Opened from the test case list's "Explore the app" (?explore=1); exploring needs a Web platform.
+  const [exploreOpen, setExploreOpen] = useState(openExplore && platforms.includes("WEB"));
   const [connectOpen, setConnectOpen] = useState(false);
   const retryRef = useRef<(() => void) | null>(null);
 
@@ -142,7 +158,7 @@ export function RequirementsWorkspace({
 
       for (const job of finished) {
         if (job.status === "SUCCEEDED") {
-          toast.success(job.summary ?? "Done");
+          toast.success(job.summary ?? "Done", job.kind === "DRAFT_IA" ? { action: { label: "Open IA", onClick: openIa } } : undefined);
           if (job.kind === "GENERATE_TEST_CASES" || job.kind === "EXPLORE_APP") setTab("drafts");
           if (job.kind === "EXTRACT_REQUIREMENTS") setTab("requirements");
         } else {
@@ -215,6 +231,11 @@ export function RequirementsWorkspace({
   const generating = jobs.some(
     (job) => isActive(job) && job.kind === "GENERATE_TEST_CASES",
   );
+  const draftingIa = jobs.some((job) => isActive(job) && job.kind === "DRAFT_IA");
+  const activeRequirementCount = requirements.filter((req) => req.status === "ACTIVE").length;
+  /** The IA page asked to (re)generate the IA (?generate=ia): done under Documents, with the dialog open. */
+  // From the IA page's "Generate IA" (?generate=ia): the dialog opens here, under Documents.
+  const [generateRequest, setGenerateRequest] = useState<object | null>(openGenerate ? {} : null);
 
   return (
     <div className="space-y-4">
@@ -227,21 +248,55 @@ export function RequirementsWorkspace({
 
       <Tabs value={tab} onValueChange={setTab}>
         <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* The three steps, in order: documents and the IA built from them, requirements to test, test cases out. */}
           <TabsList data-tour="req-tabs">
+            <TabsTrigger value="documents">
+              <StepNumber n={1} />
+              Documents ({docs.filter((doc) => !doc.iaManaged).length})
+              {ia.proposal && (
+                <span
+                  className="ml-1.5 rounded-full bg-primary px-1.5 text-xs text-primary-foreground"
+                  title="IA changes waiting for review on the IA page"
+                >
+                  {ia.proposal.changes.length}
+                </span>
+              )}
+            </TabsTrigger>
             <TabsTrigger value="requirements">
-              Requirements ({requirements.filter((req) => req.status === "ACTIVE").length})
+              <StepNumber n={2} />
+              Requirements ({activeRequirementCount})
             </TabsTrigger>
             <TabsTrigger value="drafts">
-              Review drafts
+              <StepNumber n={3} />
+              Test case drafts
               {drafts.length > 0 && (
                 <span className="ml-1.5 rounded-full bg-primary px-1.5 text-xs text-primary-foreground">
                   {drafts.length}
                 </span>
               )}
             </TabsTrigger>
-            <TabsTrigger value="documents">Documents ({docs.length})</TabsTrigger>
           </TabsList>
         </div>
+
+        <TabsContent value="documents" className="mt-4">
+          <DocumentsPanel
+            projectId={projectId}
+            projectVersion={projectVersion}
+            docs={docs}
+            canManage={canManage}
+            activeDocIds={activeDocIds}
+            startAi={startAi}
+            onIaImported={openIa}
+            hasIa={ia.current !== null || ia.proposal !== null}
+            onOpenIa={openIa}
+            drafting={draftingIa}
+            generateRequest={generateRequest}
+            onGenerateRequestHandled={() => setGenerateRequest(null)}
+            outdatedSources={ia.outdatedSources}
+            iaProposalWaiting={ia.proposal !== null}
+            iaChangesWaiting={ia.proposal?.changes.length ?? 0}
+          />
+        </TabsContent>
 
         <TabsContent value="requirements" className="mt-4">
           <RequirementsPanel
@@ -268,24 +323,12 @@ export function RequirementsWorkspace({
             drafts={drafts}
             platforms={platforms}
             canManage={canManage}
-            onExplore={canExplore ? () => setExploreOpen(true) : undefined}
             onOpenRequirements={() => setTab("requirements")}
             questions={questions.filter((question) => question.draftId)}
             po={po}
             focusId={shownFocus?.tab === "drafts" ? shownFocus.id : undefined}
             moduleNames={moduleNames}
             canAccept={canVerify}
-          />
-        </TabsContent>
-
-        <TabsContent value="documents" className="mt-4">
-          <DocumentsPanel
-            projectId={projectId}
-            projectVersion={projectVersion}
-            docs={docs}
-            canManage={canManage}
-            activeDocIds={activeDocIds}
-            startAi={startAi}
           />
         </TabsContent>
       </Tabs>
@@ -312,5 +355,14 @@ export function RequirementsWorkspace({
         }}
       />
     </div>
+  );
+}
+
+/** The step a tab is in the flow: documents and IA, requirements, test cases. */
+function StepNumber({ n }: { n: number }) {
+  return (
+    <span className="mr-1.5 inline-flex size-4 items-center justify-center rounded-full bg-muted-foreground/15 text-[10px] font-semibold">
+      {n}
+    </span>
   );
 }

@@ -3,6 +3,10 @@ import type {
   AiJobStatus,
   DraftStatus,
   ExecutionStatus,
+  IaLevel,
+  IaTextField,
+  IaVersionOrigin,
+  IaVersionStatus,
   Platform,
   Priority,
   ProjectStatus,
@@ -173,6 +177,10 @@ export type RequirementDocDto = {
   isApiSpec: boolean;
   /** Filled in from the IA template: its screens can be shown as a storyboard. */
   hasStoryboard: boolean;
+  /** The IA was generated from it: its requirements are the IA's items, not read from it. */
+  iaSource: boolean;
+  /** Written from the project's IA, on the IA tab; not uploaded. */
+  iaManaged: boolean;
   /** The feature folder it is kept in; null for none. */
   folder: string | null;
   createdAt: string;
@@ -740,3 +748,81 @@ export type StoryboardDto = {
   items: StoryboardItemDto[];
   unplaced: string[];
 };
+
+/** One item of the project's IA: a row of the IA template. Empty text is "". */
+export type IaItemDto = {
+  /** Item ID: "1" for a module, "1.2" for its second feature, and so on. */
+  code: string;
+  parentCode: string | null;
+  level: IaLevel;
+} & Record<IaTextField, string>;
+
+/** How an item differs from the version before. */
+export type IaChangeDto = {
+  code: string;
+  kind: "ADDED" | "CHANGED" | "REMOVED";
+  /** The item as it was: for CHANGED and REMOVED. */
+  before: IaItemDto | null;
+  /** The fields that differ, for CHANGED. */
+  fields: (IaTextField | "level" | "parentCode")[];
+};
+
+/** A document an IA version was drafted from. */
+export type IaSourceDto = { docId: string; title: string; version: number };
+
+export type IaVersionDto = {
+  id: string;
+  /** Numbered when applied; null for a proposal or a discarded one. */
+  version: number | null;
+  status: IaVersionStatus;
+  origin: IaVersionOrigin;
+  summary: string | null;
+  sources: IaSourceDto[];
+  createdAt: string;
+  createdBy: { id: string; name: string };
+  appliedAt: string | null;
+  appliedBy: { id: string; name: string } | null;
+  items: IaItemDto[];
+  /** Against the version applied before it (for a proposal: the current one). */
+  changes: IaChangeDto[];
+};
+
+/** A version in the history list, without its items. */
+export type IaVersionSummaryDto = Omit<IaVersionDto, "items" | "changes"> & {
+  itemCount: number;
+  added: number;
+  changed: number;
+  removed: number;
+};
+
+/** The requirement an IA item became, and the test cases that verify it. */
+export type IaCoverageDto = {
+  code: string;
+  requirementId: string;
+  /** Its item was removed from the IA: the test cases are left to retire. */
+  removed: boolean;
+  testCases: {
+    id: string;
+    tcId: string;
+    title: string;
+    status: ExecutionStatus;
+    platform: Platform;
+    hasScript: boolean;
+    /** Flagged after its requirement changed or was removed, until QA updates it or marks it still correct. */
+    flagged: boolean;
+  }[];
+};
+
+/** The IA tab: the current IA, a proposal waiting for review, and coverage. */
+export type IaDto = {
+  current: IaVersionDto | null;
+  proposal: IaVersionDto | null;
+  /** The IA document its versions are written to; null until the first is applied. */
+  docId: string | null;
+  coverage: IaCoverageDto[];
+  /** Test cases on requirements the proposal changes or drops: flagged when it is applied. */
+  affectedCases: number;
+  /** Documents the IA was generated from that have a newer version since. */
+  outdatedSources: { docId: string; title: string; usedVersion: number; currentVersion: number }[];
+};
+

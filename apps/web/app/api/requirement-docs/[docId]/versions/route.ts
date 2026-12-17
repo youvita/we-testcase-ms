@@ -3,7 +3,7 @@ import { ok, readJson, route } from "@/lib/api";
 import { isMultipart, readDocumentUpload } from "@/lib/document-upload";
 import { assertRequirementDocAccess } from "@/lib/project-access";
 import { requirementDocVersionTextSchema } from "@/lib/validations";
-import { addRequirementDocVersion, listRequirementDocVersions } from "@/services/requirement.service";
+import { addRequirementDocVersion, assertUploadedDoc, listRequirementDocVersions } from "@/services/requirement.service";
 import { pastedDocumentText } from "@/utils/document-text";
 
 type Ctx = { params: Promise<{ docId: string }> };
@@ -28,6 +28,7 @@ export const POST = route<Ctx>(
   async (request, { params, user }) => {
     const { docId } = await params;
     await assertRequirementDocAccess(docId, user);
+    await assertUploadedDoc(docId);
 
     if (!isMultipart(request)) {
       const body = requirementDocVersionTextSchema.parse(await readJson(request));

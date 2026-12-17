@@ -22,6 +22,7 @@ import {
   Pencil,
   Plus,
   Sparkles,
+  X,
   Trash2,
   Undo2,
   Upload,
@@ -64,6 +65,7 @@ import { PaginationControls } from "@/components/shared/pagination-controls";
 import {
   REQUIREMENT_DOC_KINDS,
   type AiJobDto,
+  type IaDto,
   type RequirementDocDto,
   type RequirementDocKind,
   type RequirementDocVersionDto,
@@ -79,6 +81,7 @@ import { kindNamedIn } from "@/utils/document-kind";
 
 import type { StartAi } from "./requirements-workspace";
 import { StoryboardDialog } from "./storyboard-dialog";
+import { IaDraftDialog, draftableDocs } from "@/features/ia/components/ia-draft-dialog";
 
 const ACCEPT = ".pdf,.docx,.md,.markdown,.txt,.html,.htm,.json,.yaml,.yml,.xlsx,.xls,.csv";
 /** Swagger / OpenAPI specs and Postman collections come as JSON or YAML. */
@@ -95,7 +98,7 @@ function fileHint(name: string): string | null {
 }
 
 const FOLDER_HELP =
-  "Keeps one feature's documents together, e.g. its PRD, FRD and IA sheet under \"Billing\". The Documents and Requirements lists are grouped by folder. Leave it empty if you don't need it.";
+  "Keeps one feature's documents together, e.g. its PRD and FRD under \"Billing\". The Documents and Requirements lists are grouped by folder. Leave it empty if you don't need it.";
 
 const KIND_LABELS: Record<RequirementDocKind, string> = { PRD: "PRD", FRD: "FRD", OTHER: "Other spec" };
 
@@ -106,6 +109,15 @@ export function DocumentsPanel({
   canManage,
   activeDocIds,
   startAi,
+  onIaImported,
+  hasIa,
+  onOpenIa,
+  drafting,
+  generateRequest,
+  onGenerateRequestHandled,
+  outdatedSources,
+  iaProposalWaiting = false,
+  iaChangesWaiting = 0,
 }: {
   projectId: string;
   projectVersion: string | null;
@@ -113,6 +125,23 @@ export function DocumentsPanel({
   canManage: boolean;
   activeDocIds: Set<string>;
   startAi: StartAi;
+  /** An IA template was uploaded here and imported on the IA page instead. */
+  onIaImported: () => void;
+  /** The project has an IA, applied or proposed: an FRD for it goes through the IA. */
+  hasIa: boolean;
+  onOpenIa: () => void;
+  /** The AI is generating the IA right now. */
+  drafting: boolean;
+  /** Asked from the IA page to (re)generate it: opens the dialog. A new object each time. */
+  generateRequest?: object | null;
+  /** The dialog it opened was closed: the request is spent. */
+  onGenerateRequestHandled?: () => void;
+  /** Documents the IA was generated from that have a newer version since. */
+  outdatedSources: IaDto["outdatedSources"];
+  /** An IA proposal waits for review: another draft cannot start until it is dealt with. */
+  iaProposalWaiting?: boolean;
+  /** How many changes that proposal makes. */
+  iaChangesWaiting?: number;
 }) {
   const router = useRouter();
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -124,6 +153,16 @@ export function DocumentsPanel({
   const [storyboardOf, setStoryboardOf] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState<RequirementDocDto | null>(null);
+  const [generateOpen, setGenerateOpen] = useState(false);
+  // Starts empty: the panel mounts with the request already made when the IA page sends you here.
+  const [seenGenerateRequest, setSeenGenerateRequest] = useState<object | null | undefined>(null);
+  if (generateRequest !== seenGenerateRequest) {
+    setSeenGenerateRequest(generateRequest);
+    if (generateRequest) setGenerateOpen(true);
+  }
+  const canGenerate = draftableDocs(docs).some((doc) => doc.kind === "PRD" || doc.kind === "FRD");
+  /** An IA source whose earlier-read requirements are about to be removed. */
+  const [dedupe, setDedupe] = useState<RequirementDocDto | null>(null);
   const [search, setSearch] = useState("");
   const [kindFilter, setKindFilter] = useState<RequirementDocKind | "all">("all");
   const [readFilter, setReadFilter] = useState<"all" | "read" | "unread">("all");
@@ -132,8 +171,10 @@ export function DocumentsPanel({
     const term = search.trim().toLowerCase();
     return docs.filter((doc) => {
       if (kindFilter !== "all" && doc.kind !== kindFilter) return false;
-      if (readFilter === "read" && doc.requirementCount === 0) return false;
-      if (readFilter === "unread" && doc.requirementCount > 0) return false;
+      // In use: read into requirements, or in the IA (its source, or the IA's own document).
+      const used = doc.requirementCount > 0 || doc.iaSource || doc.iaManaged;
+      if (readFilter === "read" && !used) return false;
+      if (readFilter === "unread" && used) return false;
       if (!term) return true;
       return [doc.title, doc.fileName, doc.createdBy.name, doc.folder]
         .filter(Boolean)
@@ -191,6 +232,71 @@ export function DocumentsPanel({
     );
   }
 
+  async function removeDuplicates() {
+    if (!dedupe) return;
+    try {
+      const { removed } = await api.delete<{ removed: number }>(`/api/requirement-docs/${dedupe.id}/requirements`);
+      toast.success(`Removed ${removed} requirement${removed === 1 ? "" : "s"} read from "${dedupe.title}"`, {
+        description: "The IA's items cover them now.",
+      });
+      router.refresh();
+    } catch (error) {
+      toast.error(errorMessage(error));
+      throw error;
+    }
+  }
+
+  /** After an upload: read it, unless the IA is where an FRD's requirements come from. */
+  /** After an upload: read what is read directly; point PRDs and FRDs to the IA. */
+  /**
+   * After an upload. An FRD starts the IA generating at once from what the
+   * IA has not taken in — it waits as a proposal, applied only once reviewed.
+   * Other specs and API specs are read into requirements directly.
+   */
+  function afterUpload(uploaded: { id: string; kind: RequirementDocKind }[]) {
+    router.refresh();
+    const known = (id: string) => docs.find((doc) => doc.id === id);
+    // A new version of an FRD read directly is read again and compared, as before.
+    const readDirectly = (id: string) => !known(id)?.iaSource && (known(id)?.requirementCount ?? 0) > 0;
+    for (const doc of uploaded) if (doc.kind === "FRD" && readDirectly(doc.id)) void extract(doc.id);
+    for (const doc of uploaded) if (doc.kind === "OTHER") void extract(doc.id);
+
+    const forIa = uploaded.filter((doc) => (doc.kind === "FRD" || doc.kind === "PRD") && !readDirectly(doc.id));
+    if (!forIa.length) return;
+    // A PRD alone is only background: the FRDs say what the IA holds.
+    if (!forIa.some((doc) => doc.kind === "FRD")) {
+      if (hasIa) {
+        toast.message("Regenerate the IA to take in this PRD", {
+          description: "A PRD is background: the IA's items come from the FRDs.",
+          action: { label: "Regenerate IA", onClick: () => setGenerateOpen(true) },
+        });
+      }
+      return;
+    }
+    if (iaProposalWaiting) {
+      toast.message("Not generated: an IA proposal is waiting", {
+        description: "Apply or discard it first, then Regenerate IA to take in this FRD.",
+        action: { label: "Open IA", onClick: () => onOpenIa?.() },
+      });
+      return;
+    }
+    // What the IA has not taken in yet, as Generate IA would tick it.
+    const outdated = new Set(outdatedSources.map((source) => source.docId));
+    const fresh = draftableDocs(docs).filter(
+      (doc) =>
+        outdated.has(doc.id) ||
+        (!doc.iaSource && (doc.kind === "PRD" || (doc.kind === "FRD" && doc.requirementCount === 0))),
+    );
+    const docIds = [...new Set([...forIa.map((doc) => doc.id), ...fresh.map((doc) => doc.id)])];
+    void startAi(() => api.post<AiJobDto>(`/api/projects/${projectId}/ia/draft`, { docIds })).then((started) => {
+      if (started) {
+        toast.message(hasIa ? "Updating the IA from the new FRD" : "Generating the IA", {
+          description: "It waits under IA for you to review; nothing changes until you apply it.",
+        });
+      }
+    });
+  }
+
   async function handleDelete() {
     if (!deleting) return;
     try {
@@ -203,6 +309,9 @@ export function DocumentsPanel({
     }
   }
 
+  /** Read into requirements here rather than through the IA: not a PRD, the IA's own document or an IA source. */
+  const readsDirectly = (doc: RequirementDocDto) => doc.kind !== "PRD" && !doc.iaManaged && !doc.iaSource;
+
   function renderDoc(doc: RequirementDocDto) {
     const reading = activeDocIds.has(doc.id);
     return (
@@ -211,21 +320,35 @@ export function DocumentsPanel({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="truncate font-medium">{doc.title}</span>
-            <Badge variant="outline">{doc.kind}</Badge>
+            <Badge variant="outline">{doc.iaManaged ? "IA" : doc.kind}</Badge>
             {doc.version > 1 && <Badge variant="secondary">v{doc.version}</Badge>}
+            {doc.iaSource && <Badge variant="secondary">Used for the IA</Badge>}
           </div>
           <p className="truncate text-xs text-muted-foreground">
             {doc.fileName ?? "Pasted text"} ·{" "}
             {Math.round(doc.charCount / 1000)}k characters ·{" "}
-            {doc.kind === "PRD"
+            {doc.iaManaged
+              ? `written from the applied IA · ${doc.requirementCount} requirements`
+              : doc.kind === "PRD"
               ? `background for drafting${doc.requirementCount > 0 ? ` · ${doc.requirementCount} requirements read earlier` : ""}`
-              : `${doc.requirementCount} requirements`}{" "}
+              : doc.iaSource
+                ? `in the IA${doc.requirementCount > 0 ? ` · ${doc.requirementCount} requirements read earlier` : ""}`
+                : doc.kind === "FRD" && doc.requirementCount === 0
+                  ? "not in the IA yet"
+                  : `${doc.requirementCount} requirements`}{" "}
             ·{" "}
             {doc.version > 1
               ? `v${doc.version} uploaded by ${doc.versionBy?.name ?? "someone"} ${formatRelative(doc.versionAt)}`
               : `added by ${doc.createdBy.name} ${formatRelative(doc.createdAt)}`}
           </p>
         </div>
+
+        {doc.iaManaged && onOpenIa && (
+          <Button size="sm" onClick={onOpenIa}>
+            <FileSpreadsheet className="mr-2 size-4" />
+            Open IA
+          </Button>
+        )}
 
         {doc.hasStoryboard && (
           <Button size="sm" variant="outline" onClick={() => setStoryboardOf(doc.id)}>
@@ -234,7 +357,20 @@ export function DocumentsPanel({
           </Button>
         )}
 
-        {canManage && doc.kind !== "PRD" && (
+        {canManage && doc.iaSource && doc.requirementCount > 0 && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="border-status-blocked/40 text-status-blocked"
+            title={`Read into ${doc.requirementCount} requirements before the IA used it: they repeat the IA's items.`}
+            onClick={() => setDedupe(doc)}
+          >
+            Remove {doc.requirementCount} duplicate requirement{doc.requirementCount === 1 ? "" : "s"}
+          </Button>
+        )}
+
+        {/* An FRD goes into the IA (Generate IA); reading it directly is in its ⋯ menu. One read directly before keeps Read again. */}
+        {canManage && readsDirectly(doc) && (doc.kind !== "FRD" || doc.requirementCount > 0) && (
           <Button
             size="sm"
             variant={doc.requirementCount === 0 ? "default" : "outline"}
@@ -265,6 +401,12 @@ export function DocumentsPanel({
               <Eye className="mr-2 size-4" />
               View text
             </DropdownMenuItem>
+            {canManage && readsDirectly(doc) && doc.kind === "FRD" && doc.requirementCount === 0 && (
+              <DropdownMenuItem disabled={reading} onSelect={() => void extract(doc.id)}>
+                <Sparkles className="mr-2 size-4" />
+                Read requirements directly (not into the IA)
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem onSelect={() => void download(doc.id)}>
               <Download className="mr-2 size-4" />
               Download as Markdown
@@ -273,7 +415,7 @@ export function DocumentsPanel({
               <History className="mr-2 size-4" />
               Version history{doc.version > 1 && ` (${doc.version})`}
             </DropdownMenuItem>
-            {canManage && (
+            {canManage && !doc.iaManaged && (
               <DropdownMenuItem disabled={reading} onSelect={() => setNewVersionOf(doc)}>
                 <FilePlus2 className="mr-2 size-4" />
                 Upload new version
@@ -285,7 +427,7 @@ export function DocumentsPanel({
                 Move to folder…
               </DropdownMenuItem>
             )}
-            {canManage && (
+            {canManage && !doc.iaManaged && (
               <DropdownMenuItem
                 className="text-destructive focus:text-destructive"
                 onSelect={() => setDeleting(doc)}
@@ -331,23 +473,65 @@ export function DocumentsPanel({
               value={readFilter}
               onValueChange={(value) => setReadFilter(value as "all" | "read" | "unread")}
             >
-              <SelectTrigger className="w-48" aria-label="Filter by reading">
+              <SelectTrigger className="w-48" aria-label="Filter by use">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">Read and not read</SelectItem>
-                <SelectItem value="read">Requirements read</SelectItem>
-                <SelectItem value="unread">Not read yet</SelectItem>
+                <SelectItem value="all">Used and not used</SelectItem>
+                <SelectItem value="read">In requirements or the IA</SelectItem>
+                <SelectItem value="unread">Not used yet</SelectItem>
               </SelectContent>
             </Select>
           </div>
           {canManage && (
-            <Button onClick={() => setUploadOpen(true)}>
-              <Upload className="mr-2 size-4" />
-              Add document
-            </Button>
+            <div className="flex gap-2">
+              <Button variant={canGenerate ? "outline" : "default"} onClick={() => setUploadOpen(true)}>
+                <Upload className="mr-2 size-4" />
+                Add document
+              </Button>
+              {canGenerate && (
+                <Button
+                  onClick={() => setGenerateOpen(true)}
+                  disabled={drafting}
+                  title="The AI reads the PRD and FRD into the IA; you review it on the IA page"
+                >
+                  {drafting ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Sparkles className="mr-2 size-4" />}
+                  {drafting ? "Generating IA…" : hasIa ? "Regenerate IA" : "Generate IA"}
+                </Button>
+              )}
+            </div>
           )}
         </div>
+      )}
+
+      {iaProposalWaiting && (
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-sm">
+          <span className="font-medium">
+            The IA has {iaChangesWaiting} change{iaChangesWaiting === 1 ? "" : "s"} waiting for review.
+          </span>
+          <span className="text-muted-foreground">Nothing changes until it is applied.</span>
+          <Button size="sm" variant="link" className="h-auto p-0" onClick={onOpenIa}>
+            Review in the IA
+          </Button>
+        </p>
+      )}
+
+      {outdatedSources.length > 0 && (
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-sm">
+          <span>
+            <span className="font-medium">
+              {outdatedSources.map((source) => `${source.title} is now v${source.currentVersion}`).join("; ")}
+            </span>
+            <span className="text-muted-foreground">
+              ; the IA was generated from {outdatedSources.map((source) => `v${source.usedVersion}`).join(", ")}.
+            </span>
+          </span>
+          {canManage && (
+            <Button size="sm" variant="link" className="h-auto p-0" disabled={drafting} onClick={() => setGenerateOpen(true)}>
+              Regenerate IA
+            </Button>
+          )}
+        </p>
       )}
 
       {docs.length === 0 ? (
@@ -356,7 +540,7 @@ export function DocumentsPanel({
           title="No documents yet"
           description={
             canManage
-              ? "Upload the FRD — PDF, Word, Excel, Markdown or HTML — or a Swagger / OpenAPI spec or Postman collection, or paste its text. The AI reads it into a list of testable requirements. Add the PRD too: the AI uses it as product background when it drafts test cases."
+              ? "Step 1: add the PRD and FRD — PDF, Word, Markdown or HTML — then Generate IA: the AI reads them into the IA, whose items are the requirements. A Swagger / OpenAPI spec or Postman collection is read straight into requirements, one per endpoint."
               : "QA has not added any requirement documents to this project yet."
           }
           action={
@@ -444,10 +628,11 @@ export function DocumentsPanel({
         folders={folders}
         open={uploadOpen}
         onOpenChange={setUploadOpen}
-        onUploaded={(docId, kind) => {
+        onIaImported={() => {
           router.refresh();
-          if (kind !== "PRD") void extract(docId);
+          onIaImported();
         }}
+        onUploaded={afterUpload}
       />
 
       <UploadDialog
@@ -457,10 +642,7 @@ export function DocumentsPanel({
         newVersionOf={newVersionOf}
         open={newVersionOf !== null}
         onOpenChange={(open) => !open && setNewVersionOf(null)}
-        onUploaded={(docId, kind) => {
-          router.refresh();
-          if (kind !== "PRD") void extract(docId);
-        }}
+        onUploaded={afterUpload}
       />
 
       <DocumentTextDialog doc={viewing?.doc ?? null} version={viewing?.version} onClose={() => setViewing(null)} />
@@ -480,6 +662,28 @@ export function DocumentsPanel({
         canManage={canManage}
         onClose={() => setHistory(null)}
         onView={(doc, version) => setViewing({ doc, version })}
+      />
+
+      <IaDraftDialog
+        projectId={projectId}
+        docs={docs}
+        hasIa={hasIa}
+        outdatedDocIds={outdatedSources.map((source) => source.docId)}
+        open={generateOpen}
+        onOpenChange={(open) => {
+          setGenerateOpen(open);
+          if (!open) onGenerateRequestHandled?.();
+        }}
+        startAi={startAi}
+      />
+
+      <ConfirmDialog
+        open={dedupe !== null}
+        onOpenChange={(open) => !open && setDedupe(null)}
+        title={`Remove the requirements read from "${dedupe?.title ?? ""}"?`}
+        description="The IA was generated from this document, so its items cover the same features: these requirements list them a second time. They are marked removed. Test cases drafted from them stay, still linked, and are not flagged; they do not count towards the IA's coverage."
+        confirmLabel="Remove"
+        onConfirm={removeDuplicates}
       />
 
       <ConfirmDialog
@@ -537,6 +741,7 @@ function UploadDialog({
   open,
   onOpenChange,
   onUploaded,
+  onIaImported,
 }: {
   projectId: string;
   projectVersion: string | null;
@@ -545,14 +750,27 @@ function UploadDialog({
   newVersionOf?: RequirementDocDto | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** A PRD is background for drafting, so it is not read. */
-  onUploaded: (docId: string, kind: RequirementDocKind) => void;
+  /** What was added (several at once from a multi-file pick), to read or point to the IA. */
+  onUploaded: (uploaded: { id: string; kind: RequirementDocKind }[]) => void;
+  /** The file was an IA template: imported on the IA page as a proposal, not added as a document. */
+  onIaImported?: () => void;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [mode, setMode] = useState<"file" | "paste">("file");
-  const [file, setFile] = useState<File | null>(null);
+  /** The files picked; several only for new documents. */
+  const [files, setFiles] = useState<File[]>([]);
+  const file = files.length === 1 ? files[0]! : null;
+  const multi = files.length > 1;
+  /** Each file's type when several are added; detected when absent. */
+  const [kinds, setKinds] = useState<Record<string, RequirementDocKind | "AUTO">>({});
+  /** Among several, the ones that are filled-in IA templates: those are imported on their own. */
+  const [iaSheetsAmong, setIaSheetsAmong] = useState<string[]>([]);
+  /** The latest single pick, so a slow sheet check does not land on a newer one. */
+  const pickRef = useRef<File | null>(null);
   /** The chosen IA sheet's Target Version, read as soon as it is picked. */
   const [sheetVersion, setSheetVersion] = useState<string | null>(null);
+  /** The chosen file is a filled-in IA template, which goes to the IA page. */
+  const [isIaSheet, setIsIaSheet] = useState(false);
   const [updateVersion, setUpdateVersion] = useState(false);
   const [title, setTitle] = useState("");
   const [folder, setFolder] = useState("");
@@ -563,8 +781,12 @@ function UploadDialog({
   const [saving, setSaving] = useState(false);
 
   function reset() {
-    setFile(null);
+    setFiles([]);
+    setKinds({});
+    setIaSheetsAmong([]);
+    pickRef.current = null;
     setSheetVersion(null);
+    setIsIaSheet(false);
     setUpdateVersion(false);
     setTitle("");
     setFolder("");
@@ -573,21 +795,127 @@ function UploadDialog({
     if (fileRef.current) fileRef.current.value = "";
   }
 
-  /** An IA sheet's Target Version, to compare with the project's before adding it. */
-  async function readSheetVersion(picked: File) {
+  /**
+   * Whether a spreadsheet is the IA template, and its Target Version, to
+   * compare with the project's before importing it.
+   */
+  async function readSheet(picked: File) {
     try {
-      const XLSX = await import("xlsx");
-      const book = XLSX.read(await picked.arrayBuffer(), { sheets: "IA" });
+      const [XLSX, { readIaSheet }] = await Promise.all([import("xlsx"), import("@/utils/ia-workbook")]);
+      const book = XLSX.read(await picked.arrayBuffer());
       // A newer pick may have replaced it meanwhile.
-      if (fileRef.current?.files?.[0] === picked) setSheetVersion(iaTargetVersion(book));
+      if (pickRef.current !== picked) return;
+      setSheetVersion(iaTargetVersion(book));
+      setIsIaSheet(!newVersionOf && readIaSheet(book) !== null);
     } catch {
       // Not readable here: the upload reads it as usual, without the version check.
     }
   }
 
+  /** The IA templates among several picked files: they cannot go up with the rest. */
+  async function findIaSheets(list: File[]) {
+    const sheets = list.filter((picked) => /\.xlsx$/i.test(picked.name));
+    if (!sheets.length) return setIaSheetsAmong([]);
+    try {
+      const [XLSX, { readIaSheet }] = await Promise.all([import("xlsx"), import("@/utils/ia-workbook")]);
+      const found: string[] = [];
+      for (const sheet of sheets) {
+        if (readIaSheet(XLSX.read(await sheet.arrayBuffer())) !== null) found.push(sheet.name);
+      }
+      setIaSheetsAmong(found);
+    } catch {
+      setIaSheetsAmong([]);
+    }
+  }
+
+  /** Picked or dropped: added to the list (replacing the file, for a new version). */
+  function pick(picked: File[]) {
+    if (!picked.length) return;
+    const next = newVersionOf
+      ? picked.slice(0, 1)
+      : [...files, ...picked.filter((one) => !files.some((had) => had.name === one.name))];
+    setFiles(next);
+    setSheetVersion(null);
+    setIsIaSheet(false);
+    setUpdateVersion(false);
+    if (fileRef.current) fileRef.current.value = "";
+    if (next.length === 1) {
+      pickRef.current = next[0]!;
+      setIaSheetsAmong([]);
+      if (/\.xlsx$/i.test(next[0]!.name)) void readSheet(next[0]!);
+    } else {
+      pickRef.current = null;
+      void findIaSheets(next);
+    }
+  }
+
+  /** Taken off the list; the checks run again on what is left. */
+  function unpick(gone: File) {
+    const next = files.filter((one) => one !== gone);
+    setFiles(next);
+    setSheetVersion(null);
+    setIsIaSheet(false);
+    setUpdateVersion(false);
+    if (next.length === 1) {
+      pickRef.current = next[0]!;
+      setIaSheetsAmong([]);
+      if (/\.xlsx$/i.test(next[0]!.name)) void readSheet(next[0]!);
+    } else {
+      pickRef.current = null;
+      void findIaSheets(next);
+    }
+  }
+
+  /** Several files: each added in turn; one that fails stays listed, the ones before it are kept. */
+  async function saveMany() {
+    const url = `/api/projects/${projectId}/requirement-docs`;
+    const added: { id: string; kind: RequirementDocKind }[] = [];
+    try {
+      for (const one of files) {
+        const chosen = kinds[one.name];
+        const form = new FormData();
+        form.append("file", one);
+        form.append("title", "");
+        if (chosen && chosen !== "AUTO") form.append("kind", chosen);
+        form.append("folder", folder);
+        try {
+          const created = await api.post<{ id: string; kind?: RequirementDocKind }>(url, form);
+          added.push({ id: created.id, kind: created.kind ?? (chosen && chosen !== "AUTO" ? chosen : "OTHER") });
+          setFiles((current) => current.filter((other) => other !== one));
+        } catch (error) {
+          throw new Error(`${one.name}: ${errorMessage(error)}`);
+        }
+      }
+      const count = (k: RequirementDocKind) => added.filter((doc) => doc.kind === k).length;
+      toast.success(`Added ${added.length} documents`, {
+        description: (["PRD", "FRD", "OTHER"] as const)
+          .filter((k) => count(k))
+          .map((k) => `${count(k)} ${KIND_LABELS[k]}${count(k) === 1 ? "" : "s"}`)
+          .join(", "),
+      });
+      reset();
+      onOpenChange(false);
+    } finally {
+      if (added.length) onUploaded(added);
+    }
+  }
+
+  /** Asked in the dialog, never done unasked: the version is on client documents. */
+  async function updateProjectVersion() {
+    if (!updateVersion || !versionDiffers(sheetVersion, projectVersion)) return;
+    await api
+      .patch(`/api/projects/${projectId}/version`, { version: sheetVersion })
+      .then(() => toast.success(`Project version is now ${sheetVersion}`))
+      .catch((error) => toast.error(`Added, but the version was not updated: ${errorMessage(error)}`));
+  }
+
   async function handleSave() {
     setSaving(true);
     try {
+      if (mode === "file" && multi) {
+        await saveMany();
+        return;
+      }
       const url = newVersionOf
         ? `/api/requirement-docs/${newVersionOf.id}/versions`
         : `/api/projects/${projectId}/requirement-docs`;
@@ -598,6 +926,19 @@ function UploadDialog({
       const chosen = kind === "AUTO" ? undefined : kind;
       if (mode === "file") {
         if (!file) throw new Error("Choose a file to upload");
+        if (isIaSheet && onIaImported) {
+          const form = new FormData();
+          form.append("file", file);
+          await api.post(`/api/projects/${projectId}/ia/import`, form);
+          toast.success("Imported into the IA as a proposal", {
+            description: "Review what it changes there, then apply it.",
+          });
+          await updateProjectVersion();
+          reset();
+          onOpenChange(false);
+          onIaImported();
+          return;
+        }
         const form = new FormData();
         form.append("file", file);
         form.append("title", title);
@@ -612,16 +953,10 @@ function UploadDialog({
         description:
           savedKind === "PRD" ? "The AI uses it as product background whenever it drafts test cases." : undefined,
       });
-      // Asked in the dialog, never done unasked: the version is on client documents.
-      if (updateVersion && versionDiffers(sheetVersion, projectVersion)) {
-        await api
-          .patch(`/api/projects/${projectId}/version`, { version: sheetVersion })
-          .then(() => toast.success(`Project version is now ${sheetVersion}`))
-          .catch((error) => toast.error(`Added, but the version was not updated: ${errorMessage(error)}`));
-      }
+      await updateProjectVersion();
       reset();
       onOpenChange(false);
-      onUploaded(created.id, savedKind);
+      onUploaded([{ id: created.id, kind: savedKind }]);
     } catch (error) {
       toast.error(errorMessage(error));
     } finally {
@@ -638,13 +973,15 @@ function UploadDialog({
       ? `${auto ? "Looks like a PRD. " : ""}Used as background only — no requirements are listed from it.`
       : file && isSpecFile(file.name) && auto
         ? "Looks like an API spec. Each endpoint becomes a requirement."
-        : effective === "FRD" || effective === "OTHER"
-          ? `${auto ? `Looks like ${effective === "FRD" ? "an FRD" : "a spec"}. ` : ""}Its requirements are listed, ready for test cases.`
+        : effective === "FRD"
+          ? `${auto ? "Looks like an FRD. " : ""}The IA is generated from it straight away, for you to review before it is applied.`
+          : effective === "OTHER"
+          ? `${auto ? "Looks like a spec. " : ""}Its requirements are listed, ready for test cases.`
           : "We check the file name and first page. A PRD is used as background only; anything else has its requirements listed.";
 
   const ready =
     mode === "file"
-      ? file !== null
+      ? files.length > 0 && iaSheetsAmong.length === 0
       : (newVersionOf || title.trim().length >= 2) && content.trim().length >= 50;
 
   return (
@@ -666,7 +1003,7 @@ function UploadDialog({
               ? newVersionOf.kind === "PRD"
                 ? `Replaces version ${newVersionOf.version}, which is kept. Drafting uses the new text as product background from now on.`
                 : `Replaces version ${newVersionOf.version}, which is kept. The AI reads the new text on your Claude subscription and marks each requirement new, changed or not found, so you can review the test cases linked to them.`
-              : "Three steps: add the file, check its type, and optionally name it."}
+              : "Add one file or several — the PRD and the FRD together, say — then check their type."}
           </DialogDescription>
         </DialogHeader>
 
@@ -684,40 +1021,120 @@ function UploadDialog({
                 ref={fileRef}
                 type="file"
                 accept={ACCEPT}
+                multiple={!newVersionOf}
                 className="sr-only"
-                onChange={(event) => {
-                  const picked = event.target.files?.[0] ?? null;
-                  setFile(picked);
-                  setSheetVersion(null);
-                  setUpdateVersion(false);
-                  if (picked && /\.xlsx$/i.test(picked.name)) void readSheetVersion(picked);
-                }}
+                onChange={(event) => pick([...(event.target.files ?? [])])}
               />
               <button
                 type="button"
+                disabled={saving}
                 onClick={() => fileRef.current?.click()}
+                onDragOver={(event) => event.preventDefault()}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  pick([...event.dataTransfer.files]);
+                }}
                 className={cn(
                   "flex w-full flex-col items-center gap-2 rounded-lg border border-dashed px-4 py-6 text-sm text-muted-foreground transition-colors hover:bg-muted/50",
                   file && "border-solid border-status-passed/40 bg-status-passed/5",
+                  multi && "py-4",
                 )}
               >
                 {file ? (
                   <>
                     <FileText className="size-5 text-status-passed" />
                     <span className="font-medium text-foreground">{file.name}</span>
-                    <span className="text-xs">Click to choose another file</span>
+                    <span className="text-xs">
+                      {newVersionOf ? "Click to choose another file" : "Click or drop to add more files, e.g. the PRD and the FRD"}
+                    </span>
+                  </>
+                ) : multi ? (
+                  <>
+                    <Upload className="size-5" />
+                    <span className="font-medium text-foreground">{files.length} files</span>
+                    <span className="text-xs">Click or drop to add more</span>
                   </>
                 ) : (
                   <>
                     <Upload className="size-5" />
-                    <span className="font-medium text-foreground">Choose a file</span>
+                    <span className="font-medium text-foreground">
+                      {newVersionOf ? "Choose a file" : "Choose or drop files"}
+                    </span>
                     <span className="text-xs">
-                      PDF, Word, Excel, CSV, Markdown, text, HTML, Swagger / OpenAPI or Postman — up to 20 MB
+                      {newVersionOf ? "" : "One or several, e.g. the PRD and the FRD. "}PDF, Word, Excel, CSV, Markdown, text,
+                      HTML, Swagger / OpenAPI or Postman — up to 20 MB each
                     </span>
                   </>
                 )}
               </button>
+              {file && !newVersionOf && (
+                <div className="flex justify-end">
+                  <Button size="sm" variant="ghost" className="h-7 text-xs" disabled={saving} onClick={() => unpick(file)}>
+                    <X className="mr-1 size-3.5" />
+                    Remove
+                  </Button>
+                </div>
+              )}
+              {multi && (
+                <ul className="space-y-1.5">
+                  {files.map((one) => {
+                    const guess = isSpecFile(one.name) ? "OTHER" : kindNamedIn({ fileName: one.name });
+                    return (
+                      <li key={one.name} className="flex items-center gap-2 rounded-md border px-2 py-1.5 text-sm">
+                        <FileText className="size-4 shrink-0 text-muted-foreground" />
+                        <span className="min-w-0 flex-1 truncate" title={one.name}>
+                          {one.name}
+                        </span>
+                        {iaSheetsAmong.includes(one.name) ? (
+                          <span className="shrink-0 text-xs text-status-blocked">IA template: add it on its own</span>
+                        ) : (
+                          <Select
+                            value={kinds[one.name] ?? "AUTO"}
+                            onValueChange={(value) =>
+                              setKinds((current) => ({ ...current, [one.name]: value as RequirementDocKind | "AUTO" }))
+                            }
+                          >
+                            <SelectTrigger className="h-7 w-36 text-xs" aria-label={`Type of ${one.name}`}>
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="AUTO">Detect{guess ? ` (${KIND_LABELS[guess]})` : ""}</SelectItem>
+                              {REQUIREMENT_DOC_KINDS.map((option) => (
+                                <SelectItem key={option} value={option}>
+                                  {KIND_LABELS[option]}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        )}
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="size-7"
+                          disabled={saving}
+                          aria-label={`Remove ${one.name}`}
+                          onClick={() => unpick(one)}
+                        >
+                          <X className="size-4" />
+                        </Button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              {iaSheetsAmong.length > 0 && (
+                <p className="text-xs text-status-blocked">
+                  A filled-in IA template is imported into the IA, not added as a document: remove it here and add it
+                  on its own.
+                </p>
+              )}
               {file && fileHint(file.name) && <p className="text-xs text-muted-foreground">{fileHint(file.name)}</p>}
+              {isIaSheet && (
+                <p className="rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-sm">
+                  This is a filled-in IA template. It is imported into the <span className="font-medium">IA</span> (Requirements › IA) as
+                  a proposal to review, not added as a document.
+                </p>
+              )}
               {mode === "file" && versionDiffers(sheetVersion, projectVersion) && (
                 <label className="flex items-start gap-2.5 rounded-md border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200">
                   <Checkbox
@@ -735,23 +1152,14 @@ function UploadDialog({
                   </span>
                 </label>
               )}
-              {!newVersionOf && !file && (
+              {!newVersionOf && files.length === 0 && (
                 <div className="space-y-2.5 rounded-md border bg-muted/40 px-3 py-2.5 text-xs text-muted-foreground">
                   <p className="font-medium text-foreground">Not sure what to upload?</p>
                   <div className="flex items-start gap-2">
                     <FileSpreadsheet className="mt-px size-4 shrink-0" />
                     <p>
-                      <span className="text-foreground">No PRD or FRD:</span>{" "}
-                      <a
-                        // Filled in with the project's name and version.
-                        href={withBasePath(`/api/projects/${projectId}/ia-template`)}
-                        download
-                        className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-2"
-                      >
-                        <Download className="size-3" />
-                        download the IA template
-                      </a>
-                      . The PM fills it in, and you upload it here.
+                      <span className="text-foreground">Making the IA:</span> add the PRD and FRD here — both at
+                      once is fine. The IA is generated from them straight away, for you to review. A filled-in IA template added here is imported into it.
                     </p>
                   </div>
                   <div className="flex items-start gap-2">
@@ -775,7 +1183,7 @@ function UploadDialog({
             </TabsContent>
           </section>
 
-          {!newVersionOf && (
+          {!newVersionOf && !isIaSheet && !multi && (
             <section className="space-y-3">
               <StepHeading n={2} title="Check its type" />
               <div className="grid gap-3 sm:grid-cols-2 sm:items-center">
@@ -797,11 +1205,11 @@ function UploadDialog({
             </section>
           )}
 
-          {!newVersionOf && (
+          {!newVersionOf && !isIaSheet && (
             <section className="space-y-3">
-              <StepHeading n={3} title="Name it" optional last />
+              <StepHeading n={multi ? 2 : 3} title={multi ? "Put them in a folder" : "Name it"} optional last />
               <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5">
+                <div className={cn("space-y-1.5", multi && "hidden")}>
                   <div className="flex h-4 items-center">
                     <Label htmlFor="doc-title" className="text-xs text-muted-foreground">Title</Label>
                   </div>
@@ -841,7 +1249,13 @@ function UploadDialog({
           </Button>
           <Button disabled={!ready || saving} onClick={() => void handleSave()}>
             {saving && <Loader2 className="mr-2 size-4 animate-spin" />}
-            {newVersionOf ? "Upload and compare" : "Add and read"}
+            {newVersionOf
+              ? "Upload and compare"
+              : isIaSheet
+                ? "Import into the IA"
+                : multi
+                  ? `Add ${files.length} documents`
+                  : "Add"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -1107,7 +1521,7 @@ function MoveToFolderDialog({
 
 /**
  * Rename a feature folder. Every document in it moves, so its requirements
- * follow on the Requirements tab. Another folder's name joins the two.
+ * follow under Requirements. Another folder's name joins the two.
  */
 function RenameFolderDialog({
   projectId,
@@ -1155,7 +1569,7 @@ function RenameFolderDialog({
           <DialogTitle>Rename folder “{folder}”</DialogTitle>
           <DialogDescription>
             Its {count} document{count === 1 ? "" : "s"} move{count === 1 ? "s" : ""} to the new name, and their
-            requirements follow on the Requirements tab.
+            requirements follow under Requirements.
           </DialogDescription>
         </DialogHeader>
         <form
@@ -1248,7 +1662,7 @@ function VersionHistoryDialog({
           <DialogTitle>Versions of “{doc?.title}”</DialogTitle>
           <DialogDescription>
             Every uploaded version is kept. Requirements follow the current one; after a new version,
-            the Requirements tab shows which were added, changed or not found.
+            the requirement list shows which were added, changed or not found.
           </DialogDescription>
         </DialogHeader>
         {versions === null ? (
@@ -1273,7 +1687,7 @@ function VersionHistoryDialog({
                     {v.fileName ?? "Pasted text"} · {Math.max(1, Math.round(v.charCount / 1000))}k characters
                   </p>
                 </div>
-                {canManage && v.current && v.version > 1 && (
+                {canManage && v.current && v.version > 1 && !doc?.iaManaged && (
                   <Button
                     size="icon"
                     variant="ghost"

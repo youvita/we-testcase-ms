@@ -161,13 +161,14 @@ function useBreakpoints() {
  * @param options.shown Columns the person has hidden are left out; their place is kept.
  * @param options.leading Widths of the columns before the data columns (a checkbox).
  * @param options.trailing Width of a column after them (a row menu), if any.
+ * @param options.fixed Set widths from the start, for a table too wide to squeeze to the screen.
  */
 export function useColumnLayout<K extends string>(
   storageKey: string,
   columns: ColumnDef<K>[],
-  options: { shown?: (key: K) => boolean; leading?: number[]; trailing?: number } = {},
+  options: { shown?: (key: K) => boolean; leading?: number[]; trailing?: number; fixed?: boolean } = {},
 ) {
-  const { shown = () => true, leading = [], trailing } = options;
+  const { shown = () => true, leading = [], trailing, fixed: fixedFromStart = false } = options;
   const store = storeFor(storageKey);
   const raw = useSyncExternalStore(store.subscribe, store.read, () => "");
   // Columns are declared inline by callers; their keys are what matter.
@@ -203,7 +204,7 @@ export function useColumnLayout<K extends string>(
       : (layout.widths[key] ?? (key === fill ? undefined : byKey.get(key)?.width));
 
   const sized = Object.keys(layout.widths).length > 0;
-  const fixed = sized || liveWidth !== null;
+  const fixed = fixedFromStart || sized || liveWidth !== null;
 
   // One column takes up the room the others leave: the fill column until
   // someone sizes it, then the trailing column if there is one. With neither,
@@ -253,7 +254,7 @@ export function useColumnLayout<K extends string>(
    * screen, so nothing jumps when the table switches to set widths.
    */
   function keepWidthsOnScreen() {
-    if (sized || !tableRef.current) return;
+    if (sized || fixedFromStart || !tableRef.current) return;
     const widths: Partial<Record<K, number>> = {};
     for (const th of tableRef.current.querySelectorAll<HTMLElement>("thead th[data-col]")) {
       const key = th.dataset.col as K;

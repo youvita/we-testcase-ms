@@ -1,7 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
-import { Copy, Plus } from "lucide-react";
+import { Compass, Copy, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { ExportMenu } from "@/features/reports/components/export-menu";
@@ -16,9 +17,9 @@ import {
 } from "./test-case-form-dialog";
 
 /**
- * "Excel" (export and import), "Copy to project" and "New test case" for
- * the test case list header. Exploring the app with AI lives on the
- * Requirements page, where its suggestions are reviewed.
+ * "Excel" (export and import), "Explore the app", "Copy to project" and
+ * "New test case" for the test case list header. Exploring opens on the
+ * Requirements page, where its suggestions are reviewed as drafts.
  *
  * Owns the dialogs so the page itself can stay a server component.
  */
@@ -50,6 +51,16 @@ export function TestCaseToolbar({
           onImportClientResults={() => setClientResultsOpen(true)}
         />
       </span>
+
+      {/* For an app with no PRD or FRD: suggests cases from its running pages. */}
+      {platforms.includes("WEB") && (
+        <Button variant="outline" asChild>
+          <Link href={`/projects/${projectId}/requirements?explore=1`}>
+            <Compass className="mr-2 size-4" />
+            Explore the app
+          </Link>
+        </Button>
+      )}
 
       <Button variant="outline" onClick={() => setCopyOpen(true)} data-tour="cases-copy">
         <Copy className="mr-2 size-4" />
