@@ -65,3 +65,12 @@ export function placingCode(
   if (fromId && codes.includes(fromId)) return fromId;
   return [...codes].sort(compareCodes)[0];
 }
+
+/**
+ * A module or sub-module name as Organize by IA writes it, "6.1 2FA / OTP
+ * Settings", split into its IA code and its name. No code: the name as it is.
+ */
+export function splitIaCode(name: string): { code: string | null; label: string } {
+  const match = /^(\d+(?:\.\d+)*)\s+(\S.*)$/.exec(name.trim());
+  return match ? { code: match[1]!, label: match[2]! } : { code: null, label: name };
+}

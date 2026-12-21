@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { IaItemDto } from "@wetestcase/dto";
 
-import { iaFolderNames, iaModuleOrder, iaPlacement, placingCode } from "./ia-placement";
+import { iaFolderNames, iaModuleOrder, iaPlacement, placingCode, splitIaCode } from "./ia-placement";
 
 const item = (
   code: string,
@@ -67,5 +67,14 @@ describe("placingCode", () => {
     expect(placingCode("TC-1.1.2-03", ["1.1.3", "1.1.2"])).toBe("1.1.2");
     expect(placingCode("TC-LOGIN-01", ["1.10", "1.9"])).toBe("1.9");
     expect(placingCode(null, [])).toBeUndefined();
+  });
+});
+
+describe("splitIaCode", () => {
+  it("splits a name Organize by IA wrote into its code and name", () => {
+    expect(splitIaCode("6.1 2FA / OTP Settings")).toEqual({ code: "6.1", label: "2FA / OTP Settings" });
+    expect(splitIaCode("1.1.2 OTP expiry")).toEqual({ code: "1.1.2", label: "OTP expiry" });
+    expect(splitIaCode("Payments")).toEqual({ code: null, label: "Payments" });
+    expect(splitIaCode("2FA settings")).toEqual({ code: null, label: "2FA settings" });
   });
 });

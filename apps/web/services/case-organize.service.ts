@@ -8,7 +8,8 @@ import type {
   IaOrganizePlanDto,
   IaOrganizeResult,
 } from "@wetestcase/dto";
-import { iaFolderNames, iaModuleOrder, iaPlacement, placingCode, type IaPlacement } from "@/utils/ia-placement";
+import { iaFolderNames, iaModuleOrder, iaPlacement, placingCode, splitIaCode, type IaPlacement } from "@/utils/ia-placement";
+import { compareCodes } from "@/utils/ia-tree";
 
 import { currentIaItems } from "./ia.service";
 import { folderIdNamed } from "./module-folder.service";
@@ -66,7 +67,7 @@ export async function getCaseTree(projectId: string): Promise<CaseTreeDto> {
   }
 
   const byFolder = new Map(folders.map((folder) => [folder.id, emptyCounts()]));
-  const treeModules = modules.map((mod) => {
+  const treeModules = inIaOrder(modules).map((mod) => {
     // An empty module shows too: one just made, waiting for cases.
     const subs = bySub.get(mod.id) ?? new Map<string | null, CaseTreeCounts>();
     const counts = emptyCounts();
@@ -83,6 +84,28 @@ export async function getCaseTree(projectId: string): Promise<CaseTreeDto> {
     folders: folders.map((folder) => ({ ...folder, ...(byFolder.get(folder.id) ?? emptyCounts()) })),
     modules: treeModules,
   };
+}
+
+/**
+ * Modules in their order, except that within a folder the ones named after
+ * an IA item ("3.3 Multi QR Code") follow their codes: one made after
+ * Organize by IA ran (by accepting a draft) would otherwise sit at the end.
+ * They keep the places they hold; only who holds which changes.
+ */
+function inIaOrder<T extends { name: string; folderId: string | null }>(modules: T[]): T[] {
+  const result = [...modules];
+  const groups = new Map<string | null, number[]>();
+  modules.forEach((mod, index) => {
+    if (!splitIaCode(mod.name).code) return;
+    groups.set(mod.folderId, [...(groups.get(mod.folderId) ?? []), index]);
+  });
+  for (const slots of groups.values()) {
+    const sorted = slots
+      .map((index) => modules[index]!)
+      .sort((a, b) => compareCodes(splitIaCode(a.name).code!, splitIaCode(b.name).code!));
+    slots.forEach((slot, i) => (result[slot] = sorted[i]!));
+  }
+  return result;
 }
 
 const samePlace = (a: CasePlace, b: IaPlacement) => a.module === b.module && (a.subModule ?? null) === b.subModule;

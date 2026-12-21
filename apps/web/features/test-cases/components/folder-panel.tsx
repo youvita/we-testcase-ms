@@ -41,6 +41,7 @@ import {
   isDraggingCases,
 } from "@/features/test-cases/drag-cases";
 import { api, errorMessage } from "@/utils/api-client";
+import { splitIaCode } from "@/utils/ia-placement";
 import type {
   CaseTreeCounts,
   CaseTreeDto,
@@ -72,40 +73,13 @@ const MAX_WIDTH = 520;
 const clampWidth = (value: number) =>
   Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(value)));
 
-const BAR: [ExecutionStatus, string][] = [
-  ["PASSED", "bg-status-passed"],
-  ["FAILED", "bg-status-failed"],
-  ["BLOCKED", "bg-status-blocked"],
-];
-
-/**
- * Latest results as a thin bar — only once something in the folder has been
- * run; before that a grey bar says nothing.
- */
-function ResultBar({ counts }: { counts: CaseTreeCounts }) {
-  if (counts.total === counts.NOT_RUN) return null;
-  const title = [
-    ...BAR.filter(([key]) => counts[key] > 0).map(
-      ([key]) => `${counts[key]} ${EXECUTION_STATUS_LABELS[key]}`,
-    ),
-    `${counts.NOT_RUN} ${EXECUTION_STATUS_LABELS.NOT_RUN}`,
-  ].join(" · ");
-  return (
-    <span
-      className="mt-1 flex h-0.5 w-full overflow-hidden rounded-full bg-muted"
-      title={title}
-    >
-      {BAR.map(([key, color]) =>
-        counts[key] > 0 ? (
-          <span
-            key={key}
-            className={color}
-            style={{ width: `${(counts[key] / counts.total) * 100}%` }}
-          />
-        ) : null,
-      )}
-    </span>
-  );
+/** The latest results in words, for the row's tooltip. */
+function resultsTitle(counts: CaseTreeCounts) {
+  const order: ExecutionStatus[] = ["PASSED", "FAILED", "BLOCKED", "NOT_RUN"];
+  return order
+    .filter((key) => counts[key] > 0)
+    .map((key) => `${counts[key]} ${EXECUTION_STATUS_LABELS[key]}`)
+    .join(" · ");
 }
 
 /*
@@ -175,6 +149,7 @@ function Row({
   onClick,
   muted,
   strong,
+  showPassed,
   menu,
   zone,
   dragModuleId,
@@ -187,12 +162,16 @@ function Row({
   muted?: boolean;
   /** A folder's row: its name in bold. */
   strong?: boolean;
+  /** Shows "passed / total" instead of the count: folders and All test cases. */
+  showPassed?: boolean;
   menu?: React.ReactNode;
   zone?: DropZone;
   /** Lets the row be dragged onto a folder. */
   dragModuleId?: string;
 }) {
   const drop = useDropZone(zone);
+  // "1.1 Enter Verification Code": the IA code in grey, so the name reads first.
+  const { code, label: name } = splitIaCode(label);
   return (
     <div
       {...drop.props}
@@ -227,7 +206,12 @@ function Row({
             )}
             title={label}
           >
-            {label}
+            {code && (
+              <span className="mr-1.5 font-mono text-xs font-normal text-muted-foreground">
+                {code}
+              </span>
+            )}
+            {name}
           </span>
           <span
             className={cn(
@@ -235,11 +219,11 @@ function Row({
               menu &&
                 "group-focus-within/row:invisible group-hover/row:invisible",
             )}
+            title={resultsTitle(counts)}
           >
-            {counts.total}
+            {showPassed ? `${counts.PASSED} / ${counts.total} passed` : counts.total}
           </span>
         </span>
-        <ResultBar counts={counts} />
       </button>
       {menu && (
         <div className="absolute right-0.5 top-0.5 opacity-0 focus-within:opacity-100 group-hover/row:opacity-100">
@@ -846,6 +830,7 @@ export function FolderPanel({
             <Row
               icon={<Layers className="h-3.5 w-3.5" />}
               label="All test cases"
+              showPassed
               counts={total}
               active={moduleId === "ALL" && subModule === "ALL"}
               onClick={() => setParams({ moduleId: null, subModule: null })}
@@ -873,6 +858,7 @@ export function FolderPanel({
                     }
                     label={folder.name}
                     strong
+                    showPassed
                     counts={folder}
                     active={false}
                     onClick={() => toggle(folder.id)}

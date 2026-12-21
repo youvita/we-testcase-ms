@@ -337,8 +337,12 @@ priority and open questions. It has its own page, **Requirements › IA**
   itself sits in *General*. A module the draft creates goes in the folder
   named after its IA module. The **Folders** column, docked full height
   beside the app's menu rail, shows the folders with their modules inside,
-  then the modules in no folder, then each module's sub-modules. Every row has
-  a count and, once run, a bar of latest results. Clicking a folder opens or
+  then the modules in no folder, then each module's sub-modules. Folders (and
+  *All test cases*) show "passed / total", modules and sub-modules their count;
+  an IA code is shown in grey before the name, and within a folder modules
+  named after IA items keep code order. The list's Module column shows the
+  module's name alone — its code and sub-module are in the panel, and in the
+  cell's tooltip. Clicking a folder opens or
   closes it; clicking a module or sub-module filters the list. Folders are
   never a filter. The column starts about 320px wide, resizes by dragging its
   edge (double-click resets) and collapses to a rail of folder and module

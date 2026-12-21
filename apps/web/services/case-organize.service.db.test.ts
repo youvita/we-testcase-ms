@@ -379,4 +379,14 @@ describe("the test case tree", () => {
       ["1.10 Later", 1],
     ]);
   });
+
+  it("lists modules named after IA items in code order within their folder", async () => {
+    const { project, module } = await createProject();
+    const folder = await prisma.moduleFolder.create({ data: { projectId: project.id, name: "QR Collection" } });
+    for (const [position, name] of ["3.1 List", "3.4 Detail", "Custom", "3.3 Multi QR"].entries()) {
+      await prisma.module.create({ data: { projectId: project.id, name, position: position + 1, folderId: folder.id } });
+    }
+    const tree = await getCaseTree(project.id);
+    expect(tree.modules.map((mod) => mod.name)).toEqual([module.name, "3.1 List", "3.3 Multi QR", "Custom", "3.4 Detail"]);
+  });
 });
