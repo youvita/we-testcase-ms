@@ -359,6 +359,12 @@ export const iaLinkSaveSchema = z.object({
 });
 export type IaLinkSaveInput = z.input<typeof iaLinkSaveSchema>;
 
+/** Rename these cases to their IA codes; all of them when none are named. */
+export const iaRenameSchema = z.object({
+  testCaseIds: z.array(z.string().min(1)).max(5000).optional(),
+});
+export type IaRenameInput = z.input<typeof iaRenameSchema>;
+
 /**
  * Rename one of a module's sub-modules on every case in it, or (no `to`)
  * take its cases out of any sub-module.

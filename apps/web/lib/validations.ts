@@ -29,6 +29,7 @@ export {
   moduleFolderAssignSchema,
   iaLinkFindSchema,
   iaLinkSaveSchema,
+  iaRenameSchema,
   subModuleRenameSchema,
   projectCopySchema,
   executionSchema,

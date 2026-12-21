@@ -914,5 +914,23 @@ export type IaLinkStateDto = {
 
 export type IaLinkResult = { linked: number };
 
+/** A case "Rename to IA codes" would give its IA item's TC ID. */
+export type IaRenameDto = {
+  testCaseId: string;
+  from: string;
+  to: string;
+  /** The IA item it is named after: "1.1.1 Code entry and Verify". */
+  item: string;
+  code: string;
+};
+
+/**
+ * What "Rename to IA codes" would do: each case verifying an IA item, whose
+ * TC ID is not yet made from that item's code, and the ID it would get.
+ */
+export type IaRenamePlanDto = { hasIa: boolean; renames: IaRenameDto[] };
+
+export type IaRenameResult = { renamed: number };
+
 /** A browser sign-in to Claude under way: the link to open, and the attempt to finish. */
 export type ClaudeSignInStart = { id: string; url: string; expiresInSeconds: number };

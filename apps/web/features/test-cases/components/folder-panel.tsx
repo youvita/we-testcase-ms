@@ -55,6 +55,7 @@ import {
 } from "./folder-dialogs";
 import { LinkToIaDialog } from "./link-to-ia-dialog";
 import { OrganizeByIaDialog } from "./organize-by-ia-dialog";
+import { RenameToIaDialog } from "./rename-to-ia-dialog";
 
 /** The sub-module filter's value for cases that have none (as in TestCaseFilters). */
 const NO_SUB_MODULE = "-";
@@ -936,6 +937,7 @@ export function FolderPanel({
           <div className="border-t p-1.5">
             <LinkToIaDialog projectId={projectId} />
             <OrganizeByIaDialog projectId={projectId} />
+            <RenameToIaDialog projectId={projectId} />
           </div>
         )}
       </div>

@@ -5,6 +5,7 @@ import { badRequest } from "@/lib/api";
 import { prisma } from "@/lib/prisma";
 import type { ClientResultsPreview, ClientResultsSummary } from "@/types";
 import { cellToString } from "@/utils/excel";
+import { formerIdForms } from "@/utils/former-tc-ids";
 
 import { writeExecution } from "./execution.service";
 import { TEST_CASE_SHEET } from "./uat-checklist-sheets";
@@ -236,8 +237,15 @@ async function resolve(projectId: string, buffer: Buffer) {
 
   const [cases, environment] = await Promise.all([
     prisma.testCase.findMany({
-      where: { projectId, tcId: { in: parsed.rows.map((row) => row.tcId), mode: "insensitive" } },
-      select: { id: true, tcId: true },
+      where: {
+        projectId,
+        OR: [
+          { tcId: { in: parsed.rows.map((row) => row.tcId), mode: "insensitive" } },
+          // A sheet from before "Rename to IA codes" names cases by their former IDs.
+          { formerTcIds: { hasSome: formerIdForms(parsed.rows.map((row) => row.tcId)) } },
+        ],
+      },
+      select: { id: true, tcId: true, formerTcIds: true },
     }),
     parsed.environment
       ? prisma.runEnvironment.findFirst({
@@ -247,6 +255,9 @@ async function resolve(projectId: string, buffer: Buffer) {
       : null,
   ]);
   const caseIds = new Map(cases.map((tc) => [tc.tcId.toLowerCase(), tc.id]));
+  for (const tc of cases) {
+    for (const former of tc.formerTcIds) if (!caseIds.has(former.toLowerCase())) caseIds.set(former.toLowerCase(), tc.id);
+  }
 
   const problems = [...parsed.problems];
   const seen = new Set<string>();

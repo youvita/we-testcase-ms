@@ -457,6 +457,10 @@ model TestCase {
   id             String   @id @default(cuid())
   /// Human-facing identifier from the Excel sheet, e.g. "TC-LOGIN-001".
   tcId           String
+  /// IDs it had before "Rename to IA codes" gave it its IA one, oldest
+  /// first. Client result sheets, Excel re-imports and search still find the
+  /// case by them.
+  formerTcIds    String[] @default([])
   title          String
   preconditions  String?
   steps          String?

@@ -57,6 +57,8 @@ export function buildWhere(
       ? {
           OR: [
             { tcId: { contains: search, mode: "insensitive" } },
+            // Its ID before "Rename to IA codes", typed in full.
+            { formerTcIds: { hasSome: [search, search.toUpperCase()] } },
             { title: { contains: search, mode: "insensitive" } },
             { subModule: { contains: search, mode: "insensitive" } },
             { steps: { contains: search, mode: "insensitive" } },

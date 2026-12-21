@@ -2,6 +2,7 @@ import * as XLSX from "xlsx";
 import type { Platform } from "@prisma/client";
 
 import { includingTrash, prisma } from "@/lib/prisma";
+import { formerIdForms } from "@/utils/former-tc-ids";
 import { badRequest } from "@/lib/api";
 import {
   PLATFORMS,
@@ -74,8 +75,12 @@ async function findExistingTcIds(
   tcIds: string[],
 ): Promise<Map<string, { id: string; trashed: boolean }>> {
   const found = await prisma.testCase.findMany({
-    where: { projectId, tcId: { in: tcIds, mode: "insensitive" }, ...includingTrash },
-    select: { id: true, tcId: true, deletedAt: true },
+    where: {
+      projectId,
+      OR: [{ tcId: { in: tcIds, mode: "insensitive" } }, { formerTcIds: { hasSome: formerIdForms(tcIds) } }],
+      ...includingTrash,
+    },
+    select: { id: true, tcId: true, formerTcIds: true, deletedAt: true },
   });
   const exact = new Set(tcIds);
   const byKey = new Map<string, { id: string; trashed: boolean }>();
@@ -83,6 +88,14 @@ async function findExistingTcIds(
     const key = testCase.tcId.toLowerCase();
     if (!byKey.has(key) || exact.has(testCase.tcId)) {
       byKey.set(key, { id: testCase.id, trashed: testCase.deletedAt !== null });
+    }
+  }
+  // A sheet from before "Rename to IA codes" names a case by its former ID.
+  // Its current ID wins when another case has that ID now.
+  for (const testCase of found) {
+    for (const former of testCase.formerTcIds) {
+      const key = former.toLowerCase();
+      if (!byKey.has(key)) byKey.set(key, { id: testCase.id, trashed: testCase.deletedAt !== null });
     }
   }
   return byKey;
