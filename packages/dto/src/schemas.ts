@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 import {
+  AI_JOB_KINDS,
+  AI_JOB_OUTCOMES,
   AI_MODELS,
   CLOSING_FIX_STATUSES,
   EXECUTION_STATUSES,
@@ -295,6 +297,63 @@ export const testCaseBulkSubModuleSchema = z.object({
 });
 
 export type TestCaseBulkSubModuleInput = z.input<typeof testCaseBulkSubModuleSchema>;
+
+/**
+ * Bulk move to a module — one of the project's, or a new one by name — and
+ * into a sub-module there, or none.
+ */
+export const testCaseMoveSchema = z
+  .object({
+    ids: z
+      .array(z.string().min(1))
+      .min(1, "Select at least one test case")
+      .max(200, "Move at most 200 test cases at a time"),
+    moduleId: z.string().min(1).optional(),
+    newModule: optionalText(120),
+    subModule: optionalText(120),
+  })
+  .refine((input) => Boolean(input.moduleId) !== Boolean(input.newModule), {
+    message: "Choose a module, or name a new one",
+    path: ["moduleId"],
+  });
+
+export type TestCaseMoveInput = z.input<typeof testCaseMoveSchema>;
+
+/** Move every case of a module into another, then remove the emptied one. */
+export const moduleMergeSchema = z.object({
+  targetModuleId: z.string().min(1, "Choose the module to merge into"),
+});
+
+export type ModuleMergeInput = z.input<typeof moduleMergeSchema>;
+
+/** A module's new name; nothing else about it changes. */
+export const moduleRenameSchema = z.object({
+  name: trimmed(120).min(1, "Module name is required"),
+});
+
+/** A folder in the test case list: only groups modules. */
+export const moduleFolderSchema = z.object({
+  name: trimmed(120).min(1, "Folder name is required"),
+});
+export type ModuleFolderInput = z.input<typeof moduleFolderSchema>;
+
+/** Puts a module in a folder; null takes it out of any. */
+export const moduleFolderAssignSchema = z.object({
+  folderId: z.string().min(1).nullable(),
+});
+export type ModuleFolderAssignInput = z.input<typeof moduleFolderAssignSchema>;
+
+/**
+ * Rename one of a module's sub-modules on every case in it, or (no `to`)
+ * take its cases out of any sub-module.
+ */
+export const subModuleRenameSchema = z.object({
+  moduleId: z.string().min(1),
+  from: trimmed(120).min(1),
+  to: optionalText(120),
+});
+
+export type SubModuleRenameInput = z.input<typeof subModuleRenameSchema>;
 
 /**
  * Copy cases, with their scripts, into another project.
@@ -927,6 +986,20 @@ export const testCaseQuerySchema = z.object({
 });
 
 export type TestCaseQuery = z.output<typeof testCaseQuerySchema>;
+
+/** The AI job history's filters and page, from its URL. */
+export const aiJobHistoryQuerySchema = z.object({
+  /** Summary, error or the person who started it. */
+  q: z.string().trim().max(200).optional(),
+  kind: z.enum(AI_JOB_KINDS).optional(),
+  status: z.enum(AI_JOB_OUTCOMES).optional(),
+  /** Started by this person. */
+  by: z.string().min(1).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(25),
+});
+
+export type AiJobHistoryQuery = z.output<typeof aiJobHistoryQuerySchema>;
 
 /**
  * One question to the requirements chat, with the conversation so far. The

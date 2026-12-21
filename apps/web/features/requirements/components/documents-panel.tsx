@@ -83,7 +83,8 @@ import type { StartAi } from "./requirements-workspace";
 import { StoryboardDialog } from "./storyboard-dialog";
 import { IaDraftDialog, draftableDocs } from "@/features/ia/components/ia-draft-dialog";
 
-const ACCEPT = ".pdf,.docx,.md,.markdown,.txt,.html,.htm,.json,.yaml,.yml,.xlsx,.xls,.csv";
+/** As utils/document-text.ts takes them: PRD and FRD, the IA, and API specs. */
+const ACCEPT = ".pdf,.docx,.md,.markdown,.xlsx,.xls,.json,.yaml,.yml";
 /** Swagger / OpenAPI specs and Postman collections come as JSON or YAML. */
 const isSpecFile = (name: string) => /\.(json|ya?ml)$/i.test(name);
 
@@ -101,6 +102,26 @@ const FOLDER_HELP =
   "Keeps one feature's documents together, e.g. its PRD and FRD under \"Billing\". The Documents and Requirements lists are grouped by folder. Leave it empty if you don't need it.";
 
 const KIND_LABELS: Record<RequirementDocKind, string> = { PRD: "PRD", FRD: "FRD", OTHER: "Other spec" };
+
+/** The types a PDF, Word, Markdown or pasted document can be given on upload. */
+const CHOOSABLE_KINDS = ["PRD", "FRD"] as const;
+
+/**
+ * A file whose type is not chosen: an API spec, or a spreadsheet that is not
+ * the IA template (an API spec in columns, or a requirements list). It is read
+ * straight into requirements, so it goes up as Other. Null for a PDF, Word or
+ * Markdown file, whose type decides whether it is background (PRD) or generates the IA (FRD).
+ */
+function fixedKind(name: string): { label: string; hint: string } | null {
+  if (isSpecFile(name)) return { label: "API spec", hint: "An API spec: each endpoint becomes a requirement." };
+  if (/\.xlsx?$/i.test(name)) {
+    return {
+      label: "Spreadsheet",
+      hint: "Read straight into requirements: an API spec in columns gives one per endpoint, a requirements list one per row.",
+    };
+  }
+  return null;
+}
 
 export function DocumentsPanel({
   projectId,
@@ -540,7 +561,7 @@ export function DocumentsPanel({
           title="No documents yet"
           description={
             canManage
-              ? "Step 1: add the PRD and FRD — PDF, Word, Markdown or HTML — then Generate IA: the AI reads them into the IA, whose items are the requirements. A Swagger / OpenAPI spec or Postman collection is read straight into requirements, one per endpoint."
+              ? "Step 1: add the PRD and FRD — PDF, Word or Markdown — then Generate IA: the AI reads them into the IA, whose items are the requirements. A Swagger / OpenAPI spec or Postman collection is read straight into requirements, one per endpoint."
               : "QA has not added any requirement documents to this project yet."
           }
           action={
@@ -872,7 +893,7 @@ function UploadDialog({
     const added: { id: string; kind: RequirementDocKind }[] = [];
     try {
       for (const one of files) {
-        const chosen = kinds[one.name];
+        const chosen = fixedKind(one.name) ? "OTHER" : kinds[one.name];
         const form = new FormData();
         form.append("file", one);
         form.append("title", "");
@@ -923,7 +944,7 @@ function UploadDialog({
         id: string;
         kind?: RequirementDocKind;
       };
-      const chosen = kind === "AUTO" ? undefined : kind;
+      const chosen = fixed ? "OTHER" : kind === "AUTO" ? undefined : kind;
       if (mode === "file") {
         if (!file) throw new Error("Choose a file to upload");
         if (isIaSheet && onIaImported) {
@@ -965,19 +986,16 @@ function UploadDialog({
   }
 
   // What happens to it, as far as can be told before its text is read.
-  const named = file && isSpecFile(file.name) ? "OTHER" : kindNamedIn({ title, fileName: file?.name });
+  const fixed = mode === "file" && file ? fixedKind(file.name) : null;
+  const named = kindNamedIn({ title, fileName: mode === "file" ? file?.name : null });
   const effective = kind === "AUTO" ? named : kind;
   const auto = kind === "AUTO";
   const kindHint =
     effective === "PRD"
-      ? `${auto ? "Looks like a PRD. " : ""}Used as background only — no requirements are listed from it.`
-      : file && isSpecFile(file.name) && auto
-        ? "Looks like an API spec. Each endpoint becomes a requirement."
-        : effective === "FRD"
-          ? `${auto ? "Looks like an FRD. " : ""}The IA is generated from it straight away, for you to review before it is applied.`
-          : effective === "OTHER"
-          ? `${auto ? "Looks like a spec. " : ""}Its requirements are listed, ready for test cases.`
-          : "We check the file name and first page. A PRD is used as background only; anything else has its requirements listed.";
+      ? `${auto ? "Looks like a PRD. " : ""}Background for the IA: no requirements are listed from it.`
+      : effective === "FRD"
+        ? `${auto ? "Looks like an FRD. " : ""}The IA is generated from it straight away, for you to review before it is applied.`
+        : "A PRD is background for the IA; an FRD generates the IA. We look for PRD or FRD in the name and first page — if neither is there, it is read straight into requirements without the IA, so choose one to be sure.";
 
   const ready =
     mode === "file"
@@ -1061,8 +1079,8 @@ function UploadDialog({
                       {newVersionOf ? "Choose a file" : "Choose or drop files"}
                     </span>
                     <span className="text-xs">
-                      {newVersionOf ? "" : "One or several, e.g. the PRD and the FRD. "}PDF, Word, Excel, CSV, Markdown, text,
-                      HTML, Swagger / OpenAPI or Postman — up to 20 MB each
+                      {newVersionOf ? "" : "One or several, e.g. the PRD and the FRD. "}PRD and FRD as PDF, Word or Markdown,
+                      the IA as Excel, API specs as Swagger / OpenAPI or Postman — up to 20 MB each
                     </span>
                   </>
                 )}
@@ -1078,7 +1096,8 @@ function UploadDialog({
               {multi && (
                 <ul className="space-y-1.5">
                   {files.map((one) => {
-                    const guess = isSpecFile(one.name) ? "OTHER" : kindNamedIn({ fileName: one.name });
+                    const guess = kindNamedIn({ fileName: one.name });
+                    const fixedOne = fixedKind(one.name);
                     return (
                       <li key={one.name} className="flex items-center gap-2 rounded-md border px-2 py-1.5 text-sm">
                         <FileText className="size-4 shrink-0 text-muted-foreground" />
@@ -1087,6 +1106,10 @@ function UploadDialog({
                         </span>
                         {iaSheetsAmong.includes(one.name) ? (
                           <span className="shrink-0 text-xs text-status-blocked">IA template: add it on its own</span>
+                        ) : fixedOne ? (
+                          <span className="shrink-0 text-xs text-muted-foreground" title={fixedOne.hint}>
+                            {fixedOne.label}
+                          </span>
                         ) : (
                           <Select
                             value={kinds[one.name] ?? "AUTO"}
@@ -1099,7 +1122,7 @@ function UploadDialog({
                             </SelectTrigger>
                             <SelectContent>
                               <SelectItem value="AUTO">Detect{guess ? ` (${KIND_LABELS[guess]})` : ""}</SelectItem>
-                              {REQUIREMENT_DOC_KINDS.map((option) => (
+                              {CHOOSABLE_KINDS.map((option) => (
                                 <SelectItem key={option} value={option}>
                                   {KIND_LABELS[option]}
                                 </SelectItem>
@@ -1186,22 +1209,29 @@ function UploadDialog({
           {!newVersionOf && !isIaSheet && !multi && (
             <section className="space-y-3">
               <StepHeading n={2} title="Check its type" />
-              <div className="grid gap-3 sm:grid-cols-2 sm:items-center">
-                <Select value={kind} onValueChange={(value) => setKind(value as RequirementDocKind | "AUTO")}>
-                  <SelectTrigger id="doc-kind" aria-label="Type">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="AUTO">Detect automatically</SelectItem>
-                    {REQUIREMENT_DOC_KINDS.map((option) => (
-                      <SelectItem key={option} value={option}>
-                        {KIND_LABELS[option]}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <p className="text-xs leading-snug text-muted-foreground">{kindHint}</p>
-              </div>
+              {fixed ? (
+                <p className="rounded-md border bg-muted/40 px-3 py-2 text-sm">
+                  <span className="font-medium">{fixed.label}.</span>{" "}
+                  <span className="text-muted-foreground">{fixed.hint}</span>
+                </p>
+              ) : (
+                <div className="grid gap-3 sm:grid-cols-2 sm:items-center">
+                  <Select value={kind} onValueChange={(value) => setKind(value as RequirementDocKind | "AUTO")}>
+                    <SelectTrigger id="doc-kind" aria-label="Type">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="AUTO">Detect automatically</SelectItem>
+                      {CHOOSABLE_KINDS.map((option) => (
+                        <SelectItem key={option} value={option}>
+                          {KIND_LABELS[option]}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs leading-snug text-muted-foreground">{kindHint}</p>
+                </div>
+              )}
             </section>
           )}
 

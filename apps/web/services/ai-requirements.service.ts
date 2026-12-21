@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { badRequest, notFound } from "@/lib/api";
 import { AiError, askClaude, parseJsonReply } from "@/lib/claude";
 import { apiSpecIdentifier, isConvertedApiSpec } from "@/utils/openapi-markdown";
+import { iaPlacement } from "@/utils/ia-placement";
 import { splitOpenQuestions } from "@/utils/open-questions";
 import type { SessionUser } from "@/lib/session";
 import {
@@ -21,6 +22,7 @@ import { splitDocument } from "@/utils/document-text";
 import { cleanGenerated } from "./clean-case-text.service";
 import { telegramRequirementsToVerify } from "./telegram.service";
 import { defineJob, enqueueJob } from "./ai-job.service";
+import { currentIaItems } from "./ia.service";
 import { resolveProjectPlatform } from "./project.service";
 import {
   assertNotIaSource,
@@ -416,6 +418,8 @@ type RequirementForPrompt = {
   acceptanceCriteria: string | null;
   openQuestions: string | null;
   testCases: { testCase: { title: string } }[];
+  /** Titles of drafts still waiting in Review drafts for this requirement. */
+  pendingDrafts?: string[];
 };
 
 function generatePrompt(options: {
@@ -438,8 +442,13 @@ function generatePrompt(options: {
         req.description && `Description: ${req.description}`,
         req.acceptanceCriteria && `Acceptance criteria:\n${req.acceptanceCriteria}`,
         req.openQuestions && `Open questions:\n${req.openQuestions}`,
-        req.testCases.length > 0 &&
-          `Already covered by (do not duplicate):\n${req.testCases.map((link) => `- ${link.testCase.title}`).join("\n")}`,
+        (req.testCases.length > 0 || (req.pendingDrafts?.length ?? 0) > 0) &&
+          `Already covered by (do not duplicate):\n${[
+            ...req.testCases.map((link) => link.testCase.title),
+            ...(req.pendingDrafts ?? []).map((title) => `${title} (draft waiting for review)`),
+          ]
+            .map((title) => `- ${title}`)
+            .join("\n")}`,
       ]
         .filter(Boolean)
         .join("\n"),
@@ -668,7 +677,7 @@ defineJob("GENERATE_TEST_CASES", async (job) => {
       if (index < done) continue;
       // Read per batch, so modules and coverage added by earlier batches —
       // or by QA meanwhile — are taken into account.
-      const [requirements, modules] = await Promise.all([
+      const [requirements, modules, ia] = await Promise.all([
         prisma.requirement.findMany({
           where: { id: { in: ids } },
           orderBy: { position: "asc" },
@@ -681,6 +690,7 @@ defineJob("GENERATE_TEST_CASES", async (job) => {
             acceptanceCriteria: true,
             openQuestions: true,
             section: true,
+            doc: { select: { iaManaged: true } },
             testCases: {
               where: { testCase: { deletedAt: null } },
               select: { testCase: { select: { title: true } } },
@@ -688,8 +698,20 @@ defineJob("GENERATE_TEST_CASES", async (job) => {
           },
         }),
         moduleOutline(projectId),
+        currentIaItems(projectId),
       ]);
       if (requirements.length === 0) continue;
+      // Drafts not reviewed yet count as covered too, so drafting again
+      // before Review drafts is worked through does not write them twice.
+      const pending = await prisma.testCaseDraft.findMany({
+        where: { projectId, status: "PENDING", requirementIds: { hasSome: ids } },
+        select: { title: true, requirementIds: true },
+        orderBy: { createdAt: "asc" },
+      });
+      const withPending = requirements.map((req) => ({
+        ...req,
+        pendingDrafts: pending.filter((d) => d.requirementIds.includes(req.id)).map((d) => d.title),
+      }));
       const source = await sourceBackground([...new Set(requirements.map((req) => req.docId))]);
 
       const reply = await askClaude({
@@ -705,12 +727,17 @@ defineJob("GENERATE_TEST_CASES", async (job) => {
           instructions: input.instructions,
           background,
           source,
-          requirements,
+          requirements: withPending,
         }),
       });
 
       const idByCode = new Map(requirements.map((req) => [req.code, req.id]));
       const moduleById = new Map(requirements.map((req) => [req.id, moduleFromSection(req.section)]));
+      // An IA requirement's case goes under its IA module and feature, so the
+      // test case list follows the IA however the model named things.
+      const placeById = new Map(
+        requirements.map((req) => [req.id, req.doc.iaManaged ? iaPlacement(ia, req.code) : null]),
+      );
       const cases = parseItems(reply, "testCases", draftReplySchema).map(cleanGenerated);
 
       // Cancelled: earlier batches' drafts stay for review; this one is not saved.
@@ -724,12 +751,15 @@ defineJob("GENERATE_TEST_CASES", async (job) => {
           // similar existing one the model picked.
           const named = linked.map((id) => moduleById.get(id)).find(Boolean)
             ?? (requirements.length === 1 ? moduleById.get(requirements[0]!.id) : undefined);
+          // The first requirement places it, as it names its TC ID on accept.
+          const firstId = linked[0] ?? (requirements.length === 1 ? requirements[0]!.id : undefined);
+          const placed = firstId ? placeById.get(firstId) : null;
           return {
             projectId,
             jobId,
             origin: "REQUIREMENTS" as const,
-            moduleName: named ?? testCase.module,
-            subModule: testCase.subModule,
+            moduleName: placed?.module ?? named ?? testCase.module,
+            subModule: placed ? placed.subModule : testCase.subModule,
             title: testCase.title,
             preconditions: testCase.preconditions ?? null,
             steps: testCase.steps ?? null,

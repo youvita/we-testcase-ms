@@ -29,10 +29,9 @@ import {
 } from "@/services/requirement.service";
 import { listPendingDrafts } from "@/services/test-case-draft.service";
 import { getIa } from "@/services/ia.service";
+import { REQUIREMENT_JOB_KINDS } from "@/utils/ai-job";
 
 export const metadata: Metadata = { title: "Requirements" };
-
-const REQUIREMENT_JOB_KINDS = ["EXTRACT_REQUIREMENTS", "GENERATE_TEST_CASES", "EXPLORE_APP", "DRAFT_IA"] as const;
 
 export default async function RequirementsPage({
   params,

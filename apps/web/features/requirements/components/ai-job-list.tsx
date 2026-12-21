@@ -1,47 +1,42 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Ban, CheckCircle2, Clock, History, Loader2, RotateCcw, Square, X, XCircle } from "lucide-react";
-import { toast } from "sonner";
+import Link from "next/link";
+import { Ban, History, Loader2, RotateCcw, Square, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import type { AiJobDto, ExploreAppResult } from "@wetestcase/dto";
-import { api, errorMessage } from "@/utils/api-client";
+import { REQUIREMENT_JOB_KINDS } from "@/utils/ai-job";
 import { formatRelative } from "@/utils/format";
+import {
+  JobIcon,
+  KIND_LABELS,
+  Observations,
+  isActive,
+  isCancelled,
+  isFixed,
+  isSubscriptionError,
+  isSuperseded,
+  mergeNewestFirst,
+} from "./ai-job-parts";
 
-const KIND_LABELS: Record<AiJobDto["kind"], string> = {
-  EXTRACT_REQUIREMENTS: "Reading document",
-  GENERATE_TEST_CASES: "Drafting test cases",
-  WRITE_SCRIPT: "Writing a script",
-  TRIAGE_FAILURE: "Explaining a failure",
-  EXPLORE_APP: "Exploring the app",
-  GENERATE_FRD: "Writing an FRD",
-  SUGGEST_CASE_UPDATE: "Updating a case from a PO answer",
-  DRAFT_IA: "Drafting the IA",
-};
+export { isSubscriptionError };
 
 /** The kinds of job the Requirements page shows, as a query string. */
-export const REQUIREMENT_JOBS_QUERY =
-  "kind=EXTRACT_REQUIREMENTS&kind=GENERATE_TEST_CASES&kind=EXPLORE_APP&kind=DRAFT_IA";
+export const REQUIREMENT_JOBS_QUERY = REQUIREMENT_JOB_KINDS.map((kind) => `kind=${kind}`).join("&");
 
 /** How many finished jobs to keep on screen under the running ones. */
 const RECENT = 3;
-/** How far back "Show history" goes. */
-const HISTORY_LIMIT = 50;
-
-/** The bridge's answer when the subscription token is missing or refused. */
-export function isSubscriptionError(error: string | null): boolean {
-  return /subscription/i.test(error ?? "");
-}
 
 /**
  * Running AI work with its progress, and the last few results.
  *
  * A failure that a later run has since done successfully is left out, and
- * finished rows can be dismissed — per person, in this browser. The
- * history lists everything, dismissed and fixed included.
+ * finished rows can be dismissed — per person, in this browser. View history
+ * goes to every job as a table (requirements/ai-jobs), dismissed and fixed
+ * included.
  */
 export function AiJobList({
   projectId,
@@ -59,32 +54,13 @@ export function AiJobList({
   const [retrying, setRetrying] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState<string | null>(null);
   const [dismissed, setDismissed] = useDismissed(projectId);
-  const [showHistory, setShowHistory] = useState(false);
-  const [history, setHistory] = useState<AiJobDto[] | null>(null);
 
-  useEffect(() => {
-    if (!showHistory) return;
-    let cancelled = false;
-    api
-      .get<AiJobDto[]>(`/api/projects/${projectId}/ai-jobs?${REQUIREMENT_JOBS_QUERY}&limit=${HISTORY_LIMIT}`)
-      .then((loaded) => {
-        if (!cancelled) setHistory(loaded);
-      })
-      .catch((error) => toast.error(errorMessage(error)));
-    return () => {
-      cancelled = true;
-    };
-  }, [showHistory, projectId]);
-
-  // The live list wins for any job in both: it is the one being polled.
-  const all = mergeNewestFirst(jobs, showHistory ? (history ?? []) : []);
+  const all = mergeNewestFirst(jobs, []);
   const active = all.filter(isActive);
   const finished = all.filter((job) => !isActive(job));
-  const shown = showHistory
-    ? finished
-    : finished
-        .slice(0, RECENT)
-        .filter((job) => !dismissed.has(job.id) && !(job.status === "FAILED" && isFixed(job, all)));
+  const shown = finished
+    .slice(0, RECENT)
+    .filter((job) => !dismissed.has(job.id) && !(job.status === "FAILED" && isFixed(job, all)));
 
   if (active.length === 0 && finished.length === 0) return null;
 
@@ -110,38 +86,20 @@ export function AiJobList({
 
   const rows = [...active, ...shown];
   const historyLink = (
-    <Button
-      variant="ghost"
-      size="sm"
-      className="h-7 text-muted-foreground"
-      onClick={() => setShowHistory(true)}
-    >
-      <History className="mr-1.5 size-3.5" />
-      {rows.length === 0 ? "AI job history" : "View history"}
+    <Button variant="ghost" size="sm" className="h-7 text-muted-foreground" asChild>
+      <Link href={`/projects/${projectId}/requirements/ai-jobs`}>
+        <History className="mr-1.5 size-3.5" />
+        {rows.length === 0 ? "AI job history" : "View history"}
+      </Link>
     </Button>
   );
 
   // Everything recent dismissed or fixed: no empty card, just the way back in.
-  if (!showHistory && rows.length === 0) {
-    return <div className="flex justify-end">{historyLink}</div>;
-  }
+  if (rows.length === 0) return <div className="flex justify-end">{historyLink}</div>;
 
   return (
     <Card>
       <CardContent className="divide-y p-0">
-        {showHistory && (
-          <div className="flex items-center justify-between px-4 py-2">
-            <span className="text-sm font-medium">AI job history</span>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 text-muted-foreground"
-              onClick={() => setShowHistory(false)}
-            >
-              Hide
-            </Button>
-          </div>
-        )}
         {rows.map((job) => (
           <JobRow
             key={job.id}
@@ -152,26 +110,10 @@ export function AiJobList({
             onRetry={() => void retry(job)}
             cancelling={cancelling === job.id}
             onCancel={onCancel && isActive(job) ? () => void cancel(job) : undefined}
-            onDismiss={
-              showHistory || isActive(job)
-                ? undefined
-                : () => setDismissed(new Set(dismissed).add(job.id))
-            }
+            onDismiss={isActive(job) ? undefined : () => setDismissed(new Set(dismissed).add(job.id))}
           />
         ))}
-        {showHistory && history === null && (
-          <div className="flex justify-center py-3">
-            <Loader2 className="size-4 animate-spin text-muted-foreground" />
-          </div>
-        )}
-        {showHistory && history !== null && history.length >= HISTORY_LIMIT && (
-          <p className="px-4 py-2 text-center text-xs text-muted-foreground">
-            Showing the latest {HISTORY_LIMIT}.
-          </p>
-        )}
-        {!showHistory && finished.length > 0 && (
-          <div className="flex justify-end px-2 py-1">{historyLink}</div>
-        )}
+        {finished.length > 0 && <div className="flex justify-end px-2 py-1">{historyLink}</div>}
       </CardContent>
     </Card>
   );
@@ -275,40 +217,6 @@ function JobRow({
   );
 }
 
-function isActive(job: AiJobDto): boolean {
-  return job.status === "QUEUED" || job.status === "RUNNING";
-}
-
-/** Stopped by a person (or before it started), not failed. See cancelJob and stopQueuedJobs. */
-function isCancelled(job: AiJobDto): boolean {
-  return job.status === "FAILED" && /^(Cancelled by |Stopped before it started)/.test(job.error ?? "");
-}
-
-/** Both lists, one row per job, newest first. */
-function mergeNewestFirst(primary: AiJobDto[], extra: AiJobDto[]): AiJobDto[] {
-  const byId = new Map(extra.map((job) => [job.id, job]));
-  for (const job of primary) byId.set(job.id, job);
-  return Array.from(byId.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-}
-
-/** `later` set out to do at least everything `job` did. */
-function covers(later: AiJobDto, job: AiJobDto): boolean {
-  if (later.kind !== job.kind || later.createdAt <= job.createdAt) return false;
-  // Kinds without targets fall back to the document, as before targets existed.
-  if (job.targets.length === 0) return later.docId === job.docId;
-  return job.targets.every((target) => later.targets.includes(target));
-}
-
-/** Started again already, whatever came of it. */
-function isSuperseded(job: AiJobDto, jobs: AiJobDto[]): boolean {
-  return jobs.some((later) => covers(later, job));
-}
-
-/** A later run did the same work and succeeded. */
-function isFixed(job: AiJobDto, jobs: AiJobDto[]): boolean {
-  return jobs.some((later) => later.status === "SUCCEEDED" && covers(later, job));
-}
-
 /**
  * Jobs this person has dismissed on this project. Kept in the browser: it is
  * one person's tidying, not something to hide from the rest of the team.
@@ -340,31 +248,3 @@ function useDismissed(projectId: string) {
   return [dismissed, setDismissed] as const;
 }
 
-function JobIcon({ status }: { status: AiJobDto["status"] }) {
-  const className = "mt-0.5 size-4 shrink-0";
-  switch (status) {
-    case "RUNNING":
-      return <Loader2 className={`${className} animate-spin text-primary`} />;
-    case "QUEUED":
-      return <Clock className={`${className} text-muted-foreground`} />;
-    case "SUCCEEDED":
-      return <CheckCircle2 className={`${className} text-status-passed`} />;
-    case "FAILED":
-      return <XCircle className={`${className} text-status-failed`} />;
-  }
-}
-
-/** What Claude noticed while exploring that is not a test case. */
-function Observations({ result }: { result: ExploreAppResult | null }) {
-  if (!result?.observations.length) return null;
-  return (
-    <div className="text-xs">
-      <p className="font-medium text-foreground">The AI also noticed</p>
-      <ul className="list-disc space-y-0.5 pl-4 text-muted-foreground">
-        {result.observations.map((note, index) => (
-          <li key={index}>{note}</li>
-        ))}
-      </ul>
-    </div>
-  );
-}

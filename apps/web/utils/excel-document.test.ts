@@ -76,12 +76,10 @@ describe("a requirements list in Excel", () => {
     expect(text).not.toContain("- Level *: Module");
   });
 
-  it("reads a UTF-8 CSV without mangling it", async () => {
-    const text = await extractDocumentText({
-      fileName: "reqs.csv",
-      buffer: Buffer.from("ID,Description\nFR-01,អតិថិជនអាចបង់ប្រាក់វិក្កយបត្រតាម KHQR បាន\n"),
-    });
-    expect(text).toContain("- Description: អតិថិជនអាចបង់ប្រាក់វិក្កយបត្រតាម KHQR បាន");
+  it("refuses a CSV: the IA is uploaded as Excel", async () => {
+    await expect(
+      extractDocumentText({ fileName: "reqs.csv", buffer: Buffer.from("ID,Description\nFR-01,Pay a bill by KHQR\n") }),
+    ).rejects.toThrow(/can't be uploaded here/);
   });
 });
 
@@ -185,4 +183,22 @@ it("folds an endpoint's own sheet into its section, with sample secrets hidden",
   expect(text).not.toMatch(/eyJ[\w-]{8,}\./);
   // The detail sheet is not repeated as a section of its own.
   expect(text).not.toContain("## Get Access token");
+});
+
+describe("Markdown", () => {
+  it("reads a Markdown PRD as it is, headings kept", async () => {
+    const text = await extractDocumentText({
+      fileName: "Billing PRD.md",
+      buffer: Buffer.from("# Billing PRD\n\n## Goals\n\nCustomers pay their bills by KHQR from the app, any time of day.\n"),
+    });
+    expect(text).toContain("## Goals");
+  });
+
+  it("still refuses plain text and HTML", async () => {
+    for (const fileName of ["notes.txt", "page.html"]) {
+      await expect(
+        extractDocumentText({ fileName, buffer: Buffer.from("Some text that is long enough to count as a document.") }),
+      ).rejects.toThrow(/can't be uploaded here/);
+    }
+  });
 });

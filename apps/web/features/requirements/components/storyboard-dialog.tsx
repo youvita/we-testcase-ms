@@ -1,94 +1,63 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import type { ExecutionStatus } from "@prisma/client";
 import {
   AlertTriangle,
-  CheckCircle2,
-  Circle,
-  CircleDashed,
-  CircleSlash,
-  LayoutTemplate,
+  Keyboard,
   Loader2,
+  Map as MapIcon,
   Maximize,
-  MessageSquare,
   Minus,
   Plus,
+  Rows3,
+  RotateCcw,
+  Search,
+  SquareStack,
   X,
-  XCircle,
 } from "lucide-react";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { StatusBadge } from "@/components/shared/status-badge";
+import { Input } from "@/components/ui/input";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { StoryboardDto, StoryboardItemDto } from "@wetestcase/dto";
 import { api, errorMessage } from "@/utils/api-client";
-import { layoutStoryboard, type Placed } from "@/utils/storyboard";
+import { layoutStoryboard } from "@/utils/storyboard";
+import {
+  NO_FILTER,
+  WORST,
+  boundsOf,
+  isFiltering,
+  itemMatches,
+  itemState,
+  modulesOf,
+  screenMatches,
+  worstState,
+  type ItemState,
+  type StoryboardFilter,
+} from "@/utils/storyboard-view";
+import { Edges, ScreenCard, STATE_ICON, StateIcon, drawEdges, type CardBox } from "./storyboard-parts";
+import { ItemPanel, ScreenPanel } from "./storyboard-panels";
 
 /**
  * An IA document as a storyboard: a card per screen, the features done there
  * with how their test cases went, and arrows for where the user goes next —
- * read like a CI pipeline graph. Drag to move around; Ctrl/⌘ + scroll or the
- * buttons to zoom.
+ * read like a CI pipeline graph.
+ *
+ * Search and the status chips pick out screens and features; a screen's title
+ * opens how users get there and where they go next. Cards can be dragged to
+ * where they read best and are kept there in this browser, per document
+ * version; Compact leaves the feature rows out to see a big flow at once.
  */
 
-type ItemState = ExecutionStatus | "NONE";
-
-/** How an item's test cases went: the worst of them, or none yet. */
-function itemState(item: StoryboardItemDto): ItemState {
-  const statuses = item.testCases.map((tc) => tc.status);
-  if (!statuses.length) return "NONE";
-  if (statuses.includes("FAILED")) return "FAILED";
-  if (statuses.includes("BLOCKED")) return "BLOCKED";
-  if (statuses.every((status) => status === "PASSED")) return "PASSED";
-  return "NOT_RUN";
-}
-
-const WORST: ItemState[] = ["FAILED", "BLOCKED", "NOT_RUN", "PASSED", "NONE"];
-
-const STATE_ICON: Record<ItemState, { icon: typeof Circle; className: string; label: string }> = {
-  PASSED: { icon: CheckCircle2, className: "text-status-passed", label: "All test cases passed" },
-  FAILED: { icon: XCircle, className: "text-status-failed", label: "A test case failed" },
-  BLOCKED: { icon: CircleSlash, className: "text-status-blocked", label: "A test case is blocked" },
-  NOT_RUN: { icon: CircleDashed, className: "text-muted-foreground", label: "Not run yet" },
-  NONE: { icon: Circle, className: "text-muted-foreground/40", label: "No test cases yet" },
-};
-
-function StateIcon({ state, className }: { state: ItemState; className?: string }) {
-  const { icon: Icon, className: tone, label } = STATE_ICON[state];
-  return <Icon className={cn("size-4 shrink-0", tone, className)} aria-label={label} />;
-}
-
-const CHANGE_STYLES: Record<string, string> = {
-  new: "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
-  updated: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
-  removed: "border-border bg-muted text-muted-foreground",
-  "bug fix": "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300",
-};
-
-function ChangeTag({ change }: { change: string }) {
-  if (!change) return null;
-  return (
-    <span
-      className={cn(
-        "shrink-0 rounded border px-1 py-px text-[10px] font-medium uppercase leading-none tracking-wide",
-        CHANGE_STYLES[change.toLowerCase()] ?? "border-border text-muted-foreground",
-      )}
-    >
-      {change}
-    </span>
-  );
-}
-
 const PAD = 48;
-const MIN_SCALE = 0.25;
+const MIN_SCALE = 0.2;
 const MAX_SCALE = 2;
-const FIT_MIN_SCALE = 0.8;
-/** The arrows leave and arrive at the card's title row, as in a pipeline graph. */
-const PORT_Y = 22;
+const FIT_MIN_SCALE = 0.6;
+const GRID = 8;
 
 export function StoryboardDialog({
   projectId,
@@ -118,8 +87,8 @@ export function StoryboardDialog({
 
   return (
     <Dialog open={docId !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="flex h-[100dvh] max-w-none flex-col gap-0 p-0 sm:h-[92vh] sm:w-[96vw] sm:max-w-[96vw]">
-        <div className="border-b px-5 py-4 pr-12">
+      <DialogContent className="flex h-[100dvh] max-w-none flex-col gap-0 p-0 sm:h-[94vh] sm:w-[97vw] sm:max-w-[97vw]">
+        <div className="border-b px-5 py-3 pr-12">
           <DialogTitle className="flex flex-wrap items-center gap-2">
             Storyboard
             {board && (
@@ -130,8 +99,9 @@ export function StoryboardDialog({
             )}
           </DialogTitle>
           <DialogDescription className="mt-1">
-            Each card is a screen with the features done on it. Arrows show where the user goes next, as written in
-            the IA sheet&apos;s Navigation Path and Next Screen.
+            Each card is a screen with the features done on it; arrows show where the user goes next, as written in the IA
+            sheet&apos;s Navigation Path and Next Screen. Click a screen&apos;s title to see its ways in and out, or drag it
+            to move it.
           </DialogDescription>
           {board && <Summary board={board} />}
         </div>
@@ -151,7 +121,7 @@ export function StoryboardDialog({
             No screens yet: fill in Navigation Path and Next Screen on the IA sheet, then upload it as a new version.
           </p>
         ) : (
-          <Board projectId={projectId} board={board} />
+          <Board key={`${board.docId}:${board.version}`} projectId={projectId} board={board} />
         )}
       </DialogContent>
     </Dialog>
@@ -170,7 +140,7 @@ function Summary({ board }: { board: StoryboardDto }) {
   }
   const features = board.items.filter((item) => !/^module$/i.test(item.level)).length;
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+    <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
       <span>
         {board.screens.length} screen{board.screens.length === 1 ? "" : "s"} · {features} feature
         {features === 1 ? "" : "s"} · {seen.size} test case{seen.size === 1 ? "" : "s"}
@@ -196,47 +166,176 @@ function Summary({ board }: { board: StoryboardDto }) {
           </svg>
           navigation path
         </span>
+        <span className="flex items-center gap-1.5">
+          <span className="inline-block h-2.5 w-4 rounded-sm border border-dashed border-muted-foreground/60" aria-hidden />
+          dialog or message
+        </span>
       </span>
     </div>
   );
 }
 
-function Board({ projectId, board }: { projectId: string; board: StoryboardDto }) {
-  const layout = useMemo(() => layoutStoryboard(board), [board]);
-  const items = useMemo(() => new Map(board.items.map((item) => [item.id, item])), [board]);
-  const viewport = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState({ scale: 1, x: PAD, y: PAD });
-  const [hovered, setHovered] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
-  const drag = useRef<{ x: number; y: number; startX: number; startY: number } | null>(null);
+// ── Saved choices ─────────────────────────────────────────────────────────
 
-  const width = layout.width + PAD * 2;
-  const height = layout.height + PAD * 2 + 26 * layout.back.size + 24;
+type Positions = Record<string, { x: number; y: number }>;
+
+const COMPACT_KEY = "wtc:storyboard-compact";
+
+function readStored<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStored(key: string, value: unknown) {
+  try {
+    if (value === null) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Private mode or storage full: the choice lasts until the dialog closes.
+  }
+}
+
+/** Where the person moved cards to, kept in this browser per document version and card size. */
+function useMovedCards(key: string) {
+  const [state, setState] = useState(() => ({ key, positions: readStored<Positions>(key, {}), dirty: false }));
+  if (state.key !== key) setState({ key, positions: readStored<Positions>(key, {}), dirty: false });
+
+  useEffect(() => {
+    if (!state.dirty) return;
+    writeStored(state.key, Object.keys(state.positions).length ? state.positions : null);
+  }, [state]);
+
+  const move = useCallback(
+    (card: string, x: number, y: number) =>
+      setState((current) => ({ ...current, positions: { ...current.positions, [card]: { x, y } }, dirty: true })),
+    [],
+  );
+  const reset = useCallback(() => setState((current) => ({ ...current, positions: {}, dirty: true })), []);
+  return { moved: state.key === key ? state.positions : {}, move, reset };
+}
+
+// ── Board ─────────────────────────────────────────────────────────────────
+
+type Panel = { kind: "screen"; key: string } | { kind: "item"; id: string; from: string | null } | null;
+
+type Drag =
+  | { kind: "pan"; x: number; y: number; startX: number; startY: number }
+  | { kind: "card"; key: string; x: number; y: number; startX: number; startY: number; moved: boolean };
+
+function Board({ projectId, board }: { projectId: string; board: StoryboardDto }) {
+  const [compact, setCompactState] = useState(() => readStored<boolean>(COMPACT_KEY, false));
+  const setCompact = (value: boolean) => {
+    setCompactState(value);
+    writeStored(COMPACT_KEY, value || null);
+  };
+  const layout = useMemo(() => layoutStoryboard(board, { compact }), [board, compact]);
+  const items = useMemo(() => new Map(board.items.map((item) => [item.id, item])), [board]);
+  const screenItems = useMemo(
+    () =>
+      new Map(
+        board.screens.map((screen) => [
+          screen.key,
+          screen.itemIds.map((id) => items.get(id)).filter((item): item is StoryboardItemDto => !!item),
+        ]),
+      ),
+    [board, items],
+  );
+  const screenOf = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const screen of board.screens) for (const id of screen.itemIds) map.set(id, screen.key);
+    return map;
+  }, [board]);
+
+  const { moved, move, reset } = useMovedCards(
+    `wtc:storyboard:${board.docId}:v${board.version}:${compact ? "compact" : "detailed"}`,
+  );
+  const boxes = useMemo(() => {
+    const map = new Map<string, CardBox>();
+    for (const [key, card] of layout.placed) {
+      const at = moved[key];
+      map.set(key, { key, x: at?.x ?? card.x, y: at?.y ?? card.y, width: card.width, height: card.height });
+    }
+    return map;
+  }, [layout, moved]);
+  const { drawn, below } = useMemo(() => drawEdges(board.edges, boxes), [board.edges, boxes]);
+  const bounds = useMemo(() => {
+    const cards = boundsOf(boxes.values());
+    // Room for the arrows routed under the cards and their labels.
+    return { ...cards, height: Math.max(cards.y + cards.height, below + 16) - cards.y };
+  }, [boxes, below]);
+
+  // ── View: pan and zoom ──
+  const viewport = useRef<HTMLDivElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const [view, setView] = useState({ scale: 1, x: PAD, y: PAD });
+  const [smooth, setSmooth] = useState(false);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const drag = useRef<Drag | null>(null);
+
+  useEffect(() => {
+    const element = viewport.current;
+    if (!element) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setSize({ width: entry.contentRect.width, height: entry.contentRect.height });
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
 
   const fit = useCallback(() => {
     const box = viewport.current?.getBoundingClientRect();
     if (!box) return;
+    const width = bounds.width + PAD * 2;
+    const height = bounds.height + PAD * 2;
     // Shrunk only as far as it stays readable; a longer flow starts at its
     // first screen and scrolls sideways, as a pipeline graph does.
     const scale = Math.min(1, Math.max(FIT_MIN_SCALE, Math.min(box.width / width, box.height / height)));
+    setSmooth(true);
     setView({
       scale,
-      x: Math.max((box.width - width * scale) / 2, 0) + PAD * scale,
-      y: Math.max((box.height - height * scale) / 2, 0) + PAD * scale,
+      x: Math.max((box.width - width * scale) / 2, 0) + (PAD - bounds.x) * scale,
+      y: Math.max((box.height - height * scale) / 2, 0) + (PAD - bounds.y) * scale,
     });
-  }, [width, height]);
+  }, [bounds]);
 
-  useEffect(() => fit(), [fit]);
+  // Fit when the board is first drawn, and when the cards change size or
+  // go back to where they were laid out — not while one is being dragged.
+  const fitRef = useRef(fit);
+  fitRef.current = fit;
+  const [fitRequest, setFitRequest] = useState(0);
+  useEffect(() => fitRef.current(), [compact, fitRequest]);
 
-  const zoomAt = useCallback((factor: number, at?: { x: number; y: number }) => {
+  const zoomAt = useCallback((factor: number | "reset", at?: { x: number; y: number }) => {
+    setSmooth(factor === "reset" || at === undefined);
     setView((current) => {
       const box = viewport.current?.getBoundingClientRect();
       const point = at ?? { x: (box?.width ?? 0) / 2, y: (box?.height ?? 0) / 2 };
-      const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, current.scale * factor));
+      const target = factor === "reset" ? 1 : current.scale * factor;
+      const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, target));
       const ratio = scale / current.scale;
       return { scale, x: point.x - (point.x - current.x) * ratio, y: point.y - (point.y - current.y) * ratio };
     });
   }, []);
+
+  /** Bring a point of the board to the middle of the view. */
+  const lookAt = useCallback((x: number, y: number, animate = true) => {
+    const box = viewport.current?.getBoundingClientRect();
+    if (!box) return;
+    setSmooth(animate);
+    setView((current) => ({ ...current, x: box.width / 2 - x * current.scale, y: box.height / 2 - y * current.scale }));
+  }, []);
+
+  const lookAtScreen = useCallback(
+    (key: string) => {
+      const card = boxes.get(key);
+      if (card) lookAt(card.x + card.width / 2, card.y + Math.min(card.height, 240) / 2);
+    },
+    [boxes, lookAt],
+  );
 
   // Scroll moves around; Ctrl/⌘ + scroll (and a trackpad pinch) zooms.
   useEffect(() => {
@@ -244,391 +343,590 @@ function Board({ projectId, board }: { projectId: string; board: StoryboardDto }
     if (!element) return;
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
+      setSmooth(false);
       if (event.ctrlKey || event.metaKey) {
         const box = element.getBoundingClientRect();
         zoomAt(Math.exp(-event.deltaY * 0.01), { x: event.clientX - box.left, y: event.clientY - box.top });
       } else {
-        setView((current) => ({ ...current, x: current.x - event.deltaX, y: current.y - event.deltaY }));
+        const dx = event.shiftKey && !event.deltaX ? event.deltaY : event.deltaX;
+        const dy = event.shiftKey && !event.deltaX ? 0 : event.deltaY;
+        setView((current) => ({ ...current, x: current.x - dx, y: current.y - dy }));
       }
     };
     element.addEventListener("wheel", onWheel, { passive: false });
     return () => element.removeEventListener("wheel", onWheel);
   }, [zoomAt]);
 
-  const selectedItem = selected ? (items.get(selected) ?? null) : null;
-  const focus =
-    hovered ?? (selectedItem ? board.screens.find((screen) => screen.itemIds.includes(selectedItem.id))?.key : null);
+  // ── What is picked out ──
+  const [filter, setFilter] = useState<StoryboardFilter>(NO_FILTER);
+  const filtering = isFiltering(filter);
+  const [hovered, setHovered] = useState<string | null>(null);
+  const [panel, setPanel] = useState<Panel>(null);
+  const [showMap, setShowMap] = useState(true);
+
+  const matchedScreens = useMemo(
+    () =>
+      new Set(
+        board.screens
+          .filter((screen) => screenMatches(screen, screenItems.get(screen.key) ?? [], filter))
+          .map((screen) => screen.key),
+      ),
+    [board.screens, screenItems, filter],
+  );
+  /** Matches in reading order: left to right, then top to bottom. */
+  const matchOrder = useMemo(
+    () =>
+      [...matchedScreens].sort((a, b) => {
+        const A = boxes.get(a)!;
+        const B = boxes.get(b)!;
+        return A.x - B.x || A.y - B.y;
+      }),
+    [matchedScreens, boxes],
+  );
+  const cursor = useRef(-1);
+  useEffect(() => {
+    cursor.current = -1;
+  }, [filter]);
+
+  const openScreen = useCallback(
+    (key: string) => {
+      setPanel({ kind: "screen", key });
+      lookAtScreen(key);
+    },
+    [lookAtScreen],
+  );
+  const nextMatch = (step: 1 | -1) => {
+    if (!filtering || matchOrder.length === 0) return;
+    cursor.current = (cursor.current + step + matchOrder.length) % matchOrder.length;
+    openScreen(matchOrder[cursor.current]!);
+  };
+
+  const selectedScreen = panel?.kind === "screen" ? panel.key : panel?.kind === "item" ? (screenOf.get(panel.id) ?? null) : null;
+  const focus = hovered ?? selectedScreen;
+  const isLit = (edge: { from: string; to: string }) => focus !== null && (edge.from === focus || edge.to === focus);
+  const isFaded = (edge: { from: string; to: string }) =>
+    (focus !== null && !isLit(edge)) || (filtering && !matchedScreens.has(edge.from) && !matchedScreens.has(edge.to));
+  const neighbours = useMemo(() => {
+    if (!focus) return null;
+    const set = new Set([focus]);
+    for (const edge of board.edges) {
+      if (edge.from === focus) set.add(edge.to);
+      if (edge.to === focus) set.add(edge.from);
+    }
+    return set;
+  }, [focus, board.edges]);
+
+  const stateCounts = useMemo(() => {
+    const counts: Record<ItemState, number> = { FAILED: 0, BLOCKED: 0, NOT_RUN: 0, PASSED: 0, NONE: 0 };
+    for (const item of board.items) if (!/^module$/i.test(item.level)) counts[itemState(item)] += 1;
+    return counts;
+  }, [board.items]);
+  const modules = useMemo(() => modulesOf(board.items), [board.items]);
+
+  // ── Keyboard ──
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input,textarea,select,[contenteditable=true]")) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const keys: Record<string, () => void> = {
+        "/": () => search.current?.focus(),
+        f: fit,
+        "0": () => zoomAt("reset"),
+        "+": () => zoomAt(1.2),
+        "=": () => zoomAt(1.2),
+        "-": () => zoomAt(1 / 1.2),
+        c: () => setCompact(!compact),
+        m: () => setShowMap((on) => !on),
+      };
+      const run = keys[event.key];
+      if (!run) return;
+      event.preventDefault();
+      run();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  const movedAny = Object.keys(moved).length > 0;
+  const panelScreen = panel?.kind === "screen" ? board.screens.find((screen) => screen.key === panel.key) : undefined;
+  const panelItem = panel?.kind === "item" ? items.get(panel.id) : undefined;
 
   return (
-    <div className="relative flex min-h-0 flex-1">
-      <div
-        ref={viewport}
-        className="relative min-h-0 flex-1 cursor-grab touch-none overflow-hidden bg-muted/40 active:cursor-grabbing"
-        onPointerDown={(event) => {
-          if ((event.target as HTMLElement).closest("button,a")) return;
-          event.currentTarget.setPointerCapture(event.pointerId);
-          drag.current = { x: view.x, y: view.y, startX: event.clientX, startY: event.clientY };
+    <div className="flex min-h-0 flex-1 flex-col">
+      <Toolbar
+        search={search}
+        filter={filter}
+        setFilter={setFilter}
+        stateCounts={stateCounts}
+        modules={modules}
+        matches={filtering ? matchOrder.length : null}
+        onNext={nextMatch}
+        compact={compact}
+        setCompact={setCompact}
+        canReset={movedAny}
+        onReset={() => {
+          reset();
+          setFitRequest((n) => n + 1);
         }}
-        onPointerMove={(event) => {
-          const start = drag.current;
-          if (!start) return;
-          setView((current) => ({
-            ...current,
-            x: start.x + event.clientX - start.startX,
-            y: start.y + event.clientY - start.startY,
-          }));
-        }}
-        onPointerUp={() => (drag.current = null)}
-        onPointerCancel={() => (drag.current = null)}
-      >
+      />
+      <div className="relative flex min-h-0 flex-1">
         <div
-          className="absolute left-0 top-0 origin-top-left"
-          style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
+          ref={viewport}
+          className="relative min-h-0 flex-1 cursor-grab touch-none overflow-hidden bg-muted/40 bg-[radial-gradient(hsl(var(--border))_1px,transparent_1px)] active:cursor-grabbing"
+          style={{
+            backgroundSize: `${20 * view.scale}px ${20 * view.scale}px`,
+            backgroundPosition: `${view.x}px ${view.y}px`,
+          }}
+          onPointerDown={(event) => {
+            if ((event.target as HTMLElement).closest("button,a,[data-no-pan]")) return;
+            event.currentTarget.setPointerCapture(event.pointerId);
+            setSmooth(false);
+            drag.current = { kind: "pan", x: view.x, y: view.y, startX: event.clientX, startY: event.clientY };
+          }}
+          onPointerMove={(event) => {
+            const start = drag.current;
+            if (!start) return;
+            const dx = event.clientX - start.startX;
+            const dy = event.clientY - start.startY;
+            if (start.kind === "pan") {
+              setView((current) => ({ ...current, x: start.x + dx, y: start.y + dy }));
+              return;
+            }
+            if (!start.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+            start.moved = true;
+            const snap = (value: number) => Math.round(value / GRID) * GRID;
+            move(start.key, snap(start.x + dx / view.scale), snap(start.y + dy / view.scale));
+          }}
+          onPointerUp={() => {
+            const start = drag.current;
+            drag.current = null;
+            if (start?.kind === "card" && !start.moved) {
+              setPanel((current) => (current?.kind === "screen" && current.key === start.key ? null : { kind: "screen", key: start.key }));
+            }
+          }}
+          onPointerCancel={() => (drag.current = null)}
         >
-          <Edges board={board} placed={layout.placed} back={layout.back} focus={focus ?? null} />
-          {board.screens.map((screen) => {
-            const card = layout.placed.get(screen.key)!;
-            return (
-              <ScreenCard
-                key={screen.key}
-                card={card}
-                name={screen.name}
-                overlay={screen.overlay}
-                items={screen.itemIds.map((id) => items.get(id)!).filter(Boolean)}
-                dimmed={focus !== null && focus !== undefined && !connected(board, focus, screen.key)}
-                selected={selected}
-                onHover={(on) => setHovered(on ? screen.key : null)}
-                onSelect={setSelected}
-              />
-            );
-          })}
-        </div>
-
-        <div className="absolute bottom-4 right-4 flex items-center gap-2">
-          <Button size="icon" variant="outline" className="size-8 bg-background" aria-label="Fit to screen" onClick={fit}>
-            <Maximize className="size-4" />
-          </Button>
-          <div className="flex items-center rounded-md border bg-background">
-            <Button size="icon" variant="ghost" className="size-8 rounded-r-none" aria-label="Zoom out" onClick={() => zoomAt(1 / 1.2)}>
-              <Minus className="size-4" />
-            </Button>
-            <span className="w-11 text-center text-xs tabular-nums text-muted-foreground">
-              {Math.round(view.scale * 100)}%
-            </span>
-            <Button size="icon" variant="ghost" className="size-8 rounded-l-none" aria-label="Zoom in" onClick={() => zoomAt(1.2)}>
-              <Plus className="size-4" />
-            </Button>
+          <div
+            className={cn("absolute left-0 top-0 origin-top-left", smooth && "transition-transform duration-300 ease-out")}
+            style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
+          >
+            <Edges drawn={drawn} lit={isLit} faded={isFaded} />
+            {board.screens.map((screen) => {
+              const card = boxes.get(screen.key)!;
+              return (
+                <ScreenCard
+                  key={screen.key}
+                  card={card}
+                  name={screen.name}
+                  overlay={screen.overlay}
+                  items={screenItems.get(screen.key) ?? []}
+                  compact={compact}
+                  dimmed={(filtering && !matchedScreens.has(screen.key)) || (neighbours !== null && !neighbours.has(screen.key))}
+                  selected={panel?.kind === "screen" && panel.key === screen.key}
+                  selectedItem={panel?.kind === "item" ? panel.id : null}
+                  isMatch={filtering ? (item) => itemMatches(item, filter) : null}
+                  onHover={(on) => setHovered(on ? screen.key : null)}
+                  onGrab={(event) => {
+                    if (event.button !== 0) return;
+                    event.stopPropagation();
+                    viewport.current?.setPointerCapture(event.pointerId);
+                    setSmooth(false);
+                    drag.current = {
+                      kind: "card",
+                      key: screen.key,
+                      x: card.x,
+                      y: card.y,
+                      startX: event.clientX,
+                      startY: event.clientY,
+                      moved: false,
+                    };
+                  }}
+                  onSelect={() => openScreen(screen.key)}
+                  onSelectItem={(id) => setPanel({ kind: "item", id, from: screen.key })}
+                />
+              );
+            })}
           </div>
+
+          <div className="absolute bottom-4 right-4 flex flex-col items-end gap-2" data-no-pan>
+            {showMap && (
+              <Minimap
+                boxes={boxes}
+                bounds={bounds}
+                view={view}
+                size={size}
+                tone={(key) => worstState(screenItems.get(key) ?? [])}
+                dimmed={(key) => filtering && !matchedScreens.has(key)}
+                selected={selectedScreen}
+                onJump={(x, y) => lookAt(x, y, false)}
+              />
+            )}
+            <div className="flex items-center gap-2">
+              <ShortcutsHint />
+              <IconButton label={showMap ? "Hide the map (M)" : "Show the map (M)"} pressed={showMap} onClick={() => setShowMap((on) => !on)}>
+                <MapIcon className="size-4" />
+              </IconButton>
+              <IconButton label="Fit to screen (F)" onClick={fit}>
+                <Maximize className="size-4" />
+              </IconButton>
+              <div className="flex items-center rounded-md border bg-background">
+                <Button size="icon" variant="ghost" className="size-8 rounded-r-none" aria-label="Zoom out" onClick={() => zoomAt(1 / 1.2)}>
+                  <Minus className="size-4" />
+                </Button>
+                <button
+                  type="button"
+                  className="h-8 w-12 text-center text-xs tabular-nums text-muted-foreground hover:text-foreground"
+                  title="Back to 100% (0)"
+                  onClick={() => zoomAt("reset")}
+                >
+                  {Math.round(view.scale * 100)}%
+                </button>
+                <Button size="icon" variant="ghost" className="size-8 rounded-l-none" aria-label="Zoom in" onClick={() => zoomAt(1.2)}>
+                  <Plus className="size-4" />
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          {board.unplaced.length > 0 && (
+            <p
+              className="absolute bottom-4 left-4 max-w-sm rounded-md border bg-background px-3 py-2 text-xs text-muted-foreground"
+              data-no-pan
+            >
+              Not on a screen (no Navigation Path):{" "}
+              {board.unplaced.map((id) => items.get(id)?.name ?? id).join(", ")}
+            </p>
+          )}
         </div>
 
-        {board.unplaced.length > 0 && (
-          <p className="absolute bottom-4 left-4 max-w-sm rounded-md border bg-background px-3 py-2 text-xs text-muted-foreground">
-            Not on a screen (no Navigation Path):{" "}
-            {board.unplaced.map((id) => items.get(id)?.name ?? id).join(", ")}
-          </p>
+        {panelScreen && (
+          <ScreenPanel
+            board={board}
+            screen={panelScreen}
+            items={items}
+            onOpenScreen={openScreen}
+            onOpenItem={(id) => setPanel({ kind: "item", id, from: panelScreen.key })}
+            onClose={() => setPanel(null)}
+          />
+        )}
+        {panel?.kind === "item" && panelItem && (
+          <ItemPanel
+            projectId={projectId}
+            item={panelItem}
+            screenName={board.screens.find((screen) => screen.key === screenOf.get(panelItem.id))?.name ?? null}
+            onBack={panel.from ? () => setPanel({ kind: "screen", key: panel.from! }) : undefined}
+            onClose={() => setPanel(null)}
+          />
         )}
       </div>
-
-      {selectedItem && (
-        <ItemPanel projectId={projectId} item={selectedItem} onClose={() => setSelected(null)} />
-      )}
     </div>
   );
 }
 
-/** A screen and the ones an arrow joins it to. */
-function connected(board: StoryboardDto, focus: string, key: string) {
+// ── Toolbar ───────────────────────────────────────────────────────────────
+
+function Toolbar({
+  search,
+  filter,
+  setFilter,
+  stateCounts,
+  modules,
+  matches,
+  onNext,
+  compact,
+  setCompact,
+  canReset,
+  onReset,
+}: {
+  search: React.RefObject<HTMLInputElement | null>;
+  filter: StoryboardFilter;
+  setFilter: (filter: StoryboardFilter) => void;
+  stateCounts: Record<ItemState, number>;
+  modules: string[];
+  /** Screens the filter picks out; null when not filtering. */
+  matches: number | null;
+  onNext: (step: 1 | -1) => void;
+  compact: boolean;
+  setCompact: (compact: boolean) => void;
+  canReset: boolean;
+  onReset: () => void;
+}) {
+  const toggleState = (state: ItemState) =>
+    setFilter({
+      ...filter,
+      states: filter.states.includes(state) ? filter.states.filter((s) => s !== state) : [...filter.states, state],
+    });
+
   return (
-    focus === key ||
-    board.edges.some((edge) => (edge.from === focus && edge.to === key) || (edge.to === focus && edge.from === key))
+    <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2">
+      <div className="relative w-full sm:w-64">
+        <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          ref={search}
+          value={filter.query}
+          onChange={(event) => setFilter({ ...filter, query: event.target.value })}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              onNext(event.shiftKey ? -1 : 1);
+            }
+          }}
+          placeholder="Find a screen or feature  ( / )"
+          aria-label="Find a screen or feature"
+          className="h-8 pl-8 pr-8"
+        />
+        {filter.query && (
+          <button
+            type="button"
+            className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+            aria-label="Clear the search"
+            onClick={() => setFilter({ ...filter, query: "" })}
+          >
+            <X className="size-3.5" />
+          </button>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Show features whose test cases">
+        {WORST.map((state) => {
+          const { short, label } = STATE_ICON[state];
+          const on = filter.states.includes(state);
+          return (
+            <button
+              key={state}
+              type="button"
+              aria-pressed={on}
+              title={`${label}: show only these features`}
+              disabled={stateCounts[state] === 0 && !on}
+              onClick={() => toggleState(state)}
+              className={cn(
+                "flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors disabled:opacity-40",
+                on ? "border-primary bg-primary/10 text-foreground" : "bg-background text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <StateIcon state={state} className="size-3.5" />
+              {short}
+              <span className="tabular-nums">{stateCounts[state]}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {modules.length > 1 && (
+        <select
+          value={filter.module ?? ""}
+          onChange={(event) => setFilter({ ...filter, module: event.target.value || null })}
+          aria-label="Module"
+          className="h-7 max-w-[200px] rounded-md border bg-background px-2 text-xs"
+        >
+          <option value="">All modules</option>
+          {modules.map((module) => (
+            <option key={module} value={module}>
+              {module}
+            </option>
+          ))}
+        </select>
+      )}
+
+      {matches !== null && (
+        <span className="flex items-center gap-2 text-xs text-muted-foreground">
+          {matches === 0 ? "No screen matches" : `${matches} screen${matches === 1 ? "" : "s"} · Enter for the next`}
+          <button type="button" className="underline-offset-2 hover:text-foreground hover:underline" onClick={() => setFilter(NO_FILTER)}>
+            Clear
+          </button>
+        </span>
+      )}
+
+      <div className="ml-auto flex items-center gap-2">
+        {canReset && (
+          <Button size="sm" variant="ghost" className="h-7 gap-1.5 text-xs" onClick={onReset} title="Put every card back where it was laid out">
+            <RotateCcw className="size-3.5" />
+            Reset layout
+          </Button>
+        )}
+        <div className="flex items-center rounded-md border bg-background p-0.5" role="group" aria-label="Card size">
+          <button
+            type="button"
+            aria-pressed={!compact}
+            onClick={() => setCompact(false)}
+            title="Show every feature on its screen (C)"
+            className={cn(
+              "flex h-6 items-center gap-1.5 rounded px-2 text-xs",
+              !compact ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <Rows3 className="size-3.5" /> Detailed
+          </button>
+          <button
+            type="button"
+            aria-pressed={compact}
+            onClick={() => setCompact(true)}
+            title="Screens only, to see a big flow at once (C)"
+            className={cn(
+              "flex h-6 items-center gap-1.5 rounded px-2 text-xs",
+              compact ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <SquareStack className="size-3.5" /> Compact
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
-function ScreenCard({
-  card,
-  name,
-  overlay,
-  items,
+function IconButton({
+  label,
+  pressed,
+  onClick,
+  children,
+}: {
+  label: string;
+  pressed?: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <Button
+      size="icon"
+      variant="outline"
+      className={cn("size-8 bg-background", pressed && "bg-muted")}
+      aria-label={label}
+      aria-pressed={pressed}
+      title={label}
+      onClick={onClick}
+    >
+      {children}
+    </Button>
+  );
+}
+
+const SHORTCUTS: [string, string][] = [
+  ["Drag the background", "Move around"],
+  ["Scroll · Shift + scroll", "Move up/down · sideways"],
+  ["Ctrl/⌘ + scroll, pinch", "Zoom"],
+  ["Drag a card's title", "Move the card"],
+  ["Click a card's title", "How users get there and go on"],
+  ["/", "Find a screen or feature"],
+  ["Enter · Shift + Enter", "Next · previous match"],
+  ["F", "Fit to screen"],
+  ["0", "Back to 100%"],
+  ["+ / −", "Zoom in / out"],
+  ["C", "Detailed or compact cards"],
+  ["M", "Show or hide the map"],
+];
+
+function ShortcutsHint() {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button size="icon" variant="outline" className="size-8 bg-background" aria-label="Mouse and keyboard shortcuts">
+          <Keyboard className="size-4" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="top" align="end" className="p-3">
+        <dl className="grid grid-cols-[auto_auto] gap-x-4 gap-y-1 text-xs">
+          {SHORTCUTS.map(([keys, does]) => (
+            <div key={keys} className="contents">
+              <dt className="font-medium">{keys}</dt>
+              <dd className="text-muted-foreground">{does}</dd>
+            </div>
+          ))}
+        </dl>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+// ── Minimap ───────────────────────────────────────────────────────────────
+
+const MAP_WIDTH = 200;
+const MAP_HEIGHT = 120;
+
+const MAP_TONE: Record<ItemState, string> = {
+  FAILED: "bg-status-failed",
+  BLOCKED: "bg-status-blocked",
+  NOT_RUN: "bg-muted-foreground/50",
+  PASSED: "bg-status-passed",
+  NONE: "bg-muted-foreground/25",
+};
+
+/** The whole board small, with the part in view outlined: click or drag to go there. */
+function Minimap({
+  boxes,
+  bounds,
+  view,
+  size,
+  tone,
   dimmed,
   selected,
-  onHover,
-  onSelect,
+  onJump,
 }: {
-  card: Placed;
-  name: string;
-  overlay: boolean;
-  items: StoryboardItemDto[];
-  dimmed: boolean;
+  boxes: Map<string, CardBox>;
+  bounds: { x: number; y: number; width: number; height: number };
+  view: { scale: number; x: number; y: number };
+  size: { width: number; height: number };
+  tone: (key: string) => ItemState;
+  dimmed: (key: string) => boolean;
   selected: string | null;
-  onHover: (on: boolean) => void;
-  onSelect: (id: string) => void;
+  onJump: (x: number, y: number) => void;
 }) {
-  const states = items.map(itemState);
-  const worst = WORST.find((state) => states.includes(state)) ?? "NONE";
-  const cases = new Map(items.flatMap((item) => item.testCases.map((tc) => [tc.id, tc.status] as const)));
-  const count = (status: ExecutionStatus) => [...cases.values()].filter((s) => s === status).length;
-  const Icon = overlay ? MessageSquare : LayoutTemplate;
+  const margin = 24;
+  const world = {
+    x: bounds.x - margin,
+    y: bounds.y - margin,
+    width: bounds.width + margin * 2,
+    height: bounds.height + margin * 2,
+  };
+  const ratio = Math.min(MAP_WIDTH / world.width, MAP_HEIGHT / world.height);
+  const width = world.width * ratio;
+  const height = world.height * ratio;
+  const seen = {
+    x: (-view.x / view.scale - world.x) * ratio,
+    y: (-view.y / view.scale - world.y) * ratio,
+    width: (size.width / view.scale) * ratio,
+    height: (size.height / view.scale) * ratio,
+  };
+  const jump = (event: React.PointerEvent<HTMLDivElement>) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    onJump(world.x + (event.clientX - box.left) / ratio, world.y + (event.clientY - box.top) / ratio);
+  };
 
   return (
     <div
-      className={cn(
-        "absolute flex flex-col overflow-hidden rounded-lg border bg-background shadow-sm transition-opacity",
-        overlay && "border-dashed",
-        dimmed && "opacity-40",
-      )}
-      style={{ left: card.x, top: card.y, width: card.width, height: card.height }}
-      onPointerEnter={() => onHover(true)}
-      onPointerLeave={() => onHover(false)}
+      className="relative cursor-pointer overflow-hidden rounded-md border bg-background/95 shadow-sm"
+      style={{ width, height }}
+      role="img"
+      aria-label="Map of the whole storyboard"
+      onPointerDown={(event) => {
+        event.stopPropagation();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        jump(event);
+      }}
+      onPointerMove={(event) => event.currentTarget.hasPointerCapture(event.pointerId) && jump(event)}
     >
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b px-3">
-        <Icon className="size-4 shrink-0 text-muted-foreground" aria-label={overlay ? "Dialog or message" : "Screen"} />
-        <span className="min-w-0 flex-1 truncate text-sm font-semibold" title={name}>
-          {name}
-        </span>
-        {items.length > 0 && <StateIcon state={worst} />}
-      </div>
-      <div className="py-1">
-        {items.length === 0 ? (
-          <p className="flex h-[34px] items-center px-3 text-xs text-muted-foreground">
-            {overlay ? "Shown on the way" : "Passed through on the way"}
-          </p>
-        ) : (
-          items.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={cn(
-                "flex h-[30px] w-full items-center gap-2 px-3 text-left text-[13px] hover:bg-muted",
-                selected === item.id && "bg-muted",
-              )}
-              onClick={() => onSelect(item.id)}
-              title={`${item.id} ${item.name}`}
-            >
-              <StateIcon state={itemState(item)} className="size-3.5" />
-              <span
-                className={cn(
-                  "min-w-0 flex-1 truncate",
-                  /^sub/i.test(item.level) && "text-muted-foreground",
-                  /removed/i.test(item.change) && "line-through",
-                )}
-              >
-                {item.name}
-              </span>
-              <ChangeTag change={item.change} />
-            </button>
-          ))
-        )}
-      </div>
-      {items.length > 0 && (
-        <div className="mt-auto flex h-[34px] shrink-0 items-center gap-2 border-t px-3 text-[11px] text-muted-foreground">
-          {cases.size === 0 ? (
-            "No test cases yet"
-          ) : (
-            <>
-              <span>
-                {count("PASSED")}/{cases.size} passed
-              </span>
-              {count("FAILED") > 0 && <span className="text-status-failed">· {count("FAILED")} failed</span>}
-              {count("BLOCKED") > 0 && <span className="text-status-blocked">· {count("BLOCKED")} blocked</span>}
-              {count("NOT_RUN") > 0 && <span>· {count("NOT_RUN")} not run</span>}
-            </>
+      {[...boxes.values()].map((card) => (
+        <div
+          key={card.key}
+          className={cn(
+            "absolute rounded-[1px]",
+            MAP_TONE[tone(card.key)],
+            dimmed(card.key) && "opacity-30",
+            selected === card.key && "ring-1 ring-primary",
           )}
-        </div>
-      )}
+          style={{
+            left: (card.x - world.x) * ratio,
+            top: (card.y - world.y) * ratio,
+            width: Math.max(card.width * ratio, 2),
+            height: Math.max(card.height * ratio, 2),
+          }}
+        />
+      ))}
+      <div
+        className="pointer-events-none absolute rounded-sm border-2 border-primary/70 bg-primary/5"
+        style={{ left: seen.x, top: seen.y, width: seen.width, height: seen.height }}
+      />
     </div>
-  );
-}
-
-function Edges({
-  board,
-  placed,
-  back,
-  focus,
-}: {
-  board: StoryboardDto;
-  placed: Map<string, Placed>;
-  back: Set<string>;
-  focus: string | null;
-}) {
-  let below = Math.max(...[...placed.values()].map((card) => card.y + card.height));
-  const backFrom = new Map<string, number>();
-  const drawn = board.edges.flatMap((edge, index) => {
-    const from = placed.get(edge.from);
-    const to = placed.get(edge.to);
-    if (!from || !to) return [];
-    const isBack = back.has(`${edge.from}\u0000${edge.to}`) || to.column <= from.column;
-    let d: string;
-    let label: { x: number; y: number };
-    if (!isBack) {
-      const sx = from.x + from.width;
-      const sy = from.y + PORT_Y;
-      const tx = to.x;
-      const ty = to.y + PORT_Y;
-      const bend = Math.max((tx - sx) / 2, 40);
-      d = `M ${sx} ${sy} C ${sx + bend} ${sy}, ${tx - bend} ${ty}, ${tx - 6} ${ty}`;
-      label = { x: (sx + tx) / 2, y: (sy + ty) / 2 };
-    } else {
-      // Back to an earlier screen: out through the gap after the card, under
-      // every card, and up the gap before the target — so it crosses none.
-      below += 26;
-      const lane = (backFrom.get(edge.from) ?? 0) * 6;
-      backFrom.set(edge.from, (backFrom.get(edge.from) ?? 0) + 1);
-      const sx = from.x + from.width;
-      const sy = from.y + PORT_Y;
-      const ox = sx + 16 + lane;
-      const ix = to.x - 16 - lane;
-      const ty = to.y + PORT_Y;
-      const r = 8;
-      d = [
-        `M ${sx} ${sy} L ${ox - r} ${sy} Q ${ox} ${sy} ${ox} ${sy + r}`,
-        `L ${ox} ${below - r} Q ${ox} ${below} ${ox - r} ${below}`,
-        `L ${ix + r} ${below} Q ${ix} ${below} ${ix} ${below - r}`,
-        `L ${ix} ${ty + r} Q ${ix} ${ty} ${ix + r} ${ty} L ${to.x - 6} ${ty}`,
-      ].join(" ");
-      label = { x: (ox + ix) / 2, y: below };
-    }
-    const lit = focus !== null && (edge.from === focus || edge.to === focus);
-    const faded = focus !== null && !lit;
-    return [{ edge, d, label, lit, faded, key: `${edge.from}-${edge.to}-${index}` }];
-  });
-  const height = below + 40;
-  const width = Math.max(...[...placed.values()].map((card) => card.x + card.width)) + 40;
-
-  return (
-    <>
-      <svg className="pointer-events-none absolute left-0 top-0 overflow-visible" width={width} height={height} aria-hidden>
-        <defs>
-          <marker id="sb-arrow" viewBox="0 0 10 10" refX="4" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-            <path d="M 0 0 L 10 5 L 0 10 z" className="fill-muted-foreground/70" />
-          </marker>
-          <marker id="sb-arrow-flow" viewBox="0 0 10 10" refX="4" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-            <path d="M 0 0 L 10 5 L 0 10 z" className="fill-primary" />
-          </marker>
-        </defs>
-        {drawn.map(({ edge, d, lit, faded, key }) => (
-          <path
-            key={key}
-            d={d}
-            fill="none"
-            markerEnd={`url(#${edge.kind === "flow" ? "sb-arrow-flow" : "sb-arrow"})`}
-            strokeDasharray={edge.kind === "nav" ? "5 4" : undefined}
-            strokeWidth={lit ? 2.5 : edge.kind === "flow" ? 2 : 1.5}
-            className={cn(
-              "transition-opacity",
-              edge.kind === "flow" ? "stroke-primary/70" : "stroke-muted-foreground/60",
-              lit && "stroke-primary",
-              faded && "opacity-20",
-            )}
-          />
-        ))}
-        {/* The connector dots on each card, as in a pipeline graph. */}
-        {[...placed.values()].map((card) => (
-          <g key={card.key} className="fill-background stroke-muted-foreground/70" strokeWidth="1.5">
-            {board.edges.some((e) => e.to === card.key && !back.has(`${e.from}\u0000${e.to}`)) && (
-              <circle cx={card.x} cy={card.y + PORT_Y} r="4" />
-            )}
-            {board.edges.some((e) => e.from === card.key && !back.has(`${e.from}\u0000${e.to}`)) && (
-              <circle cx={card.x + card.width} cy={card.y + PORT_Y} r="4" />
-            )}
-          </g>
-        ))}
-      </svg>
-      {drawn
-        .filter(({ edge }) => edge.labels.length > 0)
-        .map(({ edge, label, faded, key }) => {
-          const text =
-            edge.labels.length > 2 ? `${edge.labels.slice(0, 2).join(", ")} +${edge.labels.length - 2}` : edge.labels.join(", ");
-          return (
-            <span
-              key={`label-${key}`}
-              title={edge.labels.join("\n")}
-              className={cn(
-                "absolute max-w-[104px] -translate-x-1/2 -translate-y-1/2 truncate rounded border bg-background px-1.5 py-0.5 text-[10px] leading-tight text-muted-foreground shadow-sm transition-opacity",
-                faded && "opacity-20",
-              )}
-              style={{ left: label.x, top: label.y }}
-            >
-              {text}
-            </span>
-          );
-        })}
-    </>
-  );
-}
-
-function ItemPanel({
-  projectId,
-  item,
-  onClose,
-}: {
-  projectId: string;
-  item: StoryboardItemDto;
-  onClose: () => void;
-}) {
-  const fields: [string, string][] = [
-    ["Navigation Path", item.navigationPath],
-    ["Steps", item.steps],
-    ["Next Screen", item.nextScreen],
-    ["Business Rules", item.rules],
-    ["User Role", item.role],
-    ["Priority", item.priority],
-    ["Open Questions", item.questions],
-  ];
-  return (
-    <aside className="absolute inset-y-0 right-0 z-10 flex w-full max-w-sm flex-col border-l bg-background shadow-lg sm:static sm:shadow-none">
-      <div className="flex items-start gap-2 border-b px-4 py-3">
-        <div className="min-w-0 flex-1">
-          <p className="font-mono text-xs text-muted-foreground">
-            {item.id} · {item.level}
-            {item.module && ` · ${item.module}`}
-          </p>
-          <p className="mt-0.5 font-semibold">{item.name}</p>
-          {item.change && (
-            <div className="mt-1">
-              <ChangeTag change={item.change} />
-            </div>
-          )}
-        </div>
-        <Button size="icon" variant="ghost" className="size-8" aria-label="Close details" onClick={onClose}>
-          <X className="size-4" />
-        </Button>
-      </div>
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3 text-sm">
-        <section>
-          <h3 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            Test cases ({item.testCases.length})
-          </h3>
-          {item.testCases.length === 0 ? (
-            <p className="text-muted-foreground">
-              {item.requirementId
-                ? "None yet: generate them from this requirement under Requirements."
-                : "Not read as a requirement yet: use Read requirements on the document."}
-            </p>
-          ) : (
-            <ul className="space-y-1">
-              {item.testCases.map((tc) => (
-                <li key={tc.id}>
-                  <Link
-                    href={`/projects/${projectId}/test-cases/${tc.id}`}
-                    className="flex items-center gap-2 rounded px-1 py-1 hover:bg-muted"
-                  >
-                    <StatusBadge status={tc.status} label={tc.tcId} className="font-mono" />
-                    <span className="min-w-0 flex-1 truncate">{tc.title}</span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-        {fields
-          .filter(([, value]) => value)
-          .map(([label, value]) => (
-            <section key={label}>
-              <h3 className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</h3>
-              <p className="preserve-lines">{value}</p>
-            </section>
-          ))}
-      </div>
-    </aside>
   );
 }

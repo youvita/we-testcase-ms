@@ -169,6 +169,10 @@ export const AI_JOB_KINDS = [
 ] as const;
 export type AiJobKind = (typeof AI_JOB_KINDS)[number];
 
+/** How an AI job ended, as its history filters it: cancelled is a failure a person caused. */
+export const AI_JOB_OUTCOMES = ["ACTIVE", "SUCCEEDED", "FAILED", "CANCELLED"] as const;
+export type AiJobOutcome = (typeof AI_JOB_OUTCOMES)[number];
+
 /** The levels of an IA, as the IA template names them: Module > Feature > Sub-feature > Sub-feature L2. */
 export const IA_LEVELS = ["MODULE", "FEATURE", "SUB_FEATURE", "SUB_FEATURE_L2"] as const;
 export type IaLevel = (typeof IA_LEVELS)[number];

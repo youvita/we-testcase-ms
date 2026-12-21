@@ -110,4 +110,16 @@ describe("the IA storyboard", () => {
     ]);
     expect([...back]).toEqual(["filter panel\u0000payment history"]);
   });
+
+  it("draws compact cards the same height, leaving the feature rows out", () => {
+    const board = buildStoryboard(PAYMENTS);
+    const detailed = layoutStoryboard(board);
+    const compact = layoutStoryboard(board, { compact: true });
+    const heights = new Set([...compact.placed.values()].map((card) => card.height));
+    expect(heights.size).toBe(1);
+    expect(compact.height).toBeLessThan(detailed.height);
+    expect([...compact.placed.values()].map((card) => card.column)).toEqual(
+      [...detailed.placed.values()].map((card) => card.column),
+    );
+  });
 });

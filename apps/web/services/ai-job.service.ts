@@ -3,7 +3,8 @@ import type { AiJob, AiJobKind, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { HttpError, notFound } from "@/lib/api";
 import { AiError } from "@/lib/claude";
-import type { AiJobDto } from "@wetestcase/dto";
+import type { AiJobDto, AiJobHistoryDto, AiJobHistoryQuery, AiJobOutcome } from "@wetestcase/dto";
+import { CANCELLED_PREFIXES, isCancelled, isFixed, isSuperseded } from "@/utils/ai-job";
 
 import { requireClaudeToken } from "./claude-connection.service";
 
@@ -345,11 +346,101 @@ export async function listJobs(
   await sweepInterrupted({ projectId });
   const jobs = await prisma.aiJob.findMany({
     where: { projectId, ...(options.kinds ? { kind: { in: options.kinds } } : {}) },
-    orderBy: { createdAt: "desc" },
+    // By id as well, so jobs created in the same instant page in a fixed order.
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: options.limit ?? 10,
     include: jobInclude,
   });
   return jobs.map(toDto);
+}
+
+/**
+ * A page of AI job history, newest first, filtered as its URL says. Whether a
+ * failure on the page was fixed or started again is told from the later jobs
+ * of the same kinds, whatever the filters.
+ */
+export async function listJobHistory(
+  projectId: string,
+  kinds: AiJobKind[],
+  query: AiJobHistoryQuery,
+): Promise<AiJobHistoryDto> {
+  await sweepInterrupted({ projectId });
+  const cancelled: Prisma.AiJobWhereInput = {
+    status: "FAILED",
+    OR: CANCELLED_PREFIXES.map((prefix) => ({ error: { startsWith: prefix } })),
+  };
+  const outcome: Record<AiJobOutcome, Prisma.AiJobWhereInput> = {
+    ACTIVE: { status: { in: ["QUEUED", "RUNNING"] } },
+    SUCCEEDED: { status: "SUCCEEDED" },
+    FAILED: { status: "FAILED", NOT: cancelled },
+    CANCELLED: cancelled,
+  };
+  const scope: Prisma.AiJobWhereInput = { projectId, kind: { in: kinds } };
+  const where: Prisma.AiJobWhereInput = {
+    AND: [
+      scope,
+      query.kind ? { kind: query.kind } : {},
+      query.status ? outcome[query.status] : {},
+      query.by ? { createdById: query.by } : {},
+      query.q
+        ? {
+            OR: [
+              { summary: { contains: query.q, mode: "insensitive" } },
+              { error: { contains: query.q, mode: "insensitive" } },
+              { createdBy: { name: { contains: query.q, mode: "insensitive" } } },
+            ],
+          }
+        : {},
+    ],
+  };
+
+  const [total, people, kindsFound] = await Promise.all([
+    prisma.aiJob.count({ where }),
+    prisma.aiJob.findMany({
+      where: scope,
+      distinct: ["createdById"],
+      select: { createdBy: { select: { id: true, name: true } } },
+    }),
+    prisma.aiJob.findMany({ where: scope, distinct: ["kind"], select: { kind: true } }),
+  ]);
+  const totalPages = Math.max(1, Math.ceil(total / query.pageSize));
+  const page = Math.min(query.page, totalPages);
+  const jobs = (
+    await prisma.aiJob.findMany({
+      where,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      skip: (page - 1) * query.pageSize,
+      take: query.pageSize,
+      include: jobInclude,
+    })
+  ).map(toDto);
+
+  // The later jobs that could have redone a failure on this page.
+  const failed = jobs.filter((job) => job.status === "FAILED");
+  const later = failed.length
+    ? (
+        await prisma.aiJob.findMany({
+          where: {
+            projectId,
+            kind: { in: [...new Set(failed.map((job) => job.kind))] },
+            createdAt: { gt: new Date(failed.at(-1)!.createdAt) },
+          },
+          include: jobInclude,
+        })
+      ).map(toDto)
+    : [];
+
+  return {
+    jobs,
+    total,
+    page,
+    pageSize: query.pageSize,
+    totalPages,
+    fixedIds: failed.filter((job) => !isCancelled(job) && isFixed(job, later)).map((job) => job.id),
+    supersededIds: failed.filter((job) => isSuperseded(job, later)).map((job) => job.id),
+    people: people.map((row) => row.createdBy).sort((a, b) => a.name.localeCompare(b.name)),
+    kinds: kinds.filter((kind) => kindsFound.some((row) => row.kind === kind)),
+  };
 }
 
 export async function getJob(jobId: string): Promise<AiJobDto> {

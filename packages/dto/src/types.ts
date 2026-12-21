@@ -164,6 +164,22 @@ export type AiJobDto = {
   createdBy: { id: string; name: string };
 };
 
+/** A page of AI job history, with what its filters can offer. */
+export type AiJobHistoryDto = {
+  jobs: AiJobDto[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  /** Failures on this page that a later run of the same work did successfully. */
+  fixedIds: string[];
+  /** Failures on this page already started again, whatever came of it. */
+  supersededIds: string[];
+  /** Everyone who has started one of these jobs, and the kinds there are. */
+  people: { id: string; name: string }[];
+  kinds: AiJobKind[];
+};
+
 export type RequirementDocDto = {
   id: string;
   title: string;
@@ -826,3 +842,41 @@ export type IaDto = {
   outdatedSources: { docId: string; title: string; usedVersion: number; currentVersion: number }[];
 };
 
+
+/** Cases by latest result, for one node of the test case tree. */
+export type CaseTreeCounts = Record<ExecutionStatus, number> & { total: number };
+
+/**
+ * The test case list's navigator: folders in order, each grouping modules;
+ * modules in order, each with its folder (null: in none) and sub-modules.
+ */
+export type CaseTreeDto = {
+  folders: (CaseTreeCounts & { id: string; name: string })[];
+  modules: (CaseTreeCounts & {
+    id: string;
+    name: string;
+    folderId: string | null;
+    /** Null first (cases on the folder itself, shown as General), then named ones in natural order. */
+    subModules: (CaseTreeCounts & { name: string | null })[];
+  })[];
+};
+
+/** A module and sub-module, by name. */
+export type CasePlace = { module: string; subModule: string | null };
+
+/** What "Organize by IA" would change: cases and drafts moved to their IA module and feature. */
+export type IaOrganizePlanDto = {
+  /** False before the project's first IA version is applied. */
+  hasIa: boolean;
+  moves: { testCaseId: string; tcId: string; title: string; from: CasePlace; to: CasePlace }[];
+  /** Drafts waiting for review that would move too. */
+  drafts: number;
+  /** Cases that verify no item of the current IA, and stay where they are. */
+  unplaced: number;
+  /** Modules the moves leave with no case at all (the Trash included): removed. */
+  removedModules: string[];
+  /** Modules put in their IA module's folder (folders are made as needed). */
+  regrouped: { module: string; folder: string }[];
+};
+
+export type IaOrganizeResult = { moved: number; drafts: number; removedModules: string[]; regrouped: number };
