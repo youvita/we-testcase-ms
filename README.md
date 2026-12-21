@@ -315,6 +315,11 @@ priority and open questions. It has its own page, **Requirements › IA**
   change to leave it out, edit any cell, then **Apply**. Each applied version is
   kept under *History*; *Download IA Excel* exports it in the template's layout.
   A filled-in template uploaded under Documents is imported as a proposal too.
+- **Reorder by dragging.** Drag a row's grip (or use *Move up* / *Move down* in
+  its menu) to put a module, feature or sub-feature elsewhere among its
+  siblings; the items under it go along. Order is Item ID order, so the
+  siblings trade Item IDs. Only items new in the proposal move: an item of the
+  applied IA keeps its Item ID, so its requirement and test cases stay with it.
 - **Every item gets a Change Type and a priority.** The document's own, or
   Claude's judgement (High for sign-in, money, data and the main flow; Low for
   cosmetic or rare parts); a priority already set is never replaced.

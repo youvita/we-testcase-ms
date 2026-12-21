@@ -10,6 +10,7 @@ import {
   iaPath,
   iaRequirements,
   levelFromText,
+  moveIaItem,
   nextChildCode,
   normalizeIa,
   canonicalChangeType,
@@ -295,5 +296,38 @@ describe("change types", () => {
 describe("iaPath", () => {
   it("joins the names from the module down", () => {
     expect(iaPath(payments, "1.1.1")).toBe("Payments > Payment History > Export");
+  });
+});
+
+describe("moveIaItem", () => {
+  const at = (code: string, name: string): IaItemDto =>
+    ({
+      code,
+      parentCode: code.includes(".") ? code.slice(0, code.lastIndexOf(".")) : null,
+      level: (["MODULE", "FEATURE", "SUB_FEATURE"] as const)[code.split(".").length - 1]!,
+      name,
+    }) as IaItemDto;
+
+  it("hands the siblings' Item IDs out again in the new order, children going along", () => {
+    const items = [at("1", "A"), at("1.1", "A1"), at("3", "C"), at("3.1", "C1"), at("3.1.1", "C11"), at("4", "D")];
+    const { items: moved, renames } = moveIaItem(items, "3", 0);
+    expect(moved.map((item) => `${item.code} ${item.name} <${item.parentCode}>`)).toEqual([
+      "1 C <null>",
+      "1.1 C1 <1>",
+      "1.1.1 C11 <1.1>",
+      "3 A <null>",
+      "3.1 A1 <3>",
+      "4 D <null>",
+    ]);
+    expect([...renames]).toEqual([
+      ["3", "1"],
+      ["1", "3"],
+    ]);
+  });
+
+  it("changes nothing when the item stays where it is", () => {
+    const items = [at("1", "A"), at("2", "B")];
+    expect(moveIaItem(items, "2", 1).renames.size).toBe(0);
+    expect(moveIaItem(items, "9", 0).items).toBe(items);
   });
 });

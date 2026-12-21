@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import type {
   IaAddItemInput,
   IaChangeDto,
+  IaMoveItemInput,
   IaDto,
   IaItemDto,
   IaSourceDto,
@@ -23,7 +24,9 @@ import {
   iaCounts,
   iaRequirements,
   isWithin,
+  moveIaItem as moveWithinParent,
   nextChildCode,
+  renamedCode,
   normalizeIa,
   spellOutIa,
   renderIaText,
@@ -346,6 +349,29 @@ export function updateIaItem(projectId: string, code: string, input: IaUpdateIte
     }
     if (!next.name) throw badRequest("Name the item");
     return items.map((item, i) => (i === at ? next : item));
+  });
+}
+
+/**
+ * Move an item up or down among its siblings, in the proposal. Order is Item
+ * ID order, so the siblings trade Item IDs. An Item ID the applied IA uses, or
+ * ever used, belongs to a requirement and its test cases: an item holding one
+ * keeps it, so only items new in this proposal move.
+ */
+export function moveIaItem(projectId: string, code: string, input: IaMoveItemInput): Promise<IaVersionDto> {
+  return editProposal(projectId, async (items, current) => {
+    if (!items.some((item) => item.code === code)) throw notFound(`Item ${code}`);
+    const moved = moveWithinParent(items, code, input.position);
+    if (moved.renames.size === 0) return items;
+    const fixed = new Set([...current.map((item) => item.code), ...(await reservedIaCodes(projectId))]);
+    const touched = items.filter((item) => [...moved.renames.keys()].some((from) => isWithin(item.code, from)));
+    const clash = touched.find((item) => fixed.has(item.code) || fixed.has(renamedCode(item.code, moved.renames)));
+    if (clash) {
+      throw badRequest(
+        "Only items new in this proposal can be reordered: an item of the applied IA keeps its Item ID, so its requirement and test cases stay with it.",
+      );
+    }
+    return moved.items;
   });
 }
 

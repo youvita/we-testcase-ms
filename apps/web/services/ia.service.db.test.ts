@@ -15,6 +15,7 @@ import {
   discardIaProposal,
   getIa,
   listIaVersions,
+  moveIaItem,
   removeIaItem,
   startIaEdit,
   updateIaItem,
@@ -177,6 +178,42 @@ describe("applying an IA", () => {
     await expect(addIaItem(project.id, { parentCode: "9", name: "Nowhere" })).rejects.toThrow(/no item 9/);
     const renamed = await updateIaItem(project.id, "1.1", { name: "History" });
     expect(renamed.changes.find((change) => change.code === "1.1")?.fields).toEqual(["name"]);
+  });
+
+  it("reorders items new in the proposal, and keeps the applied IA's Item IDs", async () => {
+    const { project } = await createProject("Fresh");
+    const qa = await createUser("QA");
+    await createIaProposal(project.id, qa.id, { origin: "AI", items: FIRST });
+    // Login, with its feature, before Payments.
+    const moved = await moveIaItem(project.id, "2", { position: 0 });
+    expect(moved.items.map((item) => `${item.code} ${item.name}`)).toEqual([
+      "1 Login",
+      "1.1 Sign in",
+      "2 Payments",
+      "2.1 Payment History",
+      "2.2 Payment Details",
+    ]);
+    expect(moved.items.find((item) => item.code === "2.2")?.parentCode).toBe("2");
+    const down = await moveIaItem(project.id, "2.1", { position: 5 });
+    expect(down.items.filter((item) => item.parentCode === "2").map((item) => item.name)).toEqual([
+      "Payment Details",
+      "Payment History",
+    ]);
+
+    // Applied: its items keep their IDs, a new one cannot take theirs.
+    const { project: applied, qa: owner } = await setUp();
+    await startIaEdit(applied.id, owner.id);
+    await expect(moveIaItem(applied.id, "2", { position: 0 })).rejects.toThrow(/Only items new in this proposal/);
+    await addIaItem(applied.id, { parentCode: "1", name: "Refunds" });
+    await addIaItem(applied.id, { parentCode: "1", name: "Disputes" });
+    const fresh = await moveIaItem(applied.id, "1.4", { position: 2 });
+    expect(fresh.items.filter((item) => item.parentCode === "1").map((item) => `${item.code} ${item.name}`)).toEqual([
+      "1.1 Payment History",
+      "1.2 Payment Details",
+      "1.3 Disputes",
+      "1.4 Refunds",
+    ]);
+    await expect(moveIaItem(applied.id, "1.3", { position: 0 })).rejects.toThrow(/Only items new in this proposal/);
   });
 
   it("keeps one proposal at a time, and a discarded one changes nothing", async () => {

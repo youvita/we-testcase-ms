@@ -81,6 +81,53 @@ function cleanText(item: Partial<Record<IaTextField, string | null>>): Record<Ia
   return text;
 }
 
+/**
+ * Move an item to `position` among its siblings (0 for first), the items
+ * under it going along. Order is Item ID order, so the siblings swap Item
+ * IDs: the same IDs are handed out again in the new order, and `renames`
+ * says which item's ID became which. Nothing else about any item changes.
+ */
+export function moveIaItem(
+  items: IaItemDto[],
+  code: string,
+  position: number,
+): { items: IaItemDto[]; renames: Map<string, string> } {
+  const item = items.find((entry) => entry.code === code);
+  if (!item) return { items, renames: new Map() };
+  const siblings = items
+    .filter((entry) => entry.parentCode === item.parentCode)
+    .sort((a, b) => compareCodes(a.code, b.code));
+  const slots = siblings.map((entry) => entry.code);
+  const order = siblings.filter((entry) => entry.code !== code);
+  order.splice(Math.max(0, Math.min(position, order.length)), 0, item);
+
+  const renames = new Map<string, string>();
+  order.forEach((entry, index) => {
+    if (entry.code !== slots[index]) renames.set(entry.code, slots[index]!);
+  });
+  if (renames.size === 0) return { items, renames };
+
+  const rename = (value: string) => renamedCode(value, renames);
+  return {
+    items: items
+      .map((entry) => ({
+        ...entry,
+        code: rename(entry.code),
+        parentCode: entry.parentCode === null ? null : rename(entry.parentCode),
+      }))
+      .sort((a, b) => compareCodes(a.code, b.code)),
+    renames,
+  };
+}
+
+/** Each code under a renamed item, as `moveIaItem` renamed it. */
+export function renamedCode(code: string, renames: Map<string, string>): string {
+  for (const [from, to] of renames) {
+    if (isWithin(code, from)) return to + code.slice(from.length);
+  }
+  return code;
+}
+
 /** The next free Item ID under `parent`: one past every number used there, now or before. */
 export function nextChildCode(parent: string | null, used: Iterable<string>): string {
   const prefix = parent ? `${parent}.` : "";

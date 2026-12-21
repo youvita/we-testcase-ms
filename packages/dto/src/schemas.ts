@@ -1339,6 +1339,13 @@ export const iaUpdateItemSchema = iaItemFieldsSchema.partial();
 
 export type IaUpdateItemInput = z.input<typeof iaUpdateItemSchema>;
 
+/** Move an item among its siblings: 0 puts it first. The items under it go along. */
+export const iaMoveItemSchema = z.object({
+  position: z.number().int().min(0).max(10_000),
+});
+
+export type IaMoveItemInput = z.input<typeof iaMoveItemSchema>;
+
 /** Draft the IA from these documents (PRDs as background, the rest read). */
 export const iaDraftSchema = z.object({
   docIds: z.array(z.string().min(1)).min(1, "Pick at least one document").max(20),
