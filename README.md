@@ -247,9 +247,11 @@ Project → **Requirements** (`/projects/:id/requirements`).
 
 The page has three steps.
 
-1. **Documents** — upload the PRD, FRD and any API spec (PDF, Word `.docx`,
-   Markdown, text, HTML, Excel, Swagger / OpenAPI or a Postman collection), one
-   file or several at once, or paste the text. Only the extracted text is kept;
+1. **Documents** — upload the PRD and FRD (PDF, Word `.docx` or Markdown `.md`), the IA
+   (Excel, from the IA template) and any API spec (Swagger / OpenAPI or a
+   Postman collection as `.json` / `.yaml`, or an API spec laid out in Excel),
+   one file or several at once, or paste the text. Other formats (CSV,
+   plain text, HTML) are refused. Only the extracted text is kept;
    scanned PDFs need OCR first. The same text twice is refused. What happens next
    depends on the type:
    - **FRD** — the [IA](#the-ia) is generated from it straight away (with the
@@ -258,18 +260,34 @@ The page has three steps.
    - **PRD** — product background for the AI; it is not read into requirements.
    - **API spec, other specs** — read straight into requirements, one per
      endpoint or section.
+
+   Only a PDF, Word, Markdown or pasted document has its type chosen (Detect, PRD or
+   FRD); Detect looks for "PRD" or "FRD" in the name and first page and falls
+   back to reading it directly. A Swagger / OpenAPI or Postman file, or a
+   spreadsheet that is not the IA template, always goes up as an API or other
+   spec.
 2. **Requirements** — one list to work from: the IA's features and
    sub-features (grouped by module) and the requirements read directly. Each has
    a code, title, description, acceptance criteria and the *open questions* a
    tester would need answered. The PO verifies them; select some, pick platform
    and depth, and Claude drafts black-box cases (preconditions, steps with test
-   data, expected result, type, priority, module).
+   data, expected result, type, priority, module). Drafting again never
+   replaces anything: Claude is told the requirement's test cases and the
+   drafts still waiting for review, and is asked not to duplicate them.
 3. **Test case drafts** — each draft says where it came from, and the *AI
    runs* filter lists the runs newest first. Edit, accept or reject, one by one
    or in bulk. Accepting creates the test case (and its module if new) with a TC
    ID from its requirement, e.g. `TC-1.2-01` or `TC-FR-012-01` (the module's
    prefix box sets another), linked for traceability. Nothing the AI writes
    becomes a test case without this step.
+
+Running AI jobs and the last three results sit above the tabs; a result can be
+dismissed (in this browser only). **View history** opens **AI job history**
+(`/projects/:id/requirements/ai-jobs`): every job as a table — status, job,
+result, who started it, when and how long it took — filtered by search, job
+type, status and person, paged, with the filters in the URL. A failed job can
+be started again from there, and a failure a later run redid is marked *Fixed
+later*.
 
 A document read directly takes a new version with **Upload new version** (⋯):
 the old text is kept, Claude reads the new one against the requirements found
@@ -305,6 +323,36 @@ priority and open questions. It has its own page, **Requirements › IA**
   Item ID. A kept item keeps its Item ID, so its requirement and test cases stay
   linked; a changed item flags its cases; a removed or cancelled one retires its
   requirement (it can no longer be drafted) and flags its cases.
+- **Test cases follow it, in folders.** On Test Cases a **folder** only
+  groups modules, and a module holds the cases, in sub-modules:
+  `Authentication` (folder) → `1.1 Login 2FA` (module) → `1.1.2 OTP expiry`
+  (sub-module). A draft for an IA requirement goes in its feature's module
+  (`1.1 Common OTP rules`) and its sub-feature's sub-module (`1.1.2 OTP
+  expiry`), numbered so modules keep the IA's order. A case on the feature
+  itself sits in *General*. A module the draft creates goes in the folder
+  named after its IA module. The **Folders** column, docked full height
+  beside the app's menu rail, shows the folders with their modules inside,
+  then the modules in no folder, then each module's sub-modules. Every row has
+  a count and, once run, a bar of latest results. Clicking a folder opens or
+  closes it; clicking a module or sub-module filters the list. Folders are
+  never a filter. The column starts about 320px wide, resizes by dragging its
+  edge (double-click resets) and collapses to a rail of folder and module
+  numbers. Both are remembered in the browser, and the column is hidden below
+  desktop width. QA manage it there: **New folder** and **New module**; per
+  folder **New module here**, **Rename** and **Delete** (its modules stay, in
+  no folder); per module **Rename**, **Move to folder…**, **Merge into…** and
+  **Delete** (empty modules only — the Trash counts); per sub-module
+  **Rename** and **Remove** (its cases go to General). Drag a module onto a
+  folder to put it there, and drag cases from the list (a row, or the
+  selection it is in) onto a module or sub-module to move them. **Organize by
+  IA** at the panel's foot lists what would change, then moves existing cases
+  and drafts waiting for review into their IA modules and puts those modules
+  in their IA module's folder (made as needed). The IA's modules and folders
+  come first, in its order, and modules it leaves empty are removed. TC IDs,
+  results and links stay, and cases that verify no current IA item stay where
+  they are. Selected cases can also be moved with **Move to…**, and the
+  project page's module list can **Merge** a module too. Deleting a module
+  there deletes its cases for good.
 - **Releases.** A release's FRD can describe the whole product again or only
   what it adds, changes and removes — as a new document or as *Upload new
   version*. *Generate IA* ticks only what the IA has not taken in, and the IA
