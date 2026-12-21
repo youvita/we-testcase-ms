@@ -5,6 +5,7 @@ import { createProject, createTestCase, resetDatabase } from "@/test/db";
 
 import {
   createModuleFolder,
+  moveModuleFolder,
   deleteModuleFolder,
   renameModuleFolder,
   setModuleFolder,
@@ -50,5 +51,25 @@ describe("module folders", () => {
     await setModuleFolder(module.id, again.id);
     await setModuleFolder(module.id, null);
     expect((await prisma.module.findUniqueOrThrow({ where: { id: module.id } })).folderId).toBeNull();
+  });
+
+  it("moves a folder up or down among the others", async () => {
+    const { project } = await createProject();
+    const [a, , c] = [
+      await createModuleFolder(project.id, "A"),
+      await createModuleFolder(project.id, "B"),
+      await createModuleFolder(project.id, "C"),
+    ];
+    const order = async () =>
+      (await prisma.moduleFolder.findMany({ where: { projectId: project.id }, orderBy: { position: "asc" } })).map(
+        (folder) => folder.name,
+      );
+    await moveModuleFolder(c.id, 0);
+    expect(await order()).toEqual(["C", "A", "B"]);
+    await moveModuleFolder(c.id, 2);
+    expect(await order()).toEqual(["A", "B", "C"]);
+    await moveModuleFolder(a.id, 1);
+    expect(await order()).toEqual(["B", "A", "C"]);
+    await expect(moveModuleFolder("nope", 0)).rejects.toThrow(/Folder/);
   });
 });

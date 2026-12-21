@@ -44,6 +44,26 @@ export async function renameModuleFolder(folderId: string, rawName: string) {
   });
 }
 
+/** Moves a folder to `position` among the project's other folders (0 first). */
+export async function moveModuleFolder(folderId: string, position: number) {
+  const folder = await prisma.moduleFolder.findUnique({ where: { id: folderId }, select: { projectId: true } });
+  if (!folder) throw notFound("Folder");
+  await prisma.$transaction(async (tx) => {
+    const folders = await tx.moduleFolder.findMany({
+      where: { projectId: folder.projectId },
+      orderBy: [{ position: "asc" }, { name: "asc" }],
+      select: { id: true, position: true },
+    });
+    const others = folders.filter((row) => row.id !== folderId);
+    const order = [...others.slice(0, position), { id: folderId }, ...others.slice(position)];
+    for (const [index, row] of order.entries()) {
+      if (folders.find((f) => f.id === row.id)?.position !== index) {
+        await tx.moduleFolder.update({ where: { id: row.id }, data: { position: index } });
+      }
+    }
+  });
+}
+
 /** Deletes a folder; its modules, and their cases, stay, in no folder. */
 export async function deleteModuleFolder(folderId: string) {
   const { count } = await prisma.moduleFolder.deleteMany({ where: { id: folderId } });

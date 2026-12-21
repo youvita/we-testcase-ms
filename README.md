@@ -348,8 +348,9 @@ priority and open questions. It has its own page, **Requirements › IA**
   edge (double-click resets) and collapses to a rail of folder and module
   numbers. Both are remembered in the browser, and the column is hidden below
   desktop width. QA manage it there: **New folder** and **New module**; per
-  folder **New module here**, **Rename** and **Delete** (its modules stay, in
-  no folder); per module **Rename**, **Move to folder…**, **Merge into…** and
+  folder **New module here**, **Rename**, **Move up** / **Move down** (or drag
+  it onto another folder to take its place) and **Delete** (its modules stay,
+  in no folder); per module **Rename**, **Move to folder…**, **Merge into…** and
   **Delete** (empty modules only — the Trash counts); per sub-module
   **Rename** and **Remove** (its cases go to General). Drag a module onto a
   folder to put it there, and drag cases from the list (a row, or the
