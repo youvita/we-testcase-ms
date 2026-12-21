@@ -22,7 +22,7 @@ export const OPTIONAL_COLUMNS = [
 export type OptionalColumn = (typeof OPTIONAL_COLUMNS)[number]["key"];
 
 /** A string kept in localStorage that components can subscribe to. */
-function storedString(key: string) {
+export function storedString(key: string) {
   const listeners = new Set<() => void>();
   return {
     read(): string {

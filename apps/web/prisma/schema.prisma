@@ -348,6 +348,7 @@ model Project {
   createdBy   User   @relation("ProjectCreatedBy", fields: [createdById], references: [id])
 
   modules         Module[]
+  moduleFolders   ModuleFolder[]
   testCases       TestCase[]
   members         ProjectMember[]
   requirementDocs RequirementDoc[]
@@ -371,7 +372,7 @@ model Project {
   smokeSignInTestCaseId String?
   smokeSignIn           TestCase? @relation("ProjectSmokeSignIn", fields: [smokeSignInTestCaseId], references: [id], onDelete: SetNull)
 
-  scenarios Scenario[]
+  scenarios  Scenario[]
   iaVersions IaVersion[]
 
   /// Shared helpers: code the runner puts before every automation script in
@@ -420,7 +421,30 @@ model Module {
   projectId String
   project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
+  /// The folder grouping it in the test case list; null when it is in none.
+  folderId String?
+  folder   ModuleFolder? @relation(fields: [folderId], references: [id], onDelete: SetNull)
+
   testCases TestCase[]
+
+  @@unique([projectId, name])
+  @@index([projectId])
+  @@index([folderId])
+}
+
+/// A folder in the test case list: only groups modules ("Authentication" →
+/// "1.1 Login 2FA"). Deleting one leaves its modules ungrouped.
+model ModuleFolder {
+  id        String   @id @default(cuid())
+  name      String
+  position  Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  modules Module[]
 
   @@unique([projectId, name])
   @@index([projectId])

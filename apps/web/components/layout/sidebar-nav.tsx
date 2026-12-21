@@ -85,3 +85,56 @@ export function SidebarNav({
     </div>
   );
 }
+
+/**
+ * The desktop menu as a narrow rail: the app's mark, then each item as an
+ * icon with its name under it, the user guide at the foot. A page may dock a
+ * column of its own beside it (the test case folders).
+ */
+export function RailNav({ role }: { role: Role }) {
+  const pathname = usePathname();
+  const items = navItemsForRole(role);
+
+  return (
+    <div className="flex h-full flex-col items-center gap-4 bg-sidebar py-3 text-sidebar-foreground">
+      <Link
+        href="/dashboard"
+        className="flex size-10 items-center justify-center rounded-xl bg-white/10 text-white hover:bg-white/15"
+        title={`WeTestCase · signed in as ${ROLE_LABELS[role]}: ${ROLE_DESCRIPTIONS[role]}`}
+        aria-label="WeTestCase home"
+      >
+        <FlaskConical className="size-5" aria-hidden />
+      </Link>
+
+      <nav className="flex w-full flex-1 flex-col gap-1 px-1.5" aria-label="Main">
+        {items.map((item) => {
+          const active = isNavItemActive(item, pathname);
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              data-tour={`nav${item.href.replace(/\//g, "-")}`}
+              aria-current={active ? "page" : undefined}
+              className={cn(
+                "flex flex-col items-center gap-1 rounded-lg px-1 py-2 text-[11px] font-medium transition-colors",
+                active
+                  ? "bg-sidebar-accent text-white"
+                  : "text-sidebar-foreground/70 hover:bg-sidebar-accent/60 hover:text-white",
+              )}
+            >
+              <item.icon className="size-5 shrink-0" aria-hidden />
+              <span className="w-full truncate text-center">{item.label}</span>
+            </Link>
+          );
+        })}
+      </nav>
+
+      <div className="w-full px-1.5">
+        <UserGuideButton
+          className="flex-col gap-1 px-1 py-2 text-[11px] [&>svg]:size-5"
+          label="Guide"
+        />
+      </div>
+    </div>
+  );
+}

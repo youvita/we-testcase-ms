@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Layers, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
+import { Layers, Loader2, Merge, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { EmptyState } from "@/components/shared/empty-state";
@@ -37,7 +38,7 @@ export type ModuleRow = {
 };
 
 /**
- * Create/rename/delete the modules inside a project.
+ * Create/rename/merge/delete the modules inside a project.
  *
  * Deleting a module cascades to its test cases, so the confirmation states the
  * exact count that will be lost.
@@ -58,6 +59,9 @@ export function ModuleManager({
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [saving, setSaving] = useState(false);
+  const [merging, setMerging] = useState<ModuleRow | null>(null);
+  const [mergeTarget, setMergeTarget] = useState("");
+  const [mergeSaving, setMergeSaving] = useState(false);
 
   function openCreate() {
     setEditing(null);
@@ -98,6 +102,25 @@ export function ModuleManager({
       toast.error(errorMessage(error));
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleMerge() {
+    if (!merging || !mergeTarget) return;
+    setMergeSaving(true);
+    try {
+      const result = await api.post<{ moved: number; into: string }>(`/api/modules/${merging.id}/merge`, {
+        targetModuleId: mergeTarget,
+      });
+      toast.success(
+        `Merged "${merging.name}" into "${result.into}"${result.moved ? ` (${result.moved} test case${result.moved === 1 ? "" : "s"})` : ""}`,
+      );
+      setMerging(null);
+      router.refresh();
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setMergeSaving(false);
     }
   }
 
@@ -183,6 +206,21 @@ export function ModuleManager({
                     >
                       <Pencil className="size-3.5" />
                     </Button>
+                    {modules.length > 1 && (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="size-8"
+                        onClick={() => {
+                          setMergeTarget("");
+                          setMerging(mod);
+                        }}
+                        aria-label={`Merge ${mod.name} into another module`}
+                        title="Merge into another module"
+                      >
+                        <Merge className="size-3.5" />
+                      </Button>
+                    )}
                     <Button
                       variant="ghost"
                       size="icon"
@@ -255,6 +293,45 @@ export function ModuleManager({
         </DialogContent>
       </Dialog>
 
+      <Dialog open={Boolean(merging)} onOpenChange={(next) => !next && setMerging(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Merge &ldquo;{merging?.name}&rdquo;</DialogTitle>
+            <DialogDescription>
+              Moves its {merging?.testCaseCount ?? 0} test case{merging?.testCaseCount === 1 ? "" : "s"} (and any in
+              the Trash) into the module you choose, then removes &ldquo;{merging?.name}&rdquo;. Sub-modules, TC IDs,
+              results and links stay.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="merge-target">Merge into</Label>
+            <Select value={mergeTarget || undefined} onValueChange={setMergeTarget}>
+              <SelectTrigger id="merge-target">
+                <SelectValue placeholder="Choose a module" />
+              </SelectTrigger>
+              <SelectContent>
+                {modules
+                  .filter((mod) => mod.id !== merging?.id)
+                  .map((mod) => (
+                    <SelectItem key={mod.id} value={mod.id}>
+                      {mod.name} ({mod.testCaseCount})
+                    </SelectItem>
+                  ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setMerging(null)} disabled={mergeSaving}>
+              Cancel
+            </Button>
+            <Button onClick={() => void handleMerge()} disabled={mergeSaving || !mergeTarget}>
+              {mergeSaving && <Loader2 className="mr-2 size-4 animate-spin" />}
+              Merge
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <ConfirmDialog
         open={Boolean(deleting)}
         onOpenChange={(next) => !next && setDeleting(null)}
@@ -264,7 +341,8 @@ export function ModuleManager({
             <>
               This also deletes{" "}
               <strong>{deleting?.testCaseCount} test cases</strong> and their
-              execution history. This cannot be undone.
+              execution history. This cannot be undone. To keep them, close
+              this and use <strong>Merge</strong> instead.
             </>
           ) : (
             "This module has no test cases. It will be removed."

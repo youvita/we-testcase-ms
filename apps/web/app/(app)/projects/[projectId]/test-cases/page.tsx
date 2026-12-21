@@ -10,11 +10,14 @@ import { ExportMenu } from "@/features/reports/components/export-menu";
 import { TestCaseFilters } from "@/features/test-cases/components/test-case-filters";
 import { TestCaseTable } from "@/features/test-cases/components/test-case-table";
 import { TestCaseToolbar } from "@/features/test-cases/components/test-case-toolbar";
+import { FolderPanel } from "@/features/test-cases/components/folder-panel";
 import { LIST_QUERY_COOKIE } from "@/features/test-cases/list-query";
 import { canManageTestCases } from "@/lib/permissions";
 import { requireProjectAccess } from "@/lib/project-access";
 import { requireUser } from "@/lib/session";
 import { testCaseQuerySchema } from "@/lib/validations";
+import { getCaseTree } from "@/services/case-organize.service";
+import { currentIaItems } from "@/services/ia.service";
 import { listModules } from "@/services/module.service";
 import { getProject } from "@/services/project.service";
 import { listSubModules, listTestCases } from "@/services/test-case.service";
@@ -52,7 +55,7 @@ export default async function TestCasesPage({
   const query = testCaseQuerySchema.parse(normalized);
 
   const canManage = canManageTestCases(user.role);
-  const [project, modules, subModules, page, environments, scriptJobs, signInCases] = await Promise.all([
+  const [project, modules, subModules, page, environments, scriptJobs, signInCases, tree, ia] = await Promise.all([
     getProject(projectId),
     listModules(projectId),
     listSubModules(projectId),
@@ -60,7 +63,13 @@ export default async function TestCasesPage({
     canManage ? listRunEnvironments(projectId) : Promise.resolve([]),
     canManage ? listScriptJobs(projectId) : Promise.resolve([]),
     canManage ? listSignInCases(projectId) : Promise.resolve([]),
+    getCaseTree(projectId),
+    canManage ? currentIaItems(projectId) : Promise.resolve([]),
   ]);
+  const treeTotal = { total: 0, NOT_RUN: 0, PASSED: 0, FAILED: 0, BLOCKED: 0 };
+  for (const mod of tree.modules) {
+    for (const key of Object.keys(treeTotal) as (keyof typeof treeTotal)[]) treeTotal[key] += mod[key];
+  }
 
   return (
     <div className="space-y-6">
@@ -98,6 +107,15 @@ export default async function TestCasesPage({
             )}
           </>
         }
+      />
+
+      {/* Docked beside the app's menu rail, outside the page column. */}
+      <FolderPanel
+        projectId={projectId}
+        tree={tree}
+        total={treeTotal}
+        canManage={canManage}
+        canOrganize={ia.length > 0}
       />
 
       <TestCaseFilters

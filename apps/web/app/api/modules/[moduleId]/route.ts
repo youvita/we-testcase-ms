@@ -18,10 +18,12 @@ export const PATCH = route<Ctx>(
 
 export const DELETE = route<Ctx>(
   { roles: [ROLES.ADMIN, ROLES.QA] },
-  async (_request, { params, user }) => {
+  async (request, { params, user }) => {
     const { moduleId } = await params;
     await assertModuleAccess(moduleId, user);
-    await deleteModule(moduleId);
+    // ?onlyIfEmpty=1: the folder panel, which never deletes test cases.
+    const onlyIfEmpty = new URL(request.url).searchParams.get("onlyIfEmpty") === "1";
+    await deleteModule(moduleId, { onlyIfEmpty });
     return ok({ deleted: true });
   },
 );

@@ -13,6 +13,7 @@ import type {
 import { originOfSource, sourceOfOrigin, type CaseTextInput, type TrashedTestCase } from "@wetestcase/dto";
 
 import { saveCaseQuestions } from "./case-questions.service";
+import { findOrCreateModuleByName } from "./module.service";
 import { resolveProjectPlatform } from "./project.service";
 import { clientTestedOn } from "@/utils/client-results";
 
@@ -596,6 +597,37 @@ export async function setSubModule(
   });
   if (count === 0) throw notFound("Test cases");
   return { updated: count };
+}
+
+/**
+ * Moves cases to a module — one of the project's, or a new one by name — and
+ * into a sub-module there (none when not given). TC IDs are per project, so
+ * they stay, as do results, scripts and requirement links.
+ */
+export async function moveTestCases(
+  projectId: string,
+  input: { ids: string[]; moduleId?: string; newModule?: string; subModule?: string },
+): Promise<{ updated: number; moduleId: string; moduleName: string }> {
+  let target: { id: string; name: string };
+  if (input.moduleId) {
+    const found = await prisma.module.findFirst({
+      where: { id: input.moduleId, projectId },
+      select: { id: true, name: true },
+    });
+    if (!found) throw notFound("Module");
+    target = found;
+  } else {
+    const position = await prisma.module.count({ where: { projectId } });
+    const made = await findOrCreateModuleByName(projectId, input.newModule ?? "", position);
+    target = { id: made.id, name: made.name };
+  }
+
+  const { count } = await prisma.testCase.updateMany({
+    where: { projectId, id: { in: [...new Set(input.ids)] } },
+    data: { moduleId: target.id, subModule: input.subModule ?? null },
+  });
+  if (count === 0) throw notFound("Test cases");
+  return { updated: count, moduleId: target.id, moduleName: target.name };
 }
 
 /**
