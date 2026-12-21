@@ -4,11 +4,14 @@ import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  ArrowDown,
+  ArrowUp,
   ChevronDown,
   ChevronRight,
   Download,
   FileSpreadsheet,
   GitBranch,
+  GripVertical,
   History,
   Loader2,
   MoreHorizontal,
@@ -58,7 +61,7 @@ import {
 } from "@wetestcase/dto";
 import { ApiError, api, downloadFile, errorMessage } from "@/utils/api-client";
 import { formatRelative } from "@/utils/format";
-import { countChanges, removedIaCodes, shownChangeKind } from "@/utils/ia-tree";
+import { countChanges, moveIaItem, removedIaCodes, renamedCode, shownChangeKind } from "@/utils/ia-tree";
 
 import { StoryboardDialog } from "@/features/requirements/components/storyboard-dialog";
 import { TestCaseQuickView, type QuickViewItem } from "@/features/test-cases/components/test-case-quick-view";
@@ -299,6 +302,37 @@ export function IaPanel({
   // The proposal is started on saving or confirming, so cancelling leaves none behind.
   const addChild = (parent: IaItemDto | null) => setItemTarget({ mode: "add", parent });
   const removeRow = (item: IaItemDto) => setConfirm({ remove: item });
+
+  /** The item being dragged, and where it would land: before or after another row. */
+  const [dragCode, setDragCode] = useState<string | null>(null);
+  const [dropAt, setDropAt] = useState<{ code: string; after: boolean } | null>(null);
+  /** An item's siblings in order, itself included; removed ones left out. */
+  const siblingsOf = (item: IaItemDto) =>
+    rows
+      .filter((row) => row.change?.kind !== "REMOVED" && row.item.parentCode === item.parentCode)
+      .map((row) => row.item);
+
+  /** Move an item to `position` among its other siblings (0 first); unticked changes and folded rows follow it. */
+  const moveItem = (item: IaItemDto, position: number) =>
+    run(`move:${item.code}`, async () => {
+      await ensureProposal();
+      await api.post(`/api/projects/${projectId}/ia/proposal/items/${encodeURIComponent(item.code)}/move`, { position });
+      const { renames } = moveIaItem(proposal?.items ?? current?.items ?? [], item.code, position);
+      const follow = (set: Set<string>) => new Set([...set].map((code) => renamedCode(code, renames)));
+      setRejected(follow);
+      setCollapsed(follow);
+      router.refresh();
+    });
+
+  const dropOn = (target: IaItemDto, after: boolean) => {
+    const dragged = rows.find((row) => row.item.code === dragCode)?.item;
+    setDragCode(null);
+    setDropAt(null);
+    if (!dragged || dragged.code === target.code || dragged.parentCode !== target.parentCode) return;
+    const others = siblingsOf(dragged).filter((entry) => entry.code !== dragged.code);
+    const at = others.findIndex((entry) => entry.code === target.code);
+    if (at >= 0) void moveItem(dragged, at + (after ? 1 : 0));
+  };
 
   const layout = useColumnLayout("wtc:ia-layout-v2", IA_COLUMNS, {
     shown: (column) => column !== "testCases" || !reviewing,
@@ -589,7 +623,7 @@ export function IaPanel({
                 ? "Click a cell to edit it. Changes wait in this proposal until you apply it."
                 : "Click a cell to edit it: the first edit starts a proposal, applied when you are done."
               : "The IA as the IA sheet has it."}{" "}
-            Drag a header's edge to resize, or the header to move it.
+            Drag a row's grip to reorder it; drag a header's edge to resize, or the header to move it.
           </span>
           <ResetColumnsButton layout={layout} />
         </div>
@@ -633,8 +667,27 @@ export function IaPanel({
               return (
                 <TableRow
                   key={`${item.code}${removed ? ":removed" : ""}`}
+                  onDragOver={(event) => {
+                    const dragged = dragCode ? rows.find((r) => r.item.code === dragCode)?.item : undefined;
+                    if (!dragged || removed || dragged.code === item.code || dragged.parentCode !== item.parentCode) return;
+                    event.preventDefault();
+                    const box = event.currentTarget.getBoundingClientRect();
+                    const after = event.clientY > box.top + box.height / 2;
+                    if (dropAt?.code !== item.code || dropAt.after !== after) setDropAt({ code: item.code, after });
+                  }}
+                  onDragLeave={(event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                      setDropAt((at) => (at?.code === item.code ? null : at));
+                    }
+                  }}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    dropOn(item, dropAt?.code === item.code ? dropAt.after : false);
+                  }}
                   className={cn(
                     "align-top text-sm",
+                    dropAt?.code === item.code && (dropAt.after ? "border-b-2 border-b-primary" : "border-t-2 border-t-primary"),
+                    dragCode === item.code && "opacity-40",
                     isModule && "bg-muted/40",
                     (removed || isRetired) && "text-muted-foreground",
                     reviewing && change && rejected.has(item.code) && "opacity-50",
@@ -666,7 +719,26 @@ export function IaPanel({
                     if (column === "name")
                       return (
                         <TableCell key={column} {...layout.cell(column)}>
-                          <div className="flex min-w-0 items-start gap-1.5" style={{ paddingLeft: depth(item) * 16 }}>
+                          <div className="group/name flex min-w-0 items-start gap-1.5" style={{ paddingLeft: depth(item) * 16 }}>
+                            {canManage && !removed && (
+                              <span
+                                draggable={busy === null}
+                                onDragStart={(event) => {
+                                  event.dataTransfer.effectAllowed = "move";
+                                  event.dataTransfer.setData("text/plain", item.code);
+                                  setDragCode(item.code);
+                                }}
+                                onDragEnd={() => {
+                                  setDragCode(null);
+                                  setDropAt(null);
+                                }}
+                                className="-ml-1 mt-0.5 cursor-grab text-muted-foreground/40 opacity-0 hover:text-foreground group-hover/name:opacity-100 active:cursor-grabbing"
+                                title="Drag to reorder among its siblings"
+                                aria-hidden
+                              >
+                                <GripVertical className="size-4" />
+                              </span>
+                            )}
                             {hasChildren(item.code) ? (
                               <button
                                 type="button"
@@ -744,6 +816,25 @@ export function IaPanel({
                               <Pencil className="mr-2 size-4" />
                               Edit all fields
                             </DropdownMenuItem>
+                            {(() => {
+                              const siblings = siblingsOf(item);
+                              const at = siblings.findIndex((entry) => entry.code === item.code);
+                              return (
+                                <>
+                                  <DropdownMenuItem disabled={busy !== null || at <= 0} onSelect={() => void moveItem(item, at - 1)}>
+                                    <ArrowUp className="mr-2 size-4" />
+                                    Move up
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                    disabled={busy !== null || at < 0 || at >= siblings.length - 1}
+                                    onSelect={() => void moveItem(item, at + 1)}
+                                  >
+                                    <ArrowDown className="mr-2 size-4" />
+                                    Move down
+                                  </DropdownMenuItem>
+                                </>
+                              );
+                            })()}
                             {item.level !== "SUB_FEATURE_L2" && (
                               <DropdownMenuItem disabled={busy !== null} onSelect={() => addChild(item)}>
                                 <Plus className="mr-2 size-4" />
