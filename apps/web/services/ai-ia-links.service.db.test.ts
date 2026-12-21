@@ -175,7 +175,7 @@ describe("linking test cases made before the IA", () => {
 
   it("does not start without an IA, or with nothing left to link", async () => {
     const { project, module, owner } = await createProject();
-    const user = { id: owner.id, name: owner.name, email: owner.email, username: null, image: null, role: "QA", isActive: true };
+    const user: SessionUser = { id: owner.id, name: owner.name, email: owner.email, username: null, image: null, role: "QA", isActive: true };
     await createTestCase(project.id, module.id, "TC-1");
     await expect(startIaLinking(project.id, user, {})).rejects.toThrow(/no IA yet/);
 
