@@ -147,6 +147,9 @@ enum AiJobKind {
   SUGGEST_CASE_UPDATE
   /// Draft the project's IA from its PRD and FRD, as a proposal QA reviews.
   DRAFT_IA
+  /// Match test cases made before the IA to the IA items they verify, as
+  /// links QA reviews before any is saved.
+  LINK_CASES_TO_IA
 }
 
 enum AiJobStatus {

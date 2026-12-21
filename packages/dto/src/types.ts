@@ -881,5 +881,38 @@ export type IaOrganizePlanDto = {
 
 export type IaOrganizeResult = { moved: number; drafts: number; removedModules: string[]; regrouped: number };
 
+/** A test case made before the IA, and the IA item the AI found it verifies. */
+export type IaLinkMatchDto = {
+  testCaseId: string;
+  tcId: string;
+  title: string;
+  /** Where the case is listed now: "Module › Sub-module". */
+  place: string;
+  /** The IA item's requirement, which the link would be to. */
+  requirementId: string;
+  code: string;
+  /** "1.2.3 OTP expiry", with the module and feature above it. */
+  item: string;
+  path: string | null;
+  /** Why the AI matched them, in one line. */
+  reason: string;
+};
+
+/**
+ * "Link to IA": the cases that verify no IA item yet, the latest matching
+ * job, and its matches still to review — those whose case is still unlinked
+ * and whose item is still in the IA.
+ */
+export type IaLinkStateDto = {
+  hasIa: boolean;
+  unlinked: number;
+  job: AiJobDto | null;
+  matches: IaLinkMatchDto[];
+  /** Cases the job looked at and found no IA item for, still unlinked. */
+  unmatched: { testCaseId: string; tcId: string; title: string }[];
+};
+
+export type IaLinkResult = { linked: number };
+
 /** A browser sign-in to Claude under way: the link to open, and the attempt to finish. */
 export type ClaudeSignInStart = { id: string; url: string; expiresInSeconds: number };

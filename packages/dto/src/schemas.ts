@@ -343,6 +343,22 @@ export const moduleFolderAssignSchema = z.object({
 });
 export type ModuleFolderAssignInput = z.input<typeof moduleFolderAssignSchema>;
 
+/** Find the IA item each case made before the IA verifies. */
+export const iaLinkFindSchema = z.object({
+  /** Blank means the server's default model. */
+  model: z.enum(AI_MODELS).optional(),
+});
+export type IaLinkFindInput = z.input<typeof iaLinkFindSchema>;
+
+/** Link these cases to these IA requirements: only adds links, changes nothing else. */
+export const iaLinkSaveSchema = z.object({
+  links: z
+    .array(z.object({ testCaseId: z.string().min(1), requirementId: z.string().min(1) }))
+    .min(1, "Pick at least one match")
+    .max(5000),
+});
+export type IaLinkSaveInput = z.input<typeof iaLinkSaveSchema>;
+
 /**
  * Rename one of a module's sub-modules on every case in it, or (no `to`)
  * take its cases out of any sub-module.

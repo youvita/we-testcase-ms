@@ -53,6 +53,7 @@ import {
   MoveModuleDialog,
   type FolderAction,
 } from "./folder-dialogs";
+import { LinkToIaDialog } from "./link-to-ia-dialog";
 import { OrganizeByIaDialog } from "./organize-by-ia-dialog";
 
 /** The sub-module filter's value for cases that have none (as in TestCaseFilters). */
@@ -933,6 +934,7 @@ export function FolderPanel({
 
         {canManage && canOrganize && (
           <div className="border-t p-1.5">
+            <LinkToIaDialog projectId={projectId} />
             <OrganizeByIaDialog projectId={projectId} />
           </div>
         )}

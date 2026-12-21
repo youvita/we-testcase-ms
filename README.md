@@ -366,6 +366,16 @@ priority and open questions. It has its own page, **Requirements › IA**
 - **An FRD the IA came from** is marked *Used for the IA* and cannot be read
   into requirements of its own (that would list them twice); requirements read
   from it earlier can be removed in one click.
+- **Test cases from before the IA.** Cases written against an FRD's own
+  requirements verify no IA item, so the IA's coverage and *Organize by IA*
+  leave them out. **Link to IA** at the foot of the Test Cases panel has
+  Claude match each such case to the IA item it tests (a background job, one
+  batch of cases per call; a case that fits no item gets none). QA ticks the
+  matches to keep, grouped by IA item, and saving only adds links: the case's
+  text, TC ID, module, results, script and its other links stay as they are.
+  The matches stay to review until saved, and *Find matches again* asks only
+  about the cases still unlinked. Then *Organize by IA* can move them into the
+  IA's folders, and the FRD's earlier requirements can be removed.
 
 Documents can be kept in a feature folder (chosen on upload, or *Move to
 folder…*); the pencil on a folder's heading renames it — every document in
