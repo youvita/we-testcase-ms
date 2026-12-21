@@ -526,6 +526,12 @@ export const claudeConnectSchema = z.object({
   token: z.string().trim().min(20, "Paste the token from `claude setup-token`"),
 });
 
+/** Finishing a browser sign-in: the attempt, and the code Claude showed at the end. */
+export const claudeSignInFinishSchema = z.object({
+  id: z.string().trim().min(1).max(100),
+  code: z.string().trim().min(1, "Paste the code Claude showed you").max(1000),
+});
+
 export const requirementDocKindSchema = z.enum(REQUIREMENT_DOC_KINDS);
 
 /** A document given as pasted text. Uploads carry the same fields as form data. */

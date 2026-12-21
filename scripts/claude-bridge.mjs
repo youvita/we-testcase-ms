@@ -33,6 +33,7 @@
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -567,6 +568,221 @@ function probeClaude() {
   });
 }
 
+/* ------------------------------------------------------------------------ */
+/* Sign-in: `claude setup-token`, driven from a browser                      */
+/* ------------------------------------------------------------------------ */
+
+/*
+ * Connecting a subscription without a terminal on the person's own machine.
+ *
+ * `claude setup-token` prints a sign-in link, waits for the code Claude shows at the end,
+ * and prints the one-year token (`sk-ant-oat…`) the rest of the workspace already runs
+ * on. Here it runs on this server instead: start hands the link to the browser, finish
+ * hands the code back and returns the token. Nothing is kept once it is over — the token
+ * goes back to the app, which checks it and stores it encrypted, as if it had been pasted
+ * from a terminal; it never reaches the browser.
+ *
+ * Measured against the real CLI (2.1.318), and why each choice below exists:
+ * - setup-token draws a terminal UI and prints nothing at all without a TTY, so it runs
+ *   under `script`, which gives it one. (`claude auth login` works without a TTY, but
+ *   saves a short-lived login that would have to be stored and refreshed server-side.)
+ * - The PKCE verifier lives in that one process, so the process has to stay alive while
+ *   the person signs in: the code means nothing to any other.
+ * - The link comes out inside an OSC 8 hyperlink, and as plain text wrapped at the
+ *   terminal's width. The hyperlink copy is whole; the terminal is also made very wide.
+ * - BROWSER names nothing, so the CLI cannot open a window on this server.
+ * - Each attempt has its own CLAUDE_CONFIG_DIR, so two people signing in at once cannot
+ *   meet, and no credential from the environment can take over.
+ */
+const SIGN_IN_TTL_MS = 10 * 60_000;
+const SIGN_IN_LINK_MS = 30_000;
+const SIGN_IN_TOKEN_MS = 60_000;
+const MAX_SIGN_INS = 20;
+const TOKEN_PATTERN = /sk-ant-oat01-[A-Za-z0-9_-]{20,}/;
+
+/** id → { child, dir, output, timer } */
+const signIns = new Map();
+
+/** Terminal escapes out, but OSC 8 links kept as their URL; carriage returns as newlines. */
+function plainText(raw) {
+  return raw
+    .replace(/\x1b\]8;[^;\x07\x1b]*;([^\x07\x1b]*)(?:\x07|\x1b\\)/g, ' $1 ')
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
+    // A cursor move is where the terminal UI put a gap between words: kept as a space, so
+    // what follows the token ("Store this token…") cannot run on into it.
+    .replace(/\x1b\[[0-9;?]*[ -/]*[CGHf]/g, ' ')
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
+    .replace(/\x1b[@-_]/g, '')
+    .replace(/\r/g, '\n');
+}
+
+function signInLink(raw) {
+  const match = /https:\/\/claude\.(?:com|ai)\/[^\s\x07\x1b]*oauth\/authorize\?[^\s\x07\x1b]+/.exec(plainText(raw));
+  return match ? match[0] : null;
+}
+
+/**
+ * A shell line that runs the attempt's `run.sh` in a terminal of its own.
+ *
+ * `script` makes the terminal; its arguments differ between Linux and macOS. macOS's
+ * refuses a socket as its input ("tcgetattr/ioctl: Operation not supported on socket"),
+ * and a socket is what Node gives a child for stdin, so `cat` stands in between and
+ * hands it a plain pipe. The command itself is in a file rather than in the line, so it
+ * cannot break the quoting.
+ */
+function underTerminal() {
+  const terminal = process.platform === 'darwin' ? 'script -q /dev/null sh run.sh' : 'script -qfec "sh run.sh" /dev/null';
+  return `cat | ${terminal}`;
+}
+
+/** What `run.sh` holds: a wide terminal, so nothing wraps, then setup-token. */
+const SIGN_IN_SCRIPT = 'stty cols 1000 rows 50 2>/dev/null\nexec "$WTC_SIGN_IN_CLAUDE" setup-token\n';
+
+async function endSignIn(id) {
+  const attempt = signIns.get(id);
+  if (!attempt) return;
+  signIns.delete(id);
+  clearTimeout(attempt.timer);
+  // The whole process group: the shell, cat, script and the CLI under it. Killing the
+  // shell alone leaves the CLI running with nobody to talk to.
+  const group = (signal) => {
+    try {
+      process.kill(-attempt.child.pid, signal);
+    } catch {
+      /* already gone */
+    }
+  };
+  group('SIGTERM');
+  setTimeout(() => group('SIGKILL'), 5_000).unref();
+  await rm(attempt.dir, { recursive: true, force: true }).catch(() => {});
+}
+
+/** Waits until `test` finds something in the attempt's output, or the time runs out. */
+function waitFor(attempt, test, ms) {
+  return new Promise((resolve) => {
+    const found = test(attempt.output);
+    if (found) return resolve(found);
+    const timer = setTimeout(() => done(null), ms);
+    const check = () => {
+      const value = test(attempt.output);
+      if (value) done(value);
+    };
+    const exit = () => done(test(attempt.output));
+    const done = (value) => {
+      clearTimeout(timer);
+      attempt.child.stdout.off('data', check);
+      attempt.child.off('exit', exit);
+      resolve(value);
+    };
+    attempt.child.stdout.on('data', check);
+    attempt.child.on('exit', exit);
+  });
+}
+
+async function startSignIn() {
+  if (claudeVersion === null) return { status: 503, error: 'Claude Code is not installed on this server.' };
+  if (signIns.size >= MAX_SIGN_INS) return { status: 429, error: 'Too many sign-ins in progress. Try again in a minute.' };
+  const id = randomUUID();
+  const dir = await mkdtemp(join(tmpdir(), 'claude-sign-in-'));
+  await writeFile(join(dir, 'run.sh'), SIGN_IN_SCRIPT, { mode: 0o700 });
+  const env = {
+    ...process.env,
+    CLAUDE_CONFIG_DIR: dir,
+    BROWSER: 'wtc-no-browser',
+    TERM: 'xterm-256color',
+    WTC_SIGN_IN_CLAUDE: 'claude',
+  };
+  delete env.ANTHROPIC_API_KEY;
+  delete env.ANTHROPIC_AUTH_TOKEN;
+  delete env.CLAUDE_CODE_OAUTH_TOKEN;
+  const child = spawn('sh', ['-c', underTerminal()], {
+    cwd: dir,
+    env,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    // Its own process group, so endSignIn can stop everything it started.
+    detached: true,
+  });
+  const attempt = { child, dir, output: '', timer: null };
+  child.stdout.on('data', (chunk) => {
+    // Kept only in memory, never logged: the token appears in this output at the end.
+    attempt.output = (attempt.output + chunk.toString('utf8')).slice(-200_000);
+  });
+  child.stderr.resume();
+  child.on('error', () => {});
+  child.stdin.on('error', () => {});
+  attempt.timer = setTimeout(() => void endSignIn(id), SIGN_IN_TTL_MS);
+  signIns.set(id, attempt);
+
+  const url = await waitFor(attempt, signInLink, SIGN_IN_LINK_MS);
+  if (!url) {
+    await endSignIn(id);
+    return { status: 502, error: 'Claude Code did not give a sign-in link. Try again.' };
+  }
+  return { status: 200, body: { id, url, expiresInSeconds: SIGN_IN_TTL_MS / 1000 } };
+}
+
+async function finishSignIn(id, code) {
+  const attempt = typeof id === 'string' ? signIns.get(id) : undefined;
+  if (!attempt) return { status: 404, error: 'That sign-in has expired. Start again.' };
+  const clean = typeof code === 'string' ? code.trim() : '';
+  if (!clean || clean.length > 1_000 || /\s/.test(clean)) return { status: 400, error: 'Paste the code Claude showed you.' };
+  if (attempt.child.exitCode !== null) {
+    await endSignIn(id);
+    return { status: 410, error: 'That sign-in has ended. Start again.' };
+  }
+  const before = attempt.output.length;
+  // The code, then Enter on its own. Sent together, a long code arrives as one burst that
+  // the CLI's input takes for a paste, and the Enter inside a paste is text, not a key
+  // press: the code sat in the box unsent until the minute ran out. A short fake code
+  // did not show it.
+  attempt.child.stdin.write(clean);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  attempt.child.stdin.write('\r');
+  // The token, or the CLI's own refusal ("OAuth error: That code wasn't accepted…"),
+  // which it prints at once — without this a wrong code waited out the whole minute.
+  const result = await waitFor(
+    attempt,
+    (output) => {
+      // Without its spaces: the terminal UI places words by moving the cursor, so once the
+      // escapes are gone "Press Enter to retry" can arrive as "PressEnter toretry", and a
+      // long token can be split the same way.
+      const text = plainText(output.slice(before));
+      // The token is matched where it stands, whitespace around it intact — with the spaces
+      // squeezed out, the next words were glued onto it and a broken token was handed out.
+      const token = TOKEN_PATTERN.exec(text)?.[0];
+      if (token) return { token };
+      // The refusal without its spaces, in case a gap came out as nothing.
+      return /oautherror|pressentertoretry/i.test(text.replace(/\s+/g, '')) ? { refused: true } : null;
+    },
+    SIGN_IN_TOKEN_MS,
+  );
+  if (!result) {
+    // Neither a token nor a refusal: say what the CLI last showed, with anything that could
+    // be a credential or a code hidden, so the next attempt can be fixed rather than guessed.
+    const tail = plainText(attempt.output.slice(before))
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line && !/^[·✢✳✶✻✽*]+$/.test(line))
+      .slice(-6)
+      .join(' | ')
+      .replace(/sk-ant-[A-Za-z0-9_-]+/g, 'sk-ant-…')
+      .replace(/\*{4,}\S*/g, '****')
+      .replace(/[A-Za-z0-9_#-]{24,}/g, '…');
+    console.log(`${new Date().toISOString()} sign-in gave no token; Claude Code last showed: ${tail.slice(0, 400)}`);
+  }
+  await endSignIn(id);
+  const token = result?.token;
+  if (!token) {
+    return { status: 422, error: 'Claude did not accept that code. It works once and only for a few minutes — start again.' };
+  }
+  return { status: 200, body: { token } };
+}
+
+function sendJson(res, status, value) {
+  res.writeHead(status, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(value));
+}
+
 const server = createServer(async (req, res) => {
   const startedAt = Date.now();
   const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
@@ -584,10 +800,25 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === 'POST' && (url.pathname === '/sign-in/start' || url.pathname === '/sign-in/finish')) {
+    let input = {};
+    try {
+      input = url.pathname === '/sign-in/finish' ? JSON.parse(await readBody(req)) : {};
+    } catch {
+      sendJson(res, 400, { error: 'Invalid JSON body.' });
+      return;
+    }
+    const outcome =
+      url.pathname === '/sign-in/start' ? await startSignIn() : await finishSignIn(input.id, input.code);
+    console.log(`${new Date().toISOString()} ${outcome.status} ${url.pathname}`);
+    sendJson(res, outcome.status, outcome.body ?? { error: outcome.error });
+    return;
+  }
+
   if (req.method !== 'POST' || url.pathname !== '/v1/messages') {
     res.writeHead(404, { 'Content-Type': 'application/json' });
     res.end(
-      errorBody(`This bridge answers POST /v1/messages only, not ${req.method} ${url.pathname}.`),
+      errorBody(`This bridge answers POST /v1/messages and /sign-in/*, not ${req.method} ${url.pathname}.`),
     );
     return;
   }
@@ -632,6 +863,27 @@ const server = createServer(async (req, res) => {
  */
 server.keepAliveTimeout = 6 * 60_000;
 server.headersTimeout = server.keepAliveTimeout + 1_000;
+
+/*
+ * A sign-in waiting for its code runs in a process group of its own, which outlives this
+ * server when it stops. On the way out, every one still open is stopped with it.
+ */
+function stopSignIns() {
+  for (const attempt of signIns.values()) {
+    try {
+      process.kill(-attempt.child.pid, 'SIGTERM');
+    } catch {
+      /* already gone */
+    }
+  }
+}
+for (const signal of ['SIGTERM', 'SIGINT']) {
+  process.once(signal, () => {
+    stopSignIns();
+    process.exit(0);
+  });
+}
+process.once('exit', stopSignIns);
 
 claudeVersion = await probeClaude();
 if (claudeVersion === null) {
