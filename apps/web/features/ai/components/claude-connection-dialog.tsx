@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
-import { Check, CheckCircle2, Copy, Loader2, PlugZap, Unplug } from "lucide-react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { Check, CheckCircle2, Copy, ExternalLink, Loader2, PlugZap, Unplug } from "lucide-react";
 import { toast } from "sonner";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -16,8 +16,9 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { PasswordInput } from "@/components/ui/password-input";
-import type { ClaudeConnectionStatus } from "@wetestcase/dto";
-import { api, errorMessage } from "@/utils/api-client";
+import { Input } from "@/components/ui/input";
+import type { ClaudeConnectionStatus, ClaudeSignInStart } from "@wetestcase/dto";
+import { api, ApiError, errorMessage } from "@/utils/api-client";
 import { normalizeToken } from "@/utils/claude-token";
 import { formatDate } from "@/utils/format";
 
@@ -100,6 +101,14 @@ function CopyCommand({ command }: { command: string }) {
  *
  * AI features run on it and nothing else, so this is where anyone lands when
  * an AI action answers "connect your subscription first".
+ *
+ * Two ways in, both ending in the same stored token (as WePlanner's):
+ * - **From the browser**, first: the server's Claude Code runs
+ *   `claude setup-token` and hands over its sign-in link; the person approves
+ *   on Claude's own page and pastes back the code it shows. Nothing to
+ *   install, and the token never reaches the browser. Where the server
+ *   cannot (409), the dialog falls back to the terminal.
+ * - **From a terminal** on their own machine, step by step, pasting the token.
  */
 export function ClaudeConnectionDialog({
   open,
@@ -117,11 +126,21 @@ export function ClaudeConnectionDialog({
   const [platform, setPlatform] = useState<Platform>("mac");
   // After mount, so the server render and the first client render agree.
   useEffect(() => setPlatform(detectPlatform()), []);
+  // The browser sign-in, tried first; the terminal when the server cannot.
+  const [mode, setMode] = useState<"browser" | "terminal">("browser");
+  const [browserUnavailable, setBrowserUnavailable] = useState(false);
+  const [attempt, setAttempt] = useState<ClaudeSignInStart | null>(null);
+  const [code, setCode] = useState("");
+  const [signInError, setSignInError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setToken("");
     setStatus(null);
+    setAttempt(null);
+    setCode("");
+    setSignInError(null);
+    if (!browserUnavailable) setMode("browser");
     api
       .get<ClaudeConnectionStatus>("/api/me/claude")
       .then(setStatus)
@@ -140,6 +159,55 @@ export function ClaudeConnectionDialog({
       onOpenChange(false);
     } catch (error) {
       toast.error(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function startSignIn() {
+    setSignInError(null);
+    setBusy(true);
+    // Opened inside the click, before the link exists: a window opened after
+    // the request returns is no longer the click's, and popup blockers stop it.
+    const popup = window.open("", "_blank");
+    try {
+      const started = await api.post<ClaudeSignInStart>("/api/me/claude/sign-in/start");
+      if (popup) popup.location.href = started.url;
+      setAttempt(started);
+    } catch (error) {
+      popup?.close();
+      if (error instanceof ApiError && error.status === 409) {
+        setBrowserUnavailable(true);
+        setMode("terminal");
+      } else {
+        setSignInError(errorMessage(error));
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function finishSignIn() {
+    if (!attempt || !code.trim()) return;
+    setSignInError(null);
+    setBusy(true);
+    try {
+      setStatus(
+        await api.post<ClaudeConnectionStatus>("/api/me/claude/sign-in/finish", {
+          id: attempt.id,
+          code: code.trim(),
+        }),
+      );
+      setAttempt(null);
+      setCode("");
+      toast.success("Claude subscription connected");
+      onConnected?.();
+      onOpenChange(false);
+    } catch (error) {
+      setSignInError(errorMessage(error));
+      // Any answer uses the attempt up: a new code needs a new sign-in.
+      setAttempt(null);
+      setCode("");
     } finally {
       setBusy(false);
     }
@@ -206,79 +274,170 @@ export function ClaudeConnectionDialog({
               </div>
             )}
 
-            {/* Detected, but switchable: someone may be reading this on one
-                machine and setting up on another. */}
-            <div className="inline-flex w-fit rounded-lg border bg-muted/50 p-0.5">
-              {(Object.keys(PLATFORM_STEPS) as Platform[]).map((entry) => (
+            {mode === "browser" ? (
+              <div className="space-y-3">
+                <ol className="flex list-decimal flex-col gap-3 pl-5 text-sm text-muted-foreground">
+                  <li>
+                    <div className="flex flex-col items-start gap-2">
+                      <span>Sign in to Claude with your Pro or Max account and approve.</span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => {
+                          // The same sign-in again: a new one would make the
+                          // code from the first window useless.
+                          if (attempt) window.open(attempt.url, "_blank");
+                          else void startSignIn();
+                        }}
+                      >
+                        {busy && !attempt ? (
+                          <Loader2 className="mr-2 size-4 animate-spin" />
+                        ) : (
+                          <ExternalLink className="mr-2 size-4" />
+                        )}
+                        {attempt ? "Open the sign-in again" : "Sign in with Claude"}
+                      </Button>
+                      {attempt && (
+                        <a
+                          href={attempt.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-xs underline underline-offset-2 hover:text-foreground"
+                        >
+                          No window opened? Open Claude&apos;s sign-in page
+                        </a>
+                      )}
+                    </div>
+                  </li>
+                  <li>
+                    <div className="flex flex-col gap-2">
+                      <span>Claude shows a code at the end. Paste it here.</span>
+                      <Input
+                        type="text"
+                        // Masked with CSS, not type="password": password
+                        // managers ignore autoComplete="off" on a password field.
+                        style={{ WebkitTextSecurity: "disc" } as CSSProperties}
+                        data-1p-ignore
+                        data-lpignore="true"
+                        data-form-type="other"
+                        autoComplete="off"
+                        spellCheck={false}
+                        aria-label="Code from Claude"
+                        placeholder={attempt ? "Paste the code from Claude" : "Sign in first"}
+                        disabled={!attempt}
+                        value={code}
+                        onChange={(event) => setCode(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" && !busy) void finishSignIn();
+                        }}
+                      />
+                    </div>
+                  </li>
+                </ol>
+                {signInError && <p className="text-xs text-destructive">{signInError}</p>}
                 <button
-                  key={entry}
                   type="button"
-                  onClick={() => setPlatform(entry)}
-                  aria-pressed={platform === entry}
-                  className={
-                    platform === entry
-                      ? "rounded-md bg-background px-3 py-1 text-xs font-medium text-foreground shadow-sm"
-                      : "rounded-md px-3 py-1 text-xs font-medium text-muted-foreground hover:text-foreground"
-                  }
+                  onClick={() => {
+                    setMode("terminal");
+                    setSignInError(null);
+                  }}
+                  className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
                 >
-                  {PLATFORM_STEPS[entry].label}
+                  Use a terminal instead
                 </button>
-              ))}
-            </div>
-
-            <ol className="flex list-decimal flex-col gap-3 pl-5 text-sm text-muted-foreground">
-              <li>{PLATFORM_STEPS[platform].openTerminal}</li>
-              {/* Not `flex` on the <li> itself: that drops its list number. */}
-              <li>
-                <div className="flex flex-col gap-1.5">
-                  <span>
-                    Copy this, paste it into the window that opened, and press{" "}
-                    <Kbd>{PLATFORM_STEPS[platform].enter}</Kbd>. It installs Claude
-                    Code if you don&apos;t have it yet.
-                  </span>
-                  <CopyCommand command={PLATFORM_STEPS[platform].command} />
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {browserUnavailable ? (
+                  <p className="rounded-md border bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+                    This server cannot sign you in from the browser, so use a
+                    terminal on your own computer.
+                  </p>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setMode("browser")}
+                    className="w-fit text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                  >
+                    ← Sign in through the browser instead
+                  </button>
+                )}
+                {/* Detected, but switchable: someone may be reading this on one
+                    machine and setting up on another. */}
+                <div className="inline-flex w-fit rounded-lg border bg-muted/50 p-0.5">
+                  {(Object.keys(PLATFORM_STEPS) as Platform[]).map((entry) => (
+                    <button
+                      key={entry}
+                      type="button"
+                      onClick={() => setPlatform(entry)}
+                      aria-pressed={platform === entry}
+                      className={
+                        platform === entry
+                          ? "rounded-md bg-background px-3 py-1 text-xs font-medium text-foreground shadow-sm"
+                          : "rounded-md px-3 py-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+                      }
+                    >
+                      {PLATFORM_STEPS[entry].label}
+                    </button>
+                  ))}
                 </div>
-              </li>
-              <li>
-                Your browser opens Claude&apos;s sign-in page. Sign in with your
-                Claude Pro or Max account and approve.
-              </li>
-              <li>
-                Back in the terminal, copy everything it printed and paste it
-                below — the token is picked out automatically.
-              </li>
-            </ol>
 
-            <div className="space-y-2">
-              <Label htmlFor="claude-token">
-                {status.connected ? "Replace with a new token" : "Token"}
-              </Label>
-              <PasswordInput
-                id="claude-token"
-                autoComplete="off"
-                placeholder="Paste the token (sk-ant-oat01-…) here"
-                value={token}
-                onChange={(event) => setToken(event.target.value)}
-                onPaste={(event) => {
-                  // Cleaned here, while the pasted text still has its line
-                  // breaks: a one-line field drops them on its own, and a
-                  // token wrapped in a terminal would come out with spaces
-                  // in the middle and the surrounding text attached.
-                  const pasted = event.clipboardData.getData("text");
-                  if (!pasted.includes("sk-ant-")) return;
-                  event.preventDefault();
-                  setToken(normalizeToken(pasted));
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !busy && token.trim().length >= 20) void handleConnect();
-                }}
-              />
-              <p className="text-xs text-muted-foreground">
-                Pasting the whole terminal output is fine — wrapped lines and
-                the text around the token are removed for you. Never shown
-                again. API keys are not accepted.
-              </p>
-            </div>
+                <ol className="flex list-decimal flex-col gap-3 pl-5 text-sm text-muted-foreground">
+                  <li>{PLATFORM_STEPS[platform].openTerminal}</li>
+                  {/* Not `flex` on the <li> itself: that drops its list number. */}
+                  <li>
+                    <div className="flex flex-col gap-1.5">
+                      <span>
+                        Copy this, paste it into the window that opened, and press{" "}
+                        <Kbd>{PLATFORM_STEPS[platform].enter}</Kbd>. It installs Claude
+                        Code if you don&apos;t have it yet.
+                      </span>
+                      <CopyCommand command={PLATFORM_STEPS[platform].command} />
+                    </div>
+                  </li>
+                  <li>
+                    Your browser opens Claude&apos;s sign-in page. Sign in with your
+                    Claude Pro or Max account and approve.
+                  </li>
+                  <li>
+                    Back in the terminal, copy everything it printed and paste it
+                    below — the token is picked out automatically.
+                  </li>
+                </ol>
+
+                <div className="space-y-2">
+                  <Label htmlFor="claude-token">
+                    {status.connected ? "Replace with a new token" : "Token"}
+                  </Label>
+                  <PasswordInput
+                    id="claude-token"
+                    autoComplete="off"
+                    placeholder="Paste the token (sk-ant-oat01-…) here"
+                    value={token}
+                    onChange={(event) => setToken(event.target.value)}
+                    onPaste={(event) => {
+                      // Cleaned here, while the pasted text still has its line
+                      // breaks: a one-line field drops them on its own, and a
+                      // token wrapped in a terminal would come out with spaces
+                      // in the middle and the surrounding text attached.
+                      const pasted = event.clipboardData.getData("text");
+                      if (!pasted.includes("sk-ant-")) return;
+                      event.preventDefault();
+                      setToken(normalizeToken(pasted));
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" && !busy && token.trim().length >= 20) void handleConnect();
+                    }}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Pasting the whole terminal output is fine — wrapped lines and
+                    the text around the token are removed for you. Never shown
+                    again. API keys are not accepted.
+                  </p>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -286,7 +445,13 @@ export function ClaudeConnectionDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Close
           </Button>
-          {status?.aiConfigured && (
+          {status?.aiConfigured && mode === "browser" && (
+            <Button disabled={busy || !attempt || !code.trim()} onClick={() => void finishSignIn()}>
+              {busy && attempt ? <Loader2 className="mr-2 size-4 animate-spin" /> : <PlugZap className="mr-2 size-4" />}
+              {busy && attempt ? "Connecting…" : "Complete connection"}
+            </Button>
+          )}
+          {status?.aiConfigured && mode === "terminal" && (
             <Button
               disabled={busy || token.trim().length < 20}
               onClick={() => void handleConnect()}

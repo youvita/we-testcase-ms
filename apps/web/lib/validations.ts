@@ -42,6 +42,7 @@ export {
   userPasswordResetSchema,
   testCaseQuerySchema,
   claudeConnectSchema,
+  claudeSignInFinishSchema,
   requirementDocKindSchema,
   requirementDocTextSchema,
   requirementDocVersionTextSchema,

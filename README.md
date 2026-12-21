@@ -399,17 +399,26 @@ parts of a document are kept (read the document again for the rest). The job
 shows as cancelled, with *Start again*.
 
 **Whose Claude.** AI runs on each person's own Claude Pro/Max subscription —
-there is no shared key. Each person installs the Claude CLI once
-(`npm install -g @anthropic-ai/claude-code`), runs `claude setup-token`, signs in
-with the account that has the plan, and pastes the printed `sk-ant-oat01-…`
-token under account menu → *Claude subscription*. It is
+there is no shared key. Each person connects it once under account menu →
+*Claude subscription*, with nothing to install: **Sign in with Claude** opens
+Claude's own sign-in page (the server's bridge runs `claude setup-token` for
+them), they approve with the account that has the plan, paste back the code
+Claude shows, and **Complete connection**. The token stays on the server; it
+is checked with one small call before it is saved. Where the bridge cannot do
+this (an older bridge image), the dialog falls back to the terminal: one
+command installs Claude Code if needed and runs `claude setup-token`, and the
+printed `sk-ant-oat01-…` token is pasted back. Either way it is
 stored encrypted (AES-256-GCM, key derived from `BETTER_AUTH_SECRET` or
 `CLAUDE_TOKEN_SECRET`) and never sent back to the browser. API keys are refused.
 
 **The bridge.** The app speaks the Anthropic Messages API to the `claude-bridge`
 container (`scripts/claude-bridge.mjs`, built by `deploy/bridge.Dockerfile` — the
 same bridge WePlanner uses), which runs `claude --print` as the caller's token
-with all tools disabled. In dev, `docker compose up -d claude-bridge` publishes it
+with all tools disabled. It also answers `/sign-in/start` and `/sign-in/finish`,
+running `claude setup-token` under a pseudo-terminal per attempt (its own config
+folder, no browser, gone after ten minutes) for the browser sign-in. Rebuild it
+after changing the script: `docker compose build claude-bridge && docker
+compose up -d claude-bridge`. In dev, `docker compose up -d claude-bridge` publishes it
 on `127.0.0.1:8788` and `CLAUDE_BRIDGE_URL` points there; in production it sits
 on the internal network with no published port. Because the client is plain
 Messages API, moving to an Anthropic API key later is a config change.

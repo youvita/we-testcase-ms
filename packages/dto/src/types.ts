@@ -880,3 +880,6 @@ export type IaOrganizePlanDto = {
 };
 
 export type IaOrganizeResult = { moved: number; drafts: number; removedModules: string[]; regrouped: number };
+
+/** A browser sign-in to Claude under way: the link to open, and the attempt to finish. */
+export type ClaudeSignInStart = { id: string; url: string; expiresInSeconds: number };
