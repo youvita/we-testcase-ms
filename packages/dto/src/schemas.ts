@@ -343,6 +343,11 @@ export const moduleFolderAssignSchema = z.object({
 });
 export type ModuleFolderAssignInput = z.input<typeof moduleFolderAssignSchema>;
 
+/** Move a folder among the project's other folders: 0 puts it first. */
+export const moduleFolderMoveSchema = z.object({
+  position: z.number().int().min(0).max(10_000),
+});
+
 /** Find the IA item each case made before the IA verifies. */
 export const iaLinkFindSchema = z.object({
   /** Blank means the server's default model. */

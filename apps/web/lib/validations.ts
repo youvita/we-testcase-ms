@@ -27,6 +27,7 @@ export {
   moduleRenameSchema,
   moduleFolderSchema,
   moduleFolderAssignSchema,
+  moduleFolderMoveSchema,
   iaLinkFindSchema,
   iaLinkSaveSchema,
   iaRenameSchema,

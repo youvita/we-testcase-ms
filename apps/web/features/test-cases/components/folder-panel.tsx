@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import {
+  ArrowDown,
+  ArrowUp,
   ChevronDown,
   ChevronRight,
   CornerDownRight,
@@ -41,6 +43,7 @@ import {
   isDraggingCases,
 } from "@/features/test-cases/drag-cases";
 import { api, errorMessage } from "@/utils/api-client";
+import { splitIaCode } from "@/utils/ia-placement";
 import type {
   CaseTreeCounts,
   CaseTreeDto,
@@ -72,40 +75,13 @@ const MAX_WIDTH = 520;
 const clampWidth = (value: number) =>
   Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(value)));
 
-const BAR: [ExecutionStatus, string][] = [
-  ["PASSED", "bg-status-passed"],
-  ["FAILED", "bg-status-failed"],
-  ["BLOCKED", "bg-status-blocked"],
-];
-
-/**
- * Latest results as a thin bar — only once something in the folder has been
- * run; before that a grey bar says nothing.
- */
-function ResultBar({ counts }: { counts: CaseTreeCounts }) {
-  if (counts.total === counts.NOT_RUN) return null;
-  const title = [
-    ...BAR.filter(([key]) => counts[key] > 0).map(
-      ([key]) => `${counts[key]} ${EXECUTION_STATUS_LABELS[key]}`,
-    ),
-    `${counts.NOT_RUN} ${EXECUTION_STATUS_LABELS.NOT_RUN}`,
-  ].join(" · ");
-  return (
-    <span
-      className="mt-1 flex h-0.5 w-full overflow-hidden rounded-full bg-muted"
-      title={title}
-    >
-      {BAR.map(([key, color]) =>
-        counts[key] > 0 ? (
-          <span
-            key={key}
-            className={color}
-            style={{ width: `${(counts[key] / counts.total) * 100}%` }}
-          />
-        ) : null,
-      )}
-    </span>
-  );
+/** The latest results in words, for the row's tooltip. */
+function resultsTitle(counts: CaseTreeCounts) {
+  const order: ExecutionStatus[] = ["PASSED", "FAILED", "BLOCKED", "NOT_RUN"];
+  return order
+    .filter((key) => counts[key] > 0)
+    .map((key) => `${counts[key]} ${EXECUTION_STATUS_LABELS[key]}`)
+    .join(" · ");
 }
 
 /*
@@ -136,17 +112,33 @@ type DropTarget = { moduleId: string; subModule: string | null; label: string };
 
 /** The drag payload's type for a module dragged onto a folder: its id. */
 const MODULE_DRAG_TYPE = "application/x-wtc-module";
+/** The drag payload's type for a folder dragged onto another to take its place: its id. */
+const FOLDER_DRAG_TYPE = "application/x-wtc-folder";
 
 /** What a row accepts when something is dragged over it. */
 type DropZone = {
   accepts: (event: React.DragEvent) => boolean;
-  drop: (event: React.DragEvent) => void;
+  /**
+   * `after`: dropped on the lower half of the row. Only reordering uses it
+   * (see `reorders`).
+   */
+  drop: (event: React.DragEvent, after: boolean) => void;
+  /** The drag puts the thing before or after this row, not inside it: shown as a line. */
+  reorders?: (event: React.DragEvent) => boolean;
 };
 
-/** Accepts what the zone takes; highlighted while one is over it. */
+/** Where a drag over a row would land: inside it (a box), or above or below it (a line). */
+type Over = "inside" | "before" | "after" | null;
+
+/** Accepts what the zone takes, and shows where it would land while one is over it. */
 function useDropZone(zone: DropZone | undefined) {
-  const [over, setOver] = useState(false);
-  if (!zone) return { over: false, props: {} };
+  const [over, setOver] = useState<Over>(null);
+  if (!zone) return { over: null as Over, props: {} };
+  const where = (event: React.DragEvent): Over => {
+    if (!zone.reorders?.(event)) return "inside";
+    const box = event.currentTarget.getBoundingClientRect();
+    return event.clientY > box.top + box.height / 2 ? "after" : "before";
+  };
   return {
     over,
     props: {
@@ -154,14 +146,18 @@ function useDropZone(zone: DropZone | undefined) {
         if (!zone.accepts(event)) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = "move";
-        setOver(true);
+        const next = where(event);
+        if (next !== over) setOver(next);
       },
-      onDragLeave: () => setOver(false),
+      onDragLeave: (event: React.DragEvent) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(null);
+      },
       onDrop: (event: React.DragEvent) => {
-        setOver(false);
+        const at = where(event);
+        setOver(null);
         if (!zone.accepts(event)) return;
         event.preventDefault();
-        zone.drop(event);
+        zone.drop(event, at === "after");
       },
     },
   };
@@ -175,9 +171,11 @@ function Row({
   onClick,
   muted,
   strong,
+  showPassed,
   menu,
   zone,
   dragModuleId,
+  dragFolderId,
 }: {
   icon: React.ReactNode;
   label: string;
@@ -187,30 +185,46 @@ function Row({
   muted?: boolean;
   /** A folder's row: its name in bold. */
   strong?: boolean;
+  /** Shows "passed / total" instead of the count: folders and All test cases. */
+  showPassed?: boolean;
   menu?: React.ReactNode;
   zone?: DropZone;
   /** Lets the row be dragged onto a folder. */
   dragModuleId?: string;
+  /** Lets a folder's row be dragged onto another folder, to take its place. */
+  dragFolderId?: string;
 }) {
   const drop = useDropZone(zone);
+  // "1.1 Enter Verification Code": the IA code in grey, so the name reads first.
+  const { code, label: name } = splitIaCode(label);
   return (
     <div
       {...drop.props}
-      draggable={Boolean(dragModuleId)}
+      draggable={Boolean(dragModuleId ?? dragFolderId)}
       onDragStart={
-        dragModuleId
+        dragModuleId || dragFolderId
           ? (event) => {
               event.dataTransfer.effectAllowed = "move";
-              event.dataTransfer.setData(MODULE_DRAG_TYPE, dragModuleId);
+              if (dragModuleId) event.dataTransfer.setData(MODULE_DRAG_TYPE, dragModuleId);
+              else event.dataTransfer.setData(FOLDER_DRAG_TYPE, dragFolderId!);
             }
           : undefined
       }
       className={cn(
         "group/row relative flex min-w-0 flex-1 items-start rounded-md transition-colors",
         active ? "bg-primary/10 text-primary" : "hover:bg-muted",
-        drop.over && "bg-primary/15 ring-2 ring-primary/50",
+        drop.over === "inside" && "bg-primary/15 ring-2 ring-primary/50",
       )}
     >
+      {(drop.over === "before" || drop.over === "after") && (
+        <span
+          aria-hidden
+          className={cn(
+            "pointer-events-none absolute inset-x-1 h-0.5 rounded-full bg-primary",
+            drop.over === "before" ? "-top-[2px]" : "-bottom-[2px]",
+          )}
+        />
+      )}
       <button
         type="button"
         onClick={onClick}
@@ -227,7 +241,12 @@ function Row({
             )}
             title={label}
           >
-            {label}
+            {code && (
+              <span className="mr-1.5 font-mono text-xs font-normal text-muted-foreground">
+                {code}
+              </span>
+            )}
+            {name}
           </span>
           <span
             className={cn(
@@ -235,11 +254,11 @@ function Row({
               menu &&
                 "group-focus-within/row:invisible group-hover/row:invisible",
             )}
+            title={resultsTitle(counts)}
           >
-            {counts.total}
+            {showPassed ? `${counts.PASSED} / ${counts.total} passed` : counts.total}
           </span>
         </span>
-        <ResultBar counts={counts} />
       </button>
       {menu && (
         <div className="absolute right-0.5 top-0.5 opacity-0 focus-within:opacity-100 group-hover/row:opacity-100">
@@ -429,6 +448,13 @@ export function FolderPanel({
   }, [dragWidth]);
 
   const folderIds = new Set(tree.folders.map((folder) => folder.id));
+  // A folder just moved shows in its new place before the page catches up.
+  const [folderOrder, setFolderOrder] = useState<string[] | null>(null);
+  const serverOrder = tree.folders.map((folder) => folder.id).join();
+  useEffect(() => setFolderOrder(null), [serverOrder]);
+  const folders = folderOrder
+    ? folderOrder.flatMap((id) => tree.folders.filter((folder) => folder.id === id))
+    : tree.folders;
   const modulesIn = (id: string) =>
     tree.modules.filter((mod) => mod.folderId === id);
   const ungrouped = tree.modules.filter(
@@ -488,6 +514,32 @@ export function FolderPanel({
     } catch (error) {
       toast.error(errorMessage(error));
     }
+  }
+
+  /**
+   * Puts a folder at `position` among the other folders (0 first). The panel
+   * shows the new order at once and saves it; a failure puts it back.
+   */
+  async function moveFolder(id: string, position: number) {
+    const others = folders.filter((folder) => folder.id !== id).map((folder) => folder.id);
+    const next = [...others.slice(0, position), id, ...others.slice(position)];
+    if (next.join() === folders.map((folder) => folder.id).join()) return;
+    setFolderOrder(next);
+    try {
+      await api.post(`/api/module-folders/${id}/move`, { position });
+      router.refresh();
+    } catch (error) {
+      setFolderOrder(null);
+      toast.error(errorMessage(error));
+    }
+  }
+
+  /** A folder dropped above or below another goes there. */
+  function dropFolder(id: string, onto: string, after: boolean) {
+    if (id === onto) return;
+    const others = folders.filter((folder) => folder.id !== id);
+    const at = others.findIndex((folder) => folder.id === onto);
+    if (at >= 0) void moveFolder(id, at + (after ? 1 : 0));
   }
 
   async function removeSubModule(ofModule: string, name: string) {
@@ -555,8 +607,12 @@ export function FolderPanel({
     canManage
       ? {
           accepts: (event) =>
-            event.dataTransfer.types.includes(MODULE_DRAG_TYPE),
-          drop: (event) => {
+            event.dataTransfer.types.includes(MODULE_DRAG_TYPE) ||
+            event.dataTransfer.types.includes(FOLDER_DRAG_TYPE),
+          reorders: (event) => event.dataTransfer.types.includes(FOLDER_DRAG_TYPE),
+          drop: (event, after) => {
+            const folderId = event.dataTransfer.getData(FOLDER_DRAG_TYPE);
+            if (folderId) return dropFolder(folderId, folder.id, after);
             const id = event.dataTransfer.getData(MODULE_DRAG_TYPE);
             if (id) void moveModule(id, folder);
           },
@@ -846,12 +902,13 @@ export function FolderPanel({
             <Row
               icon={<Layers className="h-3.5 w-3.5" />}
               label="All test cases"
+              showPassed
               counts={total}
               active={moduleId === "ALL" && subModule === "ALL"}
               onClick={() => setParams({ moduleId: null, subModule: null })}
             />
           </div>
-          {tree.folders.map((folder) => {
+          {folders.map((folder, folderIndex) => {
             const expanded = open.has(folder.id);
             const inside = modulesIn(folder.id);
             return (
@@ -873,10 +930,12 @@ export function FolderPanel({
                     }
                     label={folder.name}
                     strong
+                    showPassed
                     counts={folder}
                     active={false}
                     onClick={() => toggle(folder.id)}
                     zone={modulesZone(folder)}
+                    dragFolderId={canManage && folders.length > 1 ? folder.id : undefined}
                     menu={
                       canManage ? (
                         <RowMenu label={folder.name}>
@@ -901,6 +960,18 @@ export function FolderPanel({
                             }
                           >
                             <Pencil className="mr-2 h-3.5 w-3.5" /> Rename
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            disabled={folderIndex === 0}
+                            onSelect={() => void moveFolder(folder.id, folderIndex - 1)}
+                          >
+                            <ArrowUp className="mr-2 h-3.5 w-3.5" /> Move up
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            disabled={folderIndex === folders.length - 1}
+                            onSelect={() => void moveFolder(folder.id, folderIndex + 1)}
+                          >
+                            <ArrowDown className="mr-2 h-3.5 w-3.5" /> Move down
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem

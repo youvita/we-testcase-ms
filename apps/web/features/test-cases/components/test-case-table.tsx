@@ -62,6 +62,7 @@ import { useQueryParams } from "@/hooks/use-query-params";
 import { LIST_QUERY_COOKIE } from "@/features/test-cases/list-query";
 import { OPTIONAL_COLUMNS, useColumnSettings } from "@/features/test-cases/column-settings";
 import { useColumnLayout, type ColumnDef } from "@/components/shared/column-layout";
+import { splitIaCode } from "@/utils/ia-placement";
 import { api, errorMessage } from "@/utils/api-client";
 import { formatRelative } from "@/utils/format";
 import { LocalTime } from "@/components/shared/local-time";
@@ -305,13 +306,14 @@ export function TestCaseTable({
     switch (column) {
       case "module":
         className = "text-sm text-muted-foreground";
+        // The module's name only: its IA code and the sub-module are in the folder panel.
         content = (
-          <>
-            {testCase.module.name}
-            {testCase.subModule && (
-              <span className="block text-xs text-foreground/80">› {testCase.subModule}</span>
-            )}
-          </>
+          <span
+            className="block truncate"
+            title={testCase.subModule ? `${testCase.module.name} › ${testCase.subModule}` : testCase.module.name}
+          >
+            {splitIaCode(testCase.module.name).label}
+          </span>
         );
         break;
       case "title":
