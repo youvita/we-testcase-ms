@@ -2,6 +2,7 @@
 // any job is taken back. A new kind's service belongs here too.
 import "./ai-case-update.service";
 import "./ai-explore.service";
+import "./ai-ia.service";
 import "./ai-requirements.service";
 import "./ai-scripts.service";
 

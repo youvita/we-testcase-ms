@@ -2,7 +2,7 @@ import { AppTour } from "@/components/coach-marks/tours";
 import { AssistantProvider } from "@/features/assistant/assistant-provider";
 import { MobileNav } from "@/components/layout/mobile-nav";
 import { NotificationBell } from "@/components/layout/notification-bell";
-import { SidebarNav } from "@/components/layout/sidebar-nav";
+import { RailNav } from "@/components/layout/sidebar-nav";
 import { UserGuideDialog } from "@/components/layout/user-guide-button";
 import { UserMenu } from "@/components/layout/user-menu";
 import { requireUser } from "@/lib/session";
@@ -15,13 +15,16 @@ export default async function AppLayout({
 
   return (
     <AssistantProvider user={{ id: user.id, name: user.name, role: user.role }}>
-    <div className="min-h-screen bg-muted/30">
-      {/* Fixed sidebar on desktop; the mobile sheet renders the same nav. */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 lg:block">
-        <SidebarNav role={user.role} />
+    <div className="group/shell min-h-screen bg-muted/30">
+      {/* The menu as a rail on desktop; the mobile sheet shows it in full. */}
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[4.5rem] lg:block">
+        <RailNav role={user.role} />
       </aside>
 
-      <div className="lg:pl-64">
+      {/* A page may dock a column beside the rail ([data-docked-panel], e.g.
+          the test case folders); the page then starts after it, at the
+          width the column sets in --docked-panel-w. */}
+      <div className="lg:pl-[4.5rem] lg:group-has-[[data-docked-panel]]/shell:pl-[calc(4.5rem+var(--docked-panel-w,320px))]">
         <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b bg-background px-4 sm:px-6">
           <MobileNav role={user.role} />
           <div className="flex-1" />

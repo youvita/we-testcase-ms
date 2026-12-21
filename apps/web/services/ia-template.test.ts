@@ -6,9 +6,12 @@ import { describe, expect, it } from "vitest";
 
 import { detectDocKind } from "@/utils/document-kind";
 import { iaTargetVersion, versionDiffers } from "@/utils/ia-sheet";
+import { normalizeIa } from "@/utils/ia-tree";
+import { iaSheetRows, readIaSheet } from "@/utils/ia-workbook";
 import { excelDocumentText } from "@/utils/excel-document";
+import { readIaItems } from "@/utils/storyboard";
 
-import { fillCell, iaTemplateFileName } from "./ia-template.service";
+import { fillCell, fillIaRows, iaTemplateFileName } from "./ia-template.service";
 
 describe("the IA template for a project", () => {
   it("is named after the project", () => {
@@ -57,5 +60,80 @@ describe("the IA template for a project", () => {
     expect(versionDiffers("1.0", null)).toBe(true);
     expect(versionDiffers("V2.0", " v2.0 ")).toBe(false);
     expect(versionDiffers(null, "1.4.2")).toBe(false);
+  });
+});
+
+describe("the IA as the IA template", () => {
+  const raw = [
+    { level: "MODULE" as const, name: "Payments", code: "1", description: "Merchants reconcile payments" },
+    {
+      level: "FEATURE" as const,
+      name: "Payment History",
+      code: "1.1",
+      navigationPath: "Home > Payments > Payment History",
+      steps: "1. Tap Filter\n2. Tap Apply -> only payments in range are listed",
+      nextScreen: "Payment History",
+      rules: "No records: empty state & <hint>",
+    },
+    // 1.2 was dropped in an earlier version: its row is held by a Cancelled one.
+    { level: "FEATURE" as const, name: "Refunds", code: "1.3", navigationPath: "Home > Payments > Refunds", nextScreen: "Refund form" },
+    { level: "SUB_FEATURE" as const, name: "Refund form", code: "1.3.1", navigationPath: "Same as parent", nextScreen: "Success toast" },
+    { level: "MODULE" as const, name: "Login", code: "2" },
+    { level: "FEATURE" as const, name: "Sign in", code: "2.1", navigationPath: "Login", nextScreen: "Home" },
+  ];
+  const items = normalizeIa(raw);
+
+  async function exported() {
+    const zip = await JSZip.loadAsync(await readFile("public/templates/IA_Template.xlsx"));
+    const path = "xl/worksheets/sheet1.xml";
+    zip.file(path, fillIaRows(await zip.file(path)!.async("string"), items));
+    return zip.generateAsync({ type: "nodebuffer" });
+  }
+
+  it("lays a dropped item's place out as a Cancelled row, so the template's numbering matches", () => {
+    expect(iaSheetRows(items).map((row) => [row.code, row.changeType === "Cancelled"])).toEqual([
+      ["1", false],
+      ["1.1", false],
+      ["1.2", true],
+      ["1.3", false],
+      ["1.3.1", false],
+      ["2", false],
+      ["2.1", false],
+    ]);
+  });
+
+  it("reads back as the same items", async () => {
+    const book = XLSX.read(await exported());
+    const ia = book.Sheets["IA"]!;
+    expect(ia["A10"]?.v).toBe("Module");
+    expect(ia["B12"]?.v).toBe("1.2");
+    expect(ia["E12"]?.v).toBe("Cancelled");
+    expect(normalizeIa(readIaSheet(book)!)).toEqual(items);
+  });
+
+  it("numbers rows as the template's formulas do when the file has no IDs", () => {
+    const sheet = XLSX.utils.aoa_to_sheet([
+      ["Level *", "Item ID (auto)", "Parent ID (auto)", "Name *", "Change Type *"],
+      ["Module", "", "", "Payments", "New"],
+      ["Feature", "", "", "History", "New"],
+      ["Feature", "", "", "Dropped", "Cancelled"],
+      ["Feature", "", "", "Refunds", "New"],
+      ["Sub-feature", "", "", "Refund form", "New"],
+    ]);
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, sheet, "IA");
+    expect(readIaSheet(book)!.map((item) => [item.code, item.parentCode, item.name])).toEqual([
+      ["1", null, "Payments"],
+      ["1.1", "1", "History"],
+      ["1.3", "1", "Refunds"],
+      ["1.3.1", "1.3", "Refund form"],
+    ]);
+  });
+
+  it("is still an IA document when uploaded, with its storyboard", async () => {
+    const name = "WeBill365_IA_v1.xlsx";
+    const text = excelDocumentText(await exported(), name);
+    expect(detectDocKind({ fileName: name, content: text })).toBe("FRD");
+    expect(readIaItems(text).map((item) => item.id)).toEqual(["1.1", "1.3", "1.3.1", "2.1"]);
   });
 });

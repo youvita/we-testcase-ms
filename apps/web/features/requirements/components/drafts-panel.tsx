@@ -85,7 +85,6 @@ export function DraftsPanel({
   platforms,
   canManage,
   onOpenRequirements,
-  onExplore,
   questions,
   po,
   focusId,
@@ -99,8 +98,6 @@ export function DraftsPanel({
   canAccept?: boolean;
   drafts: TestCaseDraftDto[];
   platforms: Platform[];
-  /** Open "Explore the app"; absent when exploring is not possible here. */
-  onExplore?: () => void;
   canManage: boolean;
   onOpenRequirements: () => void;
   /** Questions for the PO about these drafts. */
@@ -235,12 +232,13 @@ export function DraftsPanel({
     return Array.from(byModule.entries());
   }, [shown]);
 
-  // Only what is on screen: a bulk accept never reaches drafts the filter or
-  // another page hides.
-  const selectedIds = shown.filter((d) => selected.has(d.id)).map((d) => d.id);
+  // Every page counts, but only what the filters show: a bulk accept never
+  // reaches drafts a filter hides.
+  const selectedIds = visible.filter((d) => selected.has(d.id)).map((d) => d.id);
   // Drafts whose requirements the PO has not verified wait; Accept skips them.
-  const acceptableIds = shown.filter((d) => selected.has(d.id) && !waitingForPo(d)).map((d) => d.id);
+  const acceptableIds = visible.filter((d) => selected.has(d.id) && !waitingForPo(d)).map((d) => d.id);
   const waitingSelected = selectedIds.length - acceptableIds.length;
+  const allSelected = visible.length > 0 && selectedIds.length === visible.length;
 
   function toggle(set: Set<string>, ids: string[], on: boolean) {
     const next = new Set(set);
@@ -255,10 +253,17 @@ export function DraftsPanel({
     if (ids.length === 0) return;
     setBusy(action);
     try {
-      const result = await api.post<DraftReviewResult>(
-        `/api/projects/${projectId}/test-case-drafts/review`,
-        { action, ids },
-      );
+      // The API takes up to REVIEW_BATCH at a time; a selection across pages can be more.
+      const result: DraftReviewResult = { accepted: [], rejected: 0, skipped: 0 };
+      for (let start = 0; start < ids.length; start += REVIEW_BATCH) {
+        const part = await api.post<DraftReviewResult>(`/api/projects/${projectId}/test-case-drafts/review`, {
+          action,
+          ids: ids.slice(start, start + REVIEW_BATCH),
+        });
+        result.accepted.push(...part.accepted);
+        result.rejected += part.rejected;
+        result.skipped += part.skipped;
+      }
       toast.success(
         action === "accept"
           ? `Added ${result.accepted.length} test case${result.accepted.length === 1 ? "" : "s"}`
@@ -279,19 +284,9 @@ export function DraftsPanel({
       <EmptyState
         icon={Inbox}
         title="Nothing to review"
-        description="Have the AI suggest test cases — from a PRD or FRD under Requirements, or by exploring the app's pages. What it writes waits here until you accept or reject it."
+        description="Select requirements under Requirements and draft test cases. What the AI writes waits here until you accept or reject it."
         action={
-          <div className="flex flex-wrap justify-center gap-2">
-            {canManage && onExplore && (
-              <Button onClick={onExplore}>
-                <Compass className="mr-2 size-4" />
-                Explore the app
-              </Button>
-            )}
-            <Button variant="outline" onClick={onOpenRequirements}>
-              Go to requirements
-            </Button>
-          </div>
+          <Button onClick={onOpenRequirements}>Go to requirements</Button>
         }
       />
     );
@@ -363,28 +358,33 @@ export function DraftsPanel({
             </Button>
           )}
         </div>
-        {canManage && onExplore && (
-          <Button variant="outline" size="sm" onClick={onExplore}>
-            <Compass className="mr-2 size-4" />
-            Explore the app
-          </Button>
-        )}
       </div>
       {canManage && (
         <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-background/95 px-4 py-2 backdrop-blur">
-          <label className="flex items-center gap-2 text-sm">
-            <Checkbox
-              checked={shown.length > 0 && selectedIds.length === shown.length}
-              onCheckedChange={(checked) =>
-                setSelected(toggle(selected, shown.map((d) => d.id), checked === true))
-              }
-            />
-            {selectedIds.length > 0
-              ? `${selectedIds.length} of ${shown.length} selected`
-              : paging.totalPages > 1
-                ? `Select all ${shown.length} on this page`
-                : `Select all ${shown.length}`}
-          </label>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox
+                aria-label="Select all drafts"
+                checked={allSelected ? true : selectedIds.length > 0 ? "indeterminate" : false}
+                onCheckedChange={(checked) =>
+                  setSelected(toggle(selected, visible.map((d) => d.id), checked === true))
+                }
+              />
+              {selectedIds.length > 0
+                ? `${selectedIds.length} of ${visible.length} selected`
+                : `Select all ${visible.length}`}
+            </label>
+            {selectedIds.length > 0 && !allSelected && (
+              <Button
+                variant="link"
+                size="sm"
+                className="h-auto p-0 text-muted-foreground"
+                onClick={() => setSelected(toggle(selected, visible.map((d) => d.id), false))}
+              >
+                Clear selection
+              </Button>
+            )}
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             {waitingSelected > 0 && (
               <span className="text-xs text-status-blocked">
@@ -404,15 +404,15 @@ export function DraftsPanel({
               <Button
                 size="sm"
                 disabled={acceptableIds.length === 0 || busy !== null}
-                title="Accepting signs the cases off: PMs can test with them"
+                title="Adds them as test cases, ready for PMs to test"
                 onClick={() => void review("accept", acceptableIds)}
               >
                 {busy === "accept" ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Check className="mr-2 size-4" />}
-                Accept and sign off
+                Accept
                 {waitingSelected > 0 && acceptableIds.length > 0 && ` (${acceptableIds.length})`}
               </Button>
             ) : (
-              <span className="text-xs text-muted-foreground">An Admin (the QA Lead) accepts and signs off</span>
+              <span className="text-xs text-muted-foreground">Only an Admin (the QA Lead) can accept</span>
             )}
           </div>
         </div>
@@ -534,11 +534,11 @@ export function DraftsPanel({
                           <Button
                             size="icon"
                             variant="ghost"
-                            aria-label="Accept and sign off draft"
+                            aria-label="Accept draft"
                             title={
                               waitingForPo(draft)
                                 ? "Waiting for the PO to verify its requirement"
-                                : "Accept and sign off: PMs can test with it"
+                                : "Accept: PMs can test with it"
                             }
                             className="text-status-passed"
                             disabled={busy !== null || waitingForPo(draft)}
@@ -591,6 +591,8 @@ export function DraftsPanel({
 }
 
 const ALL = "__all";
+/** The most drafts the review API takes in one request (draftReviewSchema). */
+const REVIEW_BATCH = 200;
 const NO_REQUIREMENT = "__none";
 
 /** The draft came from this run, or `ALL` for any. */

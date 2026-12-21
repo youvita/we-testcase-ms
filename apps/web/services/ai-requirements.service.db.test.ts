@@ -97,6 +97,52 @@ describe("drafting test cases after a restart", () => {
   });
 });
 
+describe("drafting again", () => {
+  it("tells Claude about drafts still waiting for review, not rejected or other requirements' ones", async () => {
+    const { project, owner } = await createProject();
+    const frd = await prisma.requirementDoc.create({
+      data: { projectId: project.id, createdById: owner.id, kind: "FRD", title: "FRD", content: "x", charCount: 1 },
+    });
+    const req = await prisma.requirement.create({
+      data: { docId: frd.id, projectId: project.id, code: "REQ-1", title: "Refunds need approval" },
+    });
+    const other = await prisma.requirement.create({
+      data: { docId: frd.id, projectId: project.id, code: "REQ-2", title: "Something else" },
+    });
+    const draft = (title: string, requirementIds: string[], status: "PENDING" | "REJECTED" = "PENDING") =>
+      prisma.testCaseDraft.create({
+        data: { projectId: project.id, moduleName: "Billing", title, requirementIds, status },
+      });
+    await draft("Manager approves a refund", [req.id]);
+    await draft("Clerk's refund is rejected without approval", [req.id], "REJECTED");
+    await draft("Unrelated waiting draft", [other.id]);
+    const job = await prisma.aiJob.create({
+      data: {
+        projectId: project.id,
+        createdById: owner.id,
+        kind: "GENERATE_TEST_CASES",
+        input: { requirementIds: [req.id], platform: "WEB", depth: "essential" },
+      },
+    });
+
+    (globalThis as { __aiJobs?: { resumed?: Promise<void> } }).__aiJobs!.resumed = undefined;
+    await resumeJobs();
+    await vi.waitFor(
+      async () => {
+        const row = await prisma.aiJob.findUniqueOrThrow({ where: { id: job.id } });
+        if (row.status === "RUNNING" || row.status === "QUEUED") throw new Error("still going");
+      },
+      { timeout: 5_000, interval: 20 },
+    );
+
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain("Already covered by (do not duplicate)");
+    expect(prompts[0]).toContain("- Manager approves a refund (draft waiting for review)");
+    expect(prompts[0]).not.toContain("Clerk's refund is rejected");
+    expect(prompts[0]).not.toContain("Unrelated waiting draft");
+  });
+});
+
 describe("a PRD", () => {
   it("is product background in every drafting prompt, and only its own project's", async () => {
     const { project, owner } = await createProject();
@@ -257,5 +303,52 @@ describe("the module a draft goes under", () => {
       ["Check REQ-1", "Login & Security"],
       ["Check REQ-2", "Login"],
     ]);
+  });
+});
+
+describe("a draft for an IA requirement", () => {
+  it("goes in its IA feature's folder and sub-feature's sub-folder", async () => {
+    const { project, owner } = await createProject();
+    // The mock model only answers codes like REQ-1, so the IA uses them.
+    await prisma.iaVersion.create({
+      data: {
+        projectId: project.id,
+        createdById: owner.id,
+        origin: "MANUAL",
+        status: "APPLIED",
+        version: 1,
+        items: [
+          { code: "M", parentCode: null, level: "MODULE", name: "Login 2FA (OTP)" },
+          { code: "REQ-1", parentCode: "M", level: "FEATURE", name: "Common OTP rules" },
+          { code: "REQ-2", parentCode: "REQ-1", level: "SUB_FEATURE", name: "OTP expiry" },
+        ],
+      },
+    });
+    const ia = await prisma.requirementDoc.create({
+      data: { projectId: project.id, createdById: owner.id, kind: "FRD", title: "IA", content: "x", charCount: 1, iaManaged: true },
+    });
+    const req = await prisma.requirement.create({
+      data: { docId: ia.id, projectId: project.id, code: "REQ-2", title: "OTP expiry", section: "Module M: Login 2FA (OTP)" },
+    });
+    await prisma.aiJob.create({
+      data: {
+        projectId: project.id,
+        createdById: owner.id,
+        kind: "GENERATE_TEST_CASES",
+        input: { requirementIds: [req.id], platform: "WEB", depth: "essential" },
+      },
+    });
+
+    (globalThis as { __aiJobs?: { resumed?: Promise<void> } }).__aiJobs!.resumed = undefined;
+    await resumeJobs();
+    await vi.waitFor(
+      async () => {
+        if ((await prisma.testCaseDraft.count()) < 1) throw new Error("still going");
+      },
+      { timeout: 5_000, interval: 20 },
+    );
+
+    const [draft] = await prisma.testCaseDraft.findMany();
+    expect([draft!.moduleName, draft!.subModule]).toEqual(["REQ-1 Common OTP rules", "REQ-2 OTP expiry"]);
   });
 });

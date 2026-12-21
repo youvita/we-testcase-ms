@@ -2,9 +2,11 @@ import { prisma } from "@/lib/prisma";
 import { badRequest, notFound } from "@/lib/api";
 import type { SessionUser } from "@/lib/session";
 import { exploreAppSchema, generateTestCasesSchema } from "@/lib/validations";
+import { iaDraftSchema } from "@wetestcase/dto";
 import type { AiJobDto } from "@wetestcase/dto";
 
 import { startExploration } from "./ai-explore.service";
+import { startIaDraft } from "./ai-ia.service";
 import { startExtraction, startGeneration } from "./ai-requirements.service";
 
 /**
@@ -31,6 +33,8 @@ export async function retryJob(jobId: string, user: SessionUser): Promise<AiJobD
       return startGeneration(job.projectId, user, generateTestCasesSchema.parse(job.input));
     case "EXPLORE_APP":
       return startExploration(job.projectId, user, exploreAppSchema.parse(job.input));
+    case "DRAFT_IA":
+      return startIaDraft(job.projectId, user, iaDraftSchema.parse(job.input));
     default:
       throw badRequest("Start this one again from where it was started.");
   }

@@ -9,7 +9,8 @@
  *   a chain of screens. A lower-case, several-word segment ("select a payment")
  *   is what the user does, written on the arrow to the next screen.
  * - Next Screen "Filter panel → Payment History" is where the user goes after
- *   the steps, hop by hop. "Same screen" stays put.
+ *   the steps, hop by hop. "Stays on Payment History" (or the older "Same
+ *   screen") stays put.
  * - A feature sits on the screen at the end of its path. A sub-feature whose
  *   path is "Same as parent" sits where its parent lands: Verify OTP on OTP
  *   Verification, after 2FA Login on Login.
@@ -143,7 +144,7 @@ export function readIaItems(content: string): StoryboardItem[] {
 }
 
 const SAME_AS_PARENT = /^(same as (the )?parent|as parent|same|-|—)?$/i;
-const SAME_SCREEN = /^(same (screen|page|view)|stays?( on the same (screen|page))?|no change|-|—)$/i;
+const SAME_SCREEN = /^(same (screen|page|view)|stays?( on\b.*)?|no change|-|—)$/i;
 const OVERLAY = /\b(dialog|modal|pop-?up|panel|sheet|toast|snackbar|message|alert|drawer|menu|picker|bottom sheet)\b/i;
 
 /** "Export dialog → back to Payment History" → ["Export dialog", "Payment History"]. */
@@ -256,12 +257,19 @@ export function buildStoryboard(content: string): Storyboard {
 export const CARD_WIDTH = 264;
 const COLUMN_GAP = 112;
 const ROW_GAP = 40;
+const COMPACT_ROW_GAP = 28;
 const CARD_HEADER = 44;
 const CARD_ITEM = 30;
 const CARD_FOOTER = 34;
 const CARD_EMPTY = 34;
 
-export function cardHeight(itemCount: number) {
+/**
+ * A card's height: its title, a row per feature and the test case totals.
+ * Compact cards leave the feature rows out, to see a big flow at once.
+ */
+export function cardHeight(itemCount: number, compact = false) {
+  // + the borders.
+  if (compact) return CARD_HEADER + CARD_FOOTER + 2;
   // + the body's padding and the borders.
   return CARD_HEADER + (itemCount ? itemCount * CARD_ITEM + CARD_FOOTER : CARD_EMPTY) + 12;
 }
@@ -273,7 +281,7 @@ export type Placed = { key: string; x: number; y: number; width: number; height:
  * screen that leads to it. Arrows back (Filter panel → Payment History) are
  * left out of that, so a round trip does not push screens on forever.
  */
-export function layoutStoryboard(board: Pick<Storyboard, "screens" | "edges">) {
+export function layoutStoryboard(board: Pick<Storyboard, "screens" | "edges">, { compact = false } = {}) {
   const keys = board.screens.map((screen) => screen.key);
   const order = new Map(keys.map((key, index) => [key, index]));
   const out = new Map<string, string[]>(keys.map((key) => [key, []]));
@@ -327,22 +335,23 @@ export function layoutStoryboard(board: Pick<Storyboard, "screens" | "edges">) {
     list.forEach((key, i) => row.set(key, i));
   });
 
+  const gap = compact ? COMPACT_ROW_GAP : ROW_GAP;
   const counts = new Map(board.screens.map((screen) => [screen.key, screen.itemIds.length]));
   const placed = new Map<string, Placed>();
   let height = 0;
   columns.forEach((list, index) => {
     let y = 0;
     for (const key of list ?? []) {
-      const h = cardHeight(counts.get(key) ?? 0);
+      const h = cardHeight(counts.get(key) ?? 0, compact);
       placed.set(key, { key, x: index * (CARD_WIDTH + COLUMN_GAP), y, width: CARD_WIDTH, height: h, column: index });
-      y += h + ROW_GAP;
+      y += h + gap;
     }
-    height = Math.max(height, y - ROW_GAP);
+    height = Math.max(height, y - gap);
   });
   // Columns centred on the tallest one, as a pipeline graph reads.
   columns.forEach((list) => {
     const cards = (list ?? []).map((key) => placed.get(key)!);
-    const used = cards.reduce((sum, card) => sum + card.height, 0) + ROW_GAP * Math.max(cards.length - 1, 0);
+    const used = cards.reduce((sum, card) => sum + card.height, 0) + gap * Math.max(cards.length - 1, 0);
     const offset = (height - used) / 2;
     for (const card of cards) card.y += offset;
   });

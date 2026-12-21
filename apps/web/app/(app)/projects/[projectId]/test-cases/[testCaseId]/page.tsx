@@ -339,6 +339,7 @@ export default async function TestCaseDetailPage({
                             docTitle: requirement.doc.title,
                             docVersion: requirement.doc.version,
                             changedAt: requirementChangedAt.toISOString(),
+                            removed: requirement.status === "REMOVED",
                           },
                         ]
                       : [],
@@ -402,8 +403,12 @@ export default async function TestCaseDetailPage({
                             {" "}
                             · {requirement.doc.title} v{requirement.doc.version}
                           </span>
-                          {requirementChangedAt && (
-                            <span className="ml-1.5 text-xs font-medium text-status-blocked">Changed</span>
+                          {requirement.status === "REMOVED" ? (
+                            <span className="ml-1.5 text-xs font-medium text-status-failed">Removed</span>
+                          ) : (
+                            requirementChangedAt && (
+                              <span className="ml-1.5 text-xs font-medium text-status-blocked">Changed</span>
+                            )
                           )}
                         </li>
                       ))}

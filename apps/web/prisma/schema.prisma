@@ -145,6 +145,8 @@ enum AiJobKind {
   /// Suggest how a test case's text should change after the PO answered a
   /// question about it, for QA to review.
   SUGGEST_CASE_UPDATE
+  /// Draft the project's IA from its PRD and FRD, as a proposal QA reviews.
+  DRAFT_IA
 }
 
 enum AiJobStatus {
@@ -262,6 +264,8 @@ model User {
   createdDrafts          TestCaseDraft[]         @relation("TestCaseDraftCreatedBy")
   testRuns               TestRun[]
   scriptsEdited          AutomationScript[]
+  iaVersionsCreated      IaVersion[]             @relation("IaVersionCreatedBy")
+  iaVersionsApplied      IaVersion[]             @relation("IaVersionAppliedBy")
 
   @@index([role])
 }
@@ -344,6 +348,7 @@ model Project {
   createdBy   User   @relation("ProjectCreatedBy", fields: [createdById], references: [id])
 
   modules         Module[]
+  moduleFolders   ModuleFolder[]
   testCases       TestCase[]
   members         ProjectMember[]
   requirementDocs RequirementDoc[]
@@ -367,7 +372,8 @@ model Project {
   smokeSignInTestCaseId String?
   smokeSignIn           TestCase? @relation("ProjectSmokeSignIn", fields: [smokeSignInTestCaseId], references: [id], onDelete: SetNull)
 
-  scenarios Scenario[]
+  scenarios  Scenario[]
+  iaVersions IaVersion[]
 
   /// Shared helpers: code the runner puts before every automation script in
   /// the project (an encrypted body, a token), so scripts call it instead of
@@ -415,7 +421,30 @@ model Module {
   projectId String
   project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
+  /// The folder grouping it in the test case list; null when it is in none.
+  folderId String?
+  folder   ModuleFolder? @relation(fields: [folderId], references: [id], onDelete: SetNull)
+
   testCases TestCase[]
+
+  @@unique([projectId, name])
+  @@index([projectId])
+  @@index([folderId])
+}
+
+/// A folder in the test case list: only groups modules ("Authentication" →
+/// "1.1 Login 2FA"). Deleting one leaves its modules ungrouped.
+model ModuleFolder {
+  id        String   @id @default(cuid())
+  name      String
+  position  Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  modules Module[]
 
   @@unique([projectId, name])
   @@index([projectId])
@@ -771,6 +800,9 @@ model RequirementDoc {
   /// A feature's documents are kept together under one folder name (its FRDs
   /// and PRD); null for none. Only for organising — nothing else reads it.
   folder    String?
+  /// Written from the project's IA (IaVersion), not uploaded: each applied
+  /// IA version becomes a version of it. One per project at most.
+  iaManaged Boolean            @default(false)
   createdAt DateTime           @default(now())
   updatedAt DateTime           @updatedAt
 
@@ -918,7 +950,8 @@ model AiJob {
   createdById String
   createdBy   User   @relation(fields: [createdById], references: [id])
 
-  drafts TestCaseDraft[]
+  drafts     TestCaseDraft[]
+  iaVersions IaVersion[]
 
   @@index([projectId, createdAt])
   @@index([status])
@@ -1294,4 +1327,57 @@ model ScenarioCase {
   @@id([scenarioId, testCaseId])
   @@index([scenarioId, position])
   @@index([testCaseId])
+}
+
+enum IaVersionStatus {
+  /// Waiting for QA: drafted by the AI, imported from Excel, or being edited.
+  PROPOSED
+  APPLIED
+  DISCARDED
+}
+
+enum IaVersionOrigin {
+  AI
+  EXCEL
+  MANUAL
+}
+
+/// The project's IA (information architecture): Module > Feature >
+/// Sub-feature > Sub-feature L2, with each item's navigation path, steps and
+/// next screen, as in the IA template. Kept as whole snapshots: the latest
+/// APPLIED one is the current IA; a PROPOSED one (at most one per project) is
+/// a change waiting for review. Applying one writes the project's IA document
+/// (RequirementDoc.iaManaged) and so its requirements.
+model IaVersion {
+  id        String          @id @default(cuid())
+  /// Numbered when applied, from 1; null while proposed or once discarded.
+  version   Int?
+  status    IaVersionStatus @default(PROPOSED)
+  origin    IaVersionOrigin
+  /// IaItemDto[] in Item ID order: the whole tree.
+  items     Json
+  /// IaChangeDto[] against the version applied before it; set when applied.
+  changes   Json?
+  /// The documents it was drafted from: { docId, title, version }[].
+  sources   Json?
+  summary   String?
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+  appliedAt DateTime?
+
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  createdById String
+  createdBy   User   @relation("IaVersionCreatedBy", fields: [createdById], references: [id])
+
+  appliedById String?
+  appliedBy   User?   @relation("IaVersionAppliedBy", fields: [appliedById], references: [id], onDelete: SetNull)
+
+  /// The AI job that drafted it.
+  jobId String?
+  job   AiJob?  @relation(fields: [jobId], references: [id], onDelete: SetNull)
+
+  @@unique([projectId, version])
+  @@index([projectId, status])
 }

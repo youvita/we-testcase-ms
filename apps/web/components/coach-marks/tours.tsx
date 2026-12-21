@@ -149,7 +149,7 @@ const PAGE_TOURS = {
   ],
   requirements: [
     { target: "req-stats", title: "Coverage", body: "How many requirements there are, how many are verified and covered by cases, and what is waiting for review." },
-    { target: "req-tabs", title: "Requirements, drafts and documents", body: "Upload the spec under Documents, check the requirements the AI read from it, then review the cases it drafts before they are added." },
+    { target: "req-tabs", title: "Three steps", body: "1. Under Documents, upload the PRD, FRD and any API spec; the IA is generated from them — review and apply it on the IA page. 2. Under Requirements, check them and draft test cases. 3. Review the test cases the AI drafts before they are added." },
   ],
   failed: [
     { target: "failed-export", title: "Export", body: "The failed and blocked cases as a report, to share with the developers." },

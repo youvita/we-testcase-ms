@@ -30,7 +30,16 @@ const OPEN_EVENT = "wtc:user-guide:open";
  * preview lives in the app's layout, so closing the phone menu the button sits
  * in (`onClick`) does not close the guide with it.
  */
-export function UserGuideButton({ className, onClick }: { className?: string; onClick?: () => void }) {
+export function UserGuideButton({
+  className,
+  onClick,
+  label = "User guide",
+}: {
+  className?: string;
+  onClick?: () => void;
+  /** Shorter on the menu rail. */
+  label?: string;
+}) {
   return (
     <button
       type="button"
@@ -45,7 +54,7 @@ export function UserGuideButton({ className, onClick }: { className?: string; on
       )}
     >
       <BookOpen className="size-4 shrink-0" aria-hidden />
-      User guide
+      {label}
     </button>
   );
 }

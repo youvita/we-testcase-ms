@@ -159,6 +159,19 @@ export async function assertModuleAccess(
   if (!canAccessProject(found.project, user)) throw notFound("Module");
 }
 
+/** As above, for a folder of the test case list (a group of modules). */
+export async function assertModuleFolderAccess(
+  folderId: string,
+  user: SessionUser,
+): Promise<void> {
+  const found = await prisma.moduleFolder.findUnique({
+    where: { id: folderId },
+    select: { project: { select: accessSelect } },
+  });
+  if (!found) throw notFound("Folder");
+  if (!canAccessProject(found.project, user)) throw notFound("Folder");
+}
+
 /** As above, for an execution id. */
 export async function assertExecutionAccess(
   executionId: string,

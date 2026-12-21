@@ -179,6 +179,8 @@ export type TestCaseWithDetails = TestCase & {
       title: string;
       openQuestions: string | null;
       doc: { title: string; version: number };
+      /** REMOVED: gone from its document or the IA; the flag asks to retire the case. */
+      status: "ACTIVE" | "REMOVED";
     };
   }[];
 };

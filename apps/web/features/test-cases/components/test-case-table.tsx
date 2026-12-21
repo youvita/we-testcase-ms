@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -80,7 +80,9 @@ import {
   type ModuleOption,
 } from "./test-case-form-dialog";
 import { CopyToProjectDialog } from "./copy-to-project-dialog";
-import { SubModuleDialog } from "./sub-module-dialog";
+import { CASES_MOVED_EVENT, startDraggingCases } from "@/features/test-cases/drag-cases";
+
+import { MoveCasesDialog } from "./move-cases-dialog";
 import { TestCaseQuickView } from "./test-case-quick-view";
 
 type SortKey = "tcId" | "testType" | "priority" | "module" | "updatedAt";
@@ -168,7 +170,7 @@ export function TestCaseTable({
   const [deleting, setDeleting] = useState<TestCaseListItem | null>(null);
   const [quickViewId, setQuickViewId] = useState<string | null>(null);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
-  const [subModuleOpen, setSubModuleOpen] = useState(false);
+  const [moveOpen, setMoveOpen] = useState(false);
 
   const sort = (get("sort", "tcId") || "tcId") as SortKey;
   const order = get("order", "asc") === "desc" ? "desc" : "asc";
@@ -185,6 +187,13 @@ export function TestCaseTable({
     selection.signature === signature ? selection.ids : NO_IDS;
 
   const selectedCases = page.items.filter((item) => selectedIds.has(item.id));
+
+  // Cases dropped on a folder in the panel: done with that selection.
+  useEffect(() => {
+    const clear = () => setSelection({ signature, ids: new Set() });
+    window.addEventListener(CASES_MOVED_EVENT, clear);
+    return () => window.removeEventListener(CASES_MOVED_EVENT, clear);
+  }, [signature]);
   const allSelected =
     page.items.length > 0 && selectedCases.length === page.items.length;
 
@@ -451,10 +460,10 @@ export function TestCaseTable({
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setSubModuleOpen(true)}
+            onClick={() => setMoveOpen(true)}
           >
             <FolderTree className="mr-2 size-4" />
-            Set sub-module
+            Move to…
           </Button>
           <Button
             variant="outline"
@@ -570,6 +579,15 @@ export function TestCaseTable({
                 key={testCase.id}
                 className="cursor-pointer"
                 data-state={selectedIds.has(testCase.id) ? "selected" : undefined}
+                // Dragged onto a folder in the panel: the selection when
+                // this row is in it, else the row alone.
+                draggable={canManage}
+                onDragStart={(event) =>
+                  startDraggingCases(
+                    event,
+                    selectedIds.has(testCase.id) ? [...selectedIds] : [testCase.id],
+                  )
+                }
                 onClick={() =>
                   router.push(
                     `/projects/${projectId}/test-cases/${testCase.id}`,
@@ -770,12 +788,13 @@ export function TestCaseTable({
       )}
 
       {canManage && (
-        <SubModuleDialog
+        <MoveCasesDialog
           projectId={projectId}
           cases={selectedCases}
+          modules={modules}
           subModules={subModules}
-          open={subModuleOpen}
-          onOpenChange={setSubModuleOpen}
+          open={moveOpen}
+          onOpenChange={setMoveOpen}
           onSaved={() => {
             setSelected(new Set());
             router.refresh();

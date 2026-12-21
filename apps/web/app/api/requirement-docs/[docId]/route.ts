@@ -3,6 +3,7 @@ import { badRequest, ok, readJson, route } from "@/lib/api";
 import { assertRequirementDocAccess } from "@/lib/project-access";
 import { requirementDocUpdateSchema } from "@/lib/validations";
 import {
+  assertUploadedDoc,
   deleteRequirementDoc,
   getRequirementDoc,
   setRequirementDocFolder,
@@ -42,6 +43,7 @@ export const DELETE = route<Ctx>(
   async (_request, { params, user }) => {
     const { docId } = await params;
     await assertRequirementDocAccess(docId, user);
+    await assertUploadedDoc(docId);
     await deleteRequirementDoc(docId);
     return ok({ deleted: true });
   },

@@ -7,28 +7,29 @@ import { parsePostmanCollection, postmanToMarkdown } from "@/utils/postman-markd
  * Plain text from an uploaded requirements document.
  *
  * Headings are kept as Markdown `#` lines wherever the format has them (DOCX,
- * HTML, Markdown): extraction splits long documents at headings, and a
+ * Markdown, a converted API spec): extraction splits long documents at headings, and a
  * requirement's section comes from them.
  */
 
 export const REQUIREMENT_DOC_EXTENSIONS = [
+  // The PRD and the FRD.
   ".pdf",
   ".docx",
   ".md",
   ".markdown",
-  ".txt",
-  ".html",
-  ".htm",
+  // The IA (or a requirements list, or an API spec laid out in columns).
+  ".xlsx",
+  ".xls",
   // Swagger / OpenAPI specs and Postman collections, converted to one
   // section per endpoint.
   ".json",
   ".yaml",
   ".yml",
-  // Spreadsheets: a requirements list, or an API spec laid out in columns.
-  ".xlsx",
-  ".xls",
-  ".csv",
 ] as const;
+
+/** What can be uploaded, in words, for the upload hint and the refusal. */
+export const REQUIREMENT_DOC_TYPES_TEXT =
+  "a PRD or FRD as PDF, Word (.docx) or Markdown (.md), the IA as Excel (.xlsx, .xls), or a Swagger / OpenAPI spec or Postman collection (.json, .yaml, .yml)";
 
 export async function extractDocumentText(file: {
   buffer: Buffer;
@@ -62,18 +63,12 @@ export async function extractDocumentText(file: {
       }
       break;
     }
-    case ".html":
-    case ".htm":
-      text = htmlToText(file.buffer.toString("utf8"));
-      break;
     case ".md":
     case ".markdown":
-    case ".txt":
       text = file.buffer.toString("utf8");
       break;
     case ".xlsx":
     case ".xls":
-    case ".csv":
       try {
         text = excelDocumentText(file.buffer, file.fileName);
       } catch {
@@ -93,7 +88,7 @@ export async function extractDocumentText(file: {
     }
     default:
       throw badRequest(
-        `Unsupported file type "${extension || "unknown"}". Upload ${REQUIREMENT_DOC_EXTENSIONS.join(", ")}.`,
+        `"${extension || "unknown"}" files can't be uploaded here. Upload ${REQUIREMENT_DOC_TYPES_TEXT}.`,
       );
   }
 

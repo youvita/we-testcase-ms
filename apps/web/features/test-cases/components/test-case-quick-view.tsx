@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ChevronLeft, ChevronRight, CircleHelp, ExternalLink, Loader2, Pencil, TriangleAlert } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, CircleHelp, ExternalLink, Loader2, Pencil, Trash2, TriangleAlert } from "lucide-react";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -14,11 +15,23 @@ import { formatDateTime } from "@/utils/format";
 import { caseQuestions, questionLines, splitOpenQuestions } from "@/utils/open-questions";
 import { readableVars } from "@/utils/readable-vars";
 
+/**
+ * What a list must know of a case to open it here: a page that has only these
+ * (the IA view) gets the rest of the header once the case is loaded.
+ */
+export type QuickViewItem = Pick<TestCaseListItem, "id" | "tcId" | "title" | "status" | "platform"> &
+  Partial<Pick<TestCaseListItem, "module" | "subModule" | "testType" | "priority" | "site">>;
+
 /** The parts of GET /api/test-cases/:id the quick view shows, as JSON gives them. */
 type QuickCase = {
   id: string;
   tcId: string;
   title: string;
+  module: { name: string };
+  subModule: string | null;
+  testType: TestCaseListItem["testType"];
+  priority: TestCaseListItem["priority"];
+  site: TestCaseListItem["site"];
   preconditions: string | null;
   steps: string | null;
   expectedResult: string | null;
@@ -40,6 +53,7 @@ type QuickCase = {
       title: string;
       openQuestions: string | null;
       doc: { title: string; version: number };
+      status: "ACTIVE" | "REMOVED";
     };
   }[];
 };
@@ -48,22 +62,34 @@ type QuickCase = {
  * A test case's text at a glance, beside the list: no page change, and the
  * arrows (or ← →) step through the cases on this page.
  */
-export function TestCaseQuickView({
+export function TestCaseQuickView<T extends QuickViewItem>({
   projectId,
   items,
   openId,
   onOpenChange,
   canManage,
   onEdit,
+  onResolved,
+  listLabel = "on this page",
 }: {
   projectId: string;
   /** The cases on this page, in the list's order. */
-  items: TestCaseListItem[];
+  items: T[];
   openId: string | null;
   onOpenChange: (id: string | null) => void;
   canManage: boolean;
-  onEdit: (testCase: TestCaseListItem) => void;
+  /** Without it there is no Edit button: the full page edits. */
+  onEdit?: (testCase: T) => void;
+  /**
+   * With it, a case flagged after its requirement changed can be settled
+   * here — still correct, or (its requirement removed) to the Trash — and
+   * this is called after, to refresh the list.
+   */
+  onResolved?: (id: string) => void;
+  /** After "3 of 12": what the cases are. */
+  listLabel?: string;
 }) {
+  const [resolving, setResolving] = useState<"keep" | "trash" | null>(null);
   const [loaded, setLoaded] = useState<Record<string, QuickCase>>({});
   const [error, setError] = useState<string | null>(null);
   // The list was refreshed — after an edit, say: read the cases again.
@@ -102,7 +128,39 @@ export function TestCaseQuickView({
   const openCount = questionLines(questions?.text).length;
   const latest = detail?.executions[0];
   const changed = detail?.requirements.filter((link) => link.requirementChangedAt) ?? [];
+  const removedReqs = changed.filter((link) => link.requirement.status === "REMOVED");
   const fullPage = item ? `/projects/${projectId}/test-cases/${item.id}` : "#";
+  // The list's own fields where it has them; the loaded case fills in the rest.
+  const head = item && {
+    module: item.module ?? detail?.module,
+    subModule: item.subModule !== undefined ? item.subModule : (detail?.subModule ?? null),
+    testType: item.testType ?? detail?.testType,
+    priority: item.priority ?? detail?.priority,
+    site: item.site !== undefined ? item.site : (detail?.site ?? null),
+  };
+
+  async function resolve(action: "keep" | "trash") {
+    if (!item) return;
+    setResolving(action);
+    try {
+      if (action === "keep") {
+        await api.delete(`/api/test-cases/${item.id}/requirement-changes`);
+        toast.success(`${item.tcId} marked still correct`);
+      } else {
+        await api.delete(`/api/test-cases/${item.id}`);
+        toast.success(`${item.tcId} moved to the Trash`, { description: "It can be restored from there." });
+      }
+      setLoaded((current) => {
+        const { [item.id]: _dropped, ...rest } = current;
+        return rest;
+      });
+      onResolved?.(item.id);
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setResolving(null);
+    }
+  }
 
   return (
     <Sheet open={item !== null} onOpenChange={(open) => !open && onOpenChange(null)}>
@@ -119,15 +177,16 @@ export function TestCaseQuickView({
           <>
             <SheetHeader className="space-y-2 border-b px-5 py-4 pr-12 text-left">
               <SheetDescription className="font-mono text-xs">
-                {item.tcId} · {item.module.name}
-                {item.subModule && ` › ${item.subModule}`}
+                {item.tcId}
+                {head?.module && ` · ${head.module.name}`}
+                {head?.subModule && ` › ${head.subModule}`}
               </SheetDescription>
               <SheetTitle className="text-base leading-snug">{item.title}</SheetTitle>
               <div className="flex flex-wrap items-center gap-1.5">
                 <StatusBadge status={item.status} />
-                <TestTypeBadge testType={item.testType} />
-                <PriorityBadge priority={item.priority} />
-                <PlatformBadge platform={item.platform} site={item.site} />
+                {head?.testType && <TestTypeBadge testType={head.testType} />}
+                {head?.priority && <PriorityBadge priority={head.priority} />}
+                <PlatformBadge platform={item.platform} site={head?.site ?? undefined} />
               </div>
             </SheetHeader>
 
@@ -142,13 +201,39 @@ export function TestCaseQuickView({
               {detail && text && (
                 <>
                   {changed.length > 0 && (
-                    <p className="flex items-start gap-2 rounded-md border border-status-blocked/40 bg-status-blocked/5 px-3 py-2 text-status-blocked">
-                      <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
-                      <span>
-                        {changed.map((link) => link.requirement.code).join(", ")} changed since this case was
-                        written — open the full page to check it.
-                      </span>
-                    </p>
+                    <div className="space-y-2 rounded-md border border-status-blocked/40 bg-status-blocked/5 px-3 py-2">
+                      <p className="flex items-start gap-2 text-status-blocked">
+                        <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+                        <span>
+                          {removedReqs.length > 0 &&
+                            `${removedReqs.map((link) => link.requirement.code).join(", ")} ${removedReqs.length === 1 ? "was" : "were"} removed from the product. `}
+                          {changed.length > removedReqs.length &&
+                            `${changed
+                              .filter((link) => link.requirement.status !== "REMOVED")
+                              .map((link) => link.requirement.code)
+                              .join(", ")} changed since this case was written. `}
+                          {onResolved && canManage
+                            ? removedReqs.length === changed.length && removedReqs.length === detail.requirements.length
+                              ? "This case tests nothing else: move it to the Trash, or keep it if it still applies."
+                              : "Check the case against the new text, then mark it still correct or edit it."
+                            : "Open the full page to check it."}
+                        </span>
+                      </p>
+                      {onResolved && canManage && (
+                        <div className="flex flex-wrap gap-2 pl-6">
+                          <Button size="sm" variant="outline" disabled={resolving !== null} onClick={() => void resolve("keep")}>
+                            {resolving === "keep" ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : <Check className="mr-1.5 size-3.5" />}
+                            Still correct
+                          </Button>
+                          {removedReqs.length > 0 && (
+                            <Button size="sm" variant="outline" disabled={resolving !== null} onClick={() => void resolve("trash")}>
+                              {resolving === "trash" ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : <Trash2 className="mr-1.5 size-3.5" />}
+                              Move to Trash
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   )}
 
                   {!text.preconditions && !text.steps && !text.expectedResult ? (
@@ -187,8 +272,12 @@ export function TestCaseQuickView({
                               {" "}
                               · {requirement.doc.title} v{requirement.doc.version}
                             </span>
-                            {requirementChangedAt && (
-                              <span className="ml-1.5 text-xs font-medium text-status-blocked">Changed</span>
+                            {requirement.status === "REMOVED" ? (
+                              <span className="ml-1.5 text-xs font-medium text-status-failed">Removed</span>
+                            ) : (
+                              requirementChangedAt && (
+                                <span className="ml-1.5 text-xs font-medium text-status-blocked">Changed</span>
+                              )
                             )}
                           </li>
                         ))}
@@ -249,10 +338,10 @@ export function TestCaseQuickView({
                 <ChevronRight className="size-4" />
               </Button>
               <span className="text-xs text-muted-foreground">
-                {index + 1} of {items.length} on this page
+                {index + 1} of {items.length} {listLabel}
               </span>
               <div className="ml-auto flex gap-2">
-                {canManage && (
+                {canManage && onEdit && (
                   <Button variant="outline" size="sm" onClick={() => onEdit(item)}>
                     <Pencil className="mr-1.5 size-3.5" />
                     Edit

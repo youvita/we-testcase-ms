@@ -28,17 +28,17 @@ import {
   listRequirements,
 } from "@/services/requirement.service";
 import { listPendingDrafts } from "@/services/test-case-draft.service";
+import { getIa } from "@/services/ia.service";
+import { REQUIREMENT_JOB_KINDS } from "@/utils/ai-job";
 
 export const metadata: Metadata = { title: "Requirements" };
-
-const REQUIREMENT_JOB_KINDS = ["EXTRACT_REQUIREMENTS", "GENERATE_TEST_CASES", "EXPLORE_APP"] as const;
 
 export default async function RequirementsPage({
   params,
   searchParams,
 }: {
   params: Promise<{ projectId: string }>;
-  searchParams: Promise<{ explore?: string; tab?: string; focus?: string; coverage?: string }>;
+  searchParams: Promise<{ explore?: string; generate?: string; tab?: string; focus?: string; coverage?: string }>;
 }) {
   const user = await requireUser();
   const { projectId } = await params;
@@ -47,10 +47,11 @@ export default async function RequirementsPage({
   const project = await getProject(projectId).catch(() => null);
   if (!project) notFound();
 
-  const [docs, requirements, drafts, jobs, environments, signInCases, questions, admins, people, modules, { explore, tab, focus, coverage: coverageParam }] =
+  const [docs, requirements, ia, drafts, jobs, environments, signInCases, questions, admins, people, modules, { explore, generate, tab, focus, coverage: coverageParam }] =
     await Promise.all([
       listRequirementDocs(projectId),
       listRequirements(projectId),
+      getIa(projectId),
       listPendingDrafts(projectId),
       listJobs(projectId, { kinds: [...REQUIREMENT_JOB_KINDS] }),
       listRunEnvironments(projectId),
@@ -121,6 +122,7 @@ export default async function RequirementsPage({
         projectVersion={project.version}
         docs={docs}
         requirements={requirements}
+        ia={ia}
         drafts={drafts}
         jobs={jobs}
         platforms={project.platforms}
@@ -129,6 +131,7 @@ export default async function RequirementsPage({
         environments={environments}
         signInCases={signInCases}
         openExplore={explore === "1" && canManageTestCases(user.role)}
+        openGenerate={generate === "ia" && canManageTestCases(user.role)}
         questions={questions}
         po={{
           admins,

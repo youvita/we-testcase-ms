@@ -1,5 +1,5 @@
-import { prisma } from "@/lib/prisma";
-import { conflict, notFound } from "@/lib/api";
+import { includingTrash, prisma } from "@/lib/prisma";
+import { badRequest, conflict, notFound } from "@/lib/api";
 import type { ModuleInput } from "@/lib/validations";
 import type { ModuleProgress } from "@/types";
 import { buildBreakdown } from "@/utils/stats";
@@ -110,14 +110,101 @@ export async function updateModule(moduleId: string, input: ModuleInput) {
  * Delete a module. Test cases inside it cascade, so this is destructive — the
  * API layer requires an explicit confirmation and reports the case count first.
  */
-export async function deleteModule(moduleId: string) {
+export async function deleteModule(moduleId: string, { onlyIfEmpty = false } = {}) {
   const existing = await prisma.module.findUnique({
     where: { id: moduleId },
     select: { id: true },
   });
   if (!existing) throw notFound("Module");
+  // The folder panel deletes only empty folders: the Trash counts, since
+  // deleting the module would destroy what is in it.
+  if (onlyIfEmpty && (await prisma.testCase.count({ where: { moduleId, ...includingTrash } })) > 0) {
+    throw conflict("This folder still has test cases (in the Trash too, perhaps). Merge it or move them first.");
+  }
 
   await prisma.module.delete({ where: { id: moduleId } });
+}
+
+/**
+ * Renames a module, and the drafts waiting for review that name it, so
+ * accepting one does not bring the old name back.
+ */
+export async function renameModule(moduleId: string, rawName: string) {
+  const name = rawName.trim();
+  const existing = await prisma.module.findUnique({
+    where: { id: moduleId },
+    select: { id: true, projectId: true, name: true },
+  });
+  if (!existing) throw notFound("Module");
+  if (existing.name === name) return { id: existing.id, name };
+  const duplicate = await prisma.module.findFirst({
+    where: { projectId: existing.projectId, name, NOT: { id: moduleId } },
+    select: { id: true },
+  });
+  if (duplicate) throw conflict(`A folder named "${name}" already exists. Merge into it instead.`);
+
+  await prisma.$transaction([
+    prisma.module.update({ where: { id: moduleId }, data: { name } }),
+    prisma.testCaseDraft.updateMany({
+      where: { projectId: existing.projectId, status: "PENDING", moduleName: existing.name },
+      data: { moduleName: name },
+    }),
+  ]);
+  return { id: existing.id, name };
+}
+
+/**
+ * Renames a sub-module on every case in it, those in the Trash too, and on
+ * the drafts waiting for review there; with no new name its cases go back to
+ * the module itself. Renaming to a sub-module the module has merges the two.
+ */
+export async function renameSubModule(
+  projectId: string,
+  input: { moduleId: string; from: string; to?: string },
+): Promise<{ updated: number }> {
+  const mod = await prisma.module.findFirst({
+    where: { id: input.moduleId, projectId },
+    select: { name: true },
+  });
+  if (!mod) throw notFound("Module");
+  const [cases] = await prisma.$transaction([
+    prisma.testCase.updateMany({
+      where: { projectId, moduleId: input.moduleId, subModule: input.from, ...includingTrash },
+      data: { subModule: input.to ?? null },
+    }),
+    prisma.testCaseDraft.updateMany({
+      where: { projectId, status: "PENDING", moduleName: mod.name, subModule: input.from },
+      data: { subModule: input.to ?? null },
+    }),
+  ]);
+  if (cases.count === 0) throw notFound("Sub-folder");
+  return { updated: cases.count };
+}
+
+/**
+ * Moves every case of a module — those in the Trash too, which deleting the
+ * module would destroy — into another module of the same project, then
+ * removes the emptied one. Sub-modules keep their names; cases keep their
+ * TC IDs, results and links.
+ */
+export async function mergeModule(sourceId: string, targetId: string): Promise<{ moved: number; into: string }> {
+  if (sourceId === targetId) throw badRequest("Choose another module to merge into.");
+  const [source, target] = await Promise.all([
+    prisma.module.findUnique({ where: { id: sourceId }, select: { id: true, projectId: true } }),
+    prisma.module.findUnique({ where: { id: targetId }, select: { id: true, projectId: true, name: true } }),
+  ]);
+  if (!source) throw notFound("Module");
+  if (!target || target.projectId !== source.projectId) throw notFound("Module to merge into");
+
+  const moved = await prisma.$transaction(async (tx) => {
+    const { count } = await tx.testCase.updateMany({
+      where: { moduleId: sourceId, ...includingTrash },
+      data: { moduleId: targetId },
+    });
+    await tx.module.delete({ where: { id: sourceId } });
+    return count;
+  });
+  return { moved, into: target.name };
 }
 
 /**

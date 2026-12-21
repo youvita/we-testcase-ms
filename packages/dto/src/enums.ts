@@ -165,8 +165,69 @@ export const AI_JOB_KINDS = [
   "EXPLORE_APP",
   "GENERATE_FRD",
   "SUGGEST_CASE_UPDATE",
+  "DRAFT_IA",
 ] as const;
 export type AiJobKind = (typeof AI_JOB_KINDS)[number];
+
+/** How an AI job ended, as its history filters it: cancelled is a failure a person caused. */
+export const AI_JOB_OUTCOMES = ["ACTIVE", "SUCCEEDED", "FAILED", "CANCELLED"] as const;
+export type AiJobOutcome = (typeof AI_JOB_OUTCOMES)[number];
+
+/** The levels of an IA, as the IA template names them: Module > Feature > Sub-feature > Sub-feature L2. */
+export const IA_LEVELS = ["MODULE", "FEATURE", "SUB_FEATURE", "SUB_FEATURE_L2"] as const;
+export type IaLevel = (typeof IA_LEVELS)[number];
+
+export const IA_LEVEL_LABELS: Record<IaLevel, string> = {
+  MODULE: "Module",
+  FEATURE: "Feature",
+  SUB_FEATURE: "Sub-feature",
+  SUB_FEATURE_L2: "Sub-feature L2",
+};
+
+/** The IA template's Change Type: what this release does to the item. */
+/**
+ * The IA template's Change Type list. "Removed" and "Cancelled" both mean
+ * there is nothing left to test: a Removed item stays in the IA as a record
+ * of the release, a Cancelled row in a sheet is left out of it on import.
+ */
+export const IA_CHANGE_TYPES = ["New", "Updated", "Removed", "Bug Fix", "Cancelled"] as const;
+/** The IA sheet's Priority column; a feature or sub-feature has one, a module none. */
+export const IA_PRIORITIES = ["High", "Medium", "Low"] as const;
+
+/** An IA item's text fields, in the IA template's column order (after Change Type). */
+export const IA_TEXT_FIELDS = [
+  "name",
+  "changeType",
+  "description",
+  "navigationPath",
+  "steps",
+  "nextScreen",
+  "rules",
+  "userRole",
+  "priority",
+  "openQuestions",
+] as const;
+export type IaTextField = (typeof IA_TEXT_FIELDS)[number];
+
+/** Each field's column on the IA template. */
+export const IA_FIELD_LABELS: Record<IaTextField, string> = {
+  name: "Name",
+  changeType: "Change Type",
+  description: "Description / Business Purpose",
+  navigationPath: "Navigation Path",
+  steps: "Steps / User Actions & Expected Result / System Behavior",
+  nextScreen: "Next Screen / Page / Dialog",
+  rules: "Business Rules / Validation & Exceptions / Error / Empty States",
+  userRole: "User Role",
+  priority: "Priority",
+  openQuestions: "Open Questions / Acceptance Notes",
+};
+
+export const IA_VERSION_STATUSES = ["PROPOSED", "APPLIED", "DISCARDED"] as const;
+export type IaVersionStatus = (typeof IA_VERSION_STATUSES)[number];
+
+export const IA_VERSION_ORIGINS = ["AI", "EXCEL", "MANUAL"] as const;
+export type IaVersionOrigin = (typeof IA_VERSION_ORIGINS)[number];
 
 export const AI_JOB_STATUSES = [
   "QUEUED",

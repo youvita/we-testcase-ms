@@ -1,7 +1,7 @@
 import { ROLES } from "@/lib/constants";
 import { ok, route } from "@/lib/api";
 import { assertRequirementDocAccess } from "@/lib/project-access";
-import { undoLatestDocVersion } from "@/services/requirement.service";
+import { assertUploadedDoc, undoLatestDocVersion } from "@/services/requirement.service";
 
 type Ctx = { params: Promise<{ docId: string }> };
 
@@ -11,6 +11,7 @@ export const DELETE = route<Ctx>(
   async (_request, { params, user }) => {
     const { docId } = await params;
     await assertRequirementDocAccess(docId, user);
+    await assertUploadedDoc(docId);
     return ok(await undoLatestDocVersion(docId));
   },
 );

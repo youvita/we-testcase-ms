@@ -1,11 +1,14 @@
 import { z } from "zod";
 
 import {
+  AI_JOB_KINDS,
+  AI_JOB_OUTCOMES,
   AI_MODELS,
   CLOSING_FIX_STATUSES,
   EXECUTION_STATUSES,
   FIX_STATUSES,
   GENERATION_DEPTHS,
+  IA_LEVELS,
   PLATFORMS,
   WEB_SITES,
   PRIORITIES,
@@ -294,6 +297,63 @@ export const testCaseBulkSubModuleSchema = z.object({
 });
 
 export type TestCaseBulkSubModuleInput = z.input<typeof testCaseBulkSubModuleSchema>;
+
+/**
+ * Bulk move to a module — one of the project's, or a new one by name — and
+ * into a sub-module there, or none.
+ */
+export const testCaseMoveSchema = z
+  .object({
+    ids: z
+      .array(z.string().min(1))
+      .min(1, "Select at least one test case")
+      .max(200, "Move at most 200 test cases at a time"),
+    moduleId: z.string().min(1).optional(),
+    newModule: optionalText(120),
+    subModule: optionalText(120),
+  })
+  .refine((input) => Boolean(input.moduleId) !== Boolean(input.newModule), {
+    message: "Choose a module, or name a new one",
+    path: ["moduleId"],
+  });
+
+export type TestCaseMoveInput = z.input<typeof testCaseMoveSchema>;
+
+/** Move every case of a module into another, then remove the emptied one. */
+export const moduleMergeSchema = z.object({
+  targetModuleId: z.string().min(1, "Choose the module to merge into"),
+});
+
+export type ModuleMergeInput = z.input<typeof moduleMergeSchema>;
+
+/** A module's new name; nothing else about it changes. */
+export const moduleRenameSchema = z.object({
+  name: trimmed(120).min(1, "Module name is required"),
+});
+
+/** A folder in the test case list: only groups modules. */
+export const moduleFolderSchema = z.object({
+  name: trimmed(120).min(1, "Folder name is required"),
+});
+export type ModuleFolderInput = z.input<typeof moduleFolderSchema>;
+
+/** Puts a module in a folder; null takes it out of any. */
+export const moduleFolderAssignSchema = z.object({
+  folderId: z.string().min(1).nullable(),
+});
+export type ModuleFolderAssignInput = z.input<typeof moduleFolderAssignSchema>;
+
+/**
+ * Rename one of a module's sub-modules on every case in it, or (no `to`)
+ * take its cases out of any sub-module.
+ */
+export const subModuleRenameSchema = z.object({
+  moduleId: z.string().min(1),
+  from: trimmed(120).min(1),
+  to: optionalText(120),
+});
+
+export type SubModuleRenameInput = z.input<typeof subModuleRenameSchema>;
 
 /**
  * Copy cases, with their scripts, into another project.
@@ -927,6 +987,20 @@ export const testCaseQuerySchema = z.object({
 
 export type TestCaseQuery = z.output<typeof testCaseQuerySchema>;
 
+/** The AI job history's filters and page, from its URL. */
+export const aiJobHistoryQuerySchema = z.object({
+  /** Summary, error or the person who started it. */
+  q: z.string().trim().max(200).optional(),
+  kind: z.enum(AI_JOB_KINDS).optional(),
+  status: z.enum(AI_JOB_OUTCOMES).optional(),
+  /** Started by this person. */
+  by: z.string().min(1).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(25),
+});
+
+export type AiJobHistoryQuery = z.output<typeof aiJobHistoryQuerySchema>;
+
 /**
  * One question to the requirements chat, with the conversation so far. The
  * conversation lives in the browser only; each question sends it whole.
@@ -1209,3 +1283,60 @@ export type RunPromptCreateInput = z.input<typeof runPromptCreateSchema>;
 export const runPromptAnswerSchema = z.object({
   answer: z.string().max(500).refine((v) => v.trim().length > 0, "Type the value the test asks for"),
 });
+
+// ---------------------------------------------------------------------------
+// IA
+// ---------------------------------------------------------------------------
+
+const iaText = (max: number) => z.string().trim().max(max).default("");
+
+/** An IA item's text, as QA edits it. */
+export const iaItemFieldsSchema = z.object({
+  name: z.string().trim().min(1, "Name the item").max(300),
+  changeType: iaText(40),
+  description: iaText(5000),
+  navigationPath: iaText(1000),
+  steps: iaText(10000),
+  nextScreen: iaText(1000),
+  rules: iaText(10000),
+  userRole: iaText(300),
+  priority: iaText(40),
+  openQuestions: iaText(5000),
+});
+
+export type IaItemFieldsInput = z.input<typeof iaItemFieldsSchema>;
+
+/** A new item: the last child of its parent, or a new module at the end. */
+export const iaAddItemSchema = iaItemFieldsSchema.extend({
+  parentCode: z.string().trim().min(1).nullish().transform((value) => value || null),
+});
+
+export type IaAddItemInput = z.input<typeof iaAddItemSchema>;
+
+export const iaUpdateItemSchema = iaItemFieldsSchema.partial();
+
+export type IaUpdateItemInput = z.input<typeof iaUpdateItemSchema>;
+
+/** Draft the IA from these documents (PRDs as background, the rest read). */
+export const iaDraftSchema = z.object({
+  docIds: z.array(z.string().min(1)).min(1, "Pick at least one document").max(20),
+  /**
+   * The documents describe the whole product: an item of the current IA they
+   * no longer mention is proposed for removal. Off, the draft only adds and
+   * updates — for documents that cover part of the product.
+   */
+  removeUnmentioned: z.boolean().default(false),
+  model: z.enum(AI_MODELS).optional(),
+  instructions: z.string().trim().max(2000).optional(),
+});
+
+export type IaDraftInput = z.input<typeof iaDraftSchema>;
+
+/** Apply a proposal, leaving out the changes QA rejected (by Item ID). */
+export const iaApplySchema = z.object({
+  reject: z.array(z.string().min(1)).max(2000).default([]),
+});
+
+export type IaApplyInput = z.input<typeof iaApplySchema>;
+
+export const iaLevelSchema = z.enum(IA_LEVELS);

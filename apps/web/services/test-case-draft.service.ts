@@ -2,6 +2,8 @@ import type { TestCaseOrigin } from "@prisma/client";
 
 import { includingTrash, prisma, type Tx } from "@/lib/prisma";
 import { badRequest, notFound } from "@/lib/api";
+import { compareDrafts } from "@/utils/draft-order";
+import { iaPlacement } from "@/utils/ia-placement";
 import { splitOpenQuestions } from "@/utils/open-questions";
 import {
   defaultTcIdPrefix,
@@ -15,6 +17,8 @@ import {
 } from "@wetestcase/dto";
 
 import { addRequirementQuestions } from "./case-questions.service";
+import { currentIaItems } from "./ia.service";
+import { folderIdNamed } from "./module-folder.service";
 import { copyDraftQuestionsToCase } from "./clarification.service";
 import { resolveProjectPlatform } from "./project.service";
 
@@ -100,7 +104,7 @@ export async function listPendingDrafts(
     ),
     source: sourceOf(draft),
     createdAt: draft.createdAt.toISOString(),
-  }));
+  })).sort(compareDrafts);
 }
 
 /**
@@ -319,9 +323,18 @@ export async function reviewDrafts(
 
       const requirements = await tx.requirement.findMany({
         where: { projectId, id: { in: drafts.flatMap((d) => d.requirementIds) } },
-        select: { id: true, code: true },
+        select: { id: true, code: true, doc: { select: { iaManaged: true } } },
       });
       const codeById = new Map(requirements.map((req) => [req.id, req.code]));
+      const iaCodes = new Set(requirements.filter((req) => req.doc.iaManaged).map((req) => req.code));
+      let ia: Awaited<ReturnType<typeof currentIaItems>> | undefined;
+      /** A new module for an IA requirement goes in its IA module's folder. */
+      const iaFolderId = async (code: string | undefined) => {
+        if (!code || !iaCodes.has(code)) return null;
+        ia ??= await currentIaItems(projectId);
+        const folder = iaPlacement(ia, code)?.folder;
+        return folder ? folderIdNamed(tx, projectId, folder) : null;
+      };
 
       for (const draft of drafts) {
         const moduleName = draft.moduleName.trim() || "General";
@@ -337,6 +350,9 @@ export async function reviewDrafts(
                 projectId,
                 name: moduleName,
                 position: await tx.module.count({ where: { projectId } }),
+                folderId: await iaFolderId(
+                  draft.requirementIds.map((id) => codeById.get(id)).find((code) => code !== undefined),
+                ),
               },
               select: { id: true },
             }));

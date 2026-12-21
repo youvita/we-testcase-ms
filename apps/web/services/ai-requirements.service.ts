@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { badRequest, notFound } from "@/lib/api";
 import { AiError, askClaude, parseJsonReply } from "@/lib/claude";
 import { apiSpecIdentifier, isConvertedApiSpec } from "@/utils/openapi-markdown";
+import { iaPlacement } from "@/utils/ia-placement";
 import { splitOpenQuestions } from "@/utils/open-questions";
 import type { SessionUser } from "@/lib/session";
 import {
@@ -21,8 +22,11 @@ import { splitDocument } from "@/utils/document-text";
 import { cleanGenerated } from "./clean-case-text.service";
 import { telegramRequirementsToVerify } from "./telegram.service";
 import { defineJob, enqueueJob } from "./ai-job.service";
+import { currentIaItems } from "./ia.service";
 import { resolveProjectPlatform } from "./project.service";
 import {
+  assertNotIaSource,
+  iaSourceVersions,
   startRequirementReading,
   type ExtractedRequirement,
 } from "./requirement.service";
@@ -225,14 +229,19 @@ export async function startExtraction(
 ): Promise<AiJobDto> {
   const doc = await prisma.requirementDoc.findUnique({
     where: { id: docId },
-    select: { id: true, projectId: true, title: true, kind: true, content: true },
+    select: { id: true, projectId: true, title: true, kind: true, content: true, iaManaged: true },
   });
   if (!doc) throw notFound("Document");
+  if (doc.iaManaged) {
+    throw badRequest("This document is written from the project's IA: its requirements are its items. Change it on the IA page (Requirements › IA).");
+  }
   if (doc.kind === "PRD") {
     throw badRequest(
       "A PRD is product background: the AI reads it whenever it drafts test cases, so it is not read into requirements. To read requirements out of it, upload it as an FRD.",
     );
   }
+
+  await assertNotIaSource(doc.projectId, doc.id);
 
   const busy = await prisma.aiJob.findFirst({
     where: { docId, status: { in: ["QUEUED", "RUNNING"] } },
@@ -409,6 +418,8 @@ type RequirementForPrompt = {
   acceptanceCriteria: string | null;
   openQuestions: string | null;
   testCases: { testCase: { title: string } }[];
+  /** Titles of drafts still waiting in Review drafts for this requirement. */
+  pendingDrafts?: string[];
 };
 
 function generatePrompt(options: {
@@ -431,8 +442,13 @@ function generatePrompt(options: {
         req.description && `Description: ${req.description}`,
         req.acceptanceCriteria && `Acceptance criteria:\n${req.acceptanceCriteria}`,
         req.openQuestions && `Open questions:\n${req.openQuestions}`,
-        req.testCases.length > 0 &&
-          `Already covered by (do not duplicate):\n${req.testCases.map((link) => `- ${link.testCase.title}`).join("\n")}`,
+        (req.testCases.length > 0 || (req.pendingDrafts?.length ?? 0) > 0) &&
+          `Already covered by (do not duplicate):\n${[
+            ...req.testCases.map((link) => link.testCase.title),
+            ...(req.pendingDrafts ?? []).map((title) => `${title} (draft waiting for review)`),
+          ]
+            .map((title) => `- ${title}`)
+            .join("\n")}`,
       ]
         .filter(Boolean)
         .join("\n"),
@@ -483,48 +499,108 @@ Answer with JSON only, in exactly this shape:
 {"testCases":[{"requirementCodes":[""],"module":"","subModule":"","title":"","preconditions":"","steps":[""],"expectedResult":"","openQuestions":"","testType":"FUNCTIONAL","priority":"MEDIUM"}]}`;
 }
 
-/** Past this, the PRD background is cut short; the requirements matter more. */
+/** Past this, a background is cut short; the requirements matter more. */
 const BACKGROUND_CHARS = 30_000;
 
+type DocText = { title: string; version: number; content: string };
+
 /**
- * The project's PRDs, oldest first, as background for drafting. A PRD is not
- * read into requirements — what to test comes from the FRDs — but it says who
- * the users are and why, which makes the cases realistic.
+ * The text of these documents, newest first: documents by when they were
+ * added, each one's versions latest first. A document gives its current
+ * version, unless `versionsOf` names the versions to give (the ones the IA
+ * was generated from) or `allVersions` asks for every one. A version the
+ * same as a later one, and converted API specs, are left out.
+ */
+export async function documentTexts(
+  docIds: string[],
+  options: { versionsOf?: Map<string, Set<number>>; allVersions?: boolean } = {},
+): Promise<DocText[]> {
+  if (!docIds.length) return [];
+  const docs = await prisma.requirementDoc.findMany({
+    where: { id: { in: docIds } },
+    orderBy: { createdAt: "desc" },
+    select: {
+      id: true,
+      title: true,
+      version: true,
+      content: true,
+      versions: { orderBy: { version: "desc" }, select: { version: true, content: true } },
+    },
+  });
+  const texts: DocText[] = [];
+  for (const doc of docs) {
+    const wanted = options.versionsOf?.get(doc.id);
+    const versions = [{ version: doc.version, content: doc.content }, ...doc.versions].filter((one) =>
+      wanted ? wanted.has(one.version) : options.allVersions || one.version === doc.version,
+    );
+    const seen = new Set<string>();
+    for (const one of versions) {
+      const content = one.content.trim();
+      if (!content || seen.has(content) || isConvertedApiSpec(content)) continue;
+      seen.add(content);
+      texts.push({ title: doc.title, version: one.version, content });
+    }
+  }
+  return texts;
+}
+
+/**
+ * Documents as one background, newest first, so what is cut when it runs
+ * long is the oldest text — never a release's latest changes.
+ */
+export function newestFirst(texts: DocText[], limit: number, what: string): string | undefined {
+  if (!texts.length) return undefined;
+  const several = texts.length > 1;
+  const body = texts
+    .map((text) => `# ${text.title}${several ? ` (version ${text.version})` : ""}\n\n${text.content}`)
+    .join("\n\n");
+  const note = several
+    ? "Newest first. Where two disagree, the newer one is right; an older one still describes what the newer ones leave unchanged.\n\n"
+    : "";
+  const text = `${note}${body}`;
+  return text.length > limit ? `${text.slice(0, limit)}\n[… the rest, the oldest ${what}, is left out]` : text;
+}
+
+/**
+ * The project's PRDs as background for drafting, newest first, each with its
+ * earlier versions: a new version may give only a release's changes. A PRD
+ * is not read into requirements (unless uploaded as an FRD).
  */
 export async function productBackground(projectId: string): Promise<string | undefined> {
-  const prds = await prisma.requirementDoc.findMany({
-    where: { projectId, kind: "PRD" },
-    orderBy: { createdAt: "asc" },
-    select: { title: true, content: true },
-  });
-  if (prds.length === 0) return undefined;
-  const text = prds.map((prd) => `# ${prd.title}\n\n${prd.content.trim()}`).join("\n\n");
-  return text.length > BACKGROUND_CHARS
-    ? `${text.slice(0, BACKGROUND_CHARS)}\n[… the rest of the PRD is left out]`
-    : text;
+  const prds = await prisma.requirementDoc.findMany({ where: { projectId, kind: "PRD" }, select: { id: true } });
+  return newestFirst(await documentTexts(prds.map((prd) => prd.id), { allVersions: true }), BACKGROUND_CHARS, "PRD text");
 }
 
 /**
  * The documents requirements were read from, as background for drafting
  * their cases: a requirement keeps only what to test, while its document also
- * says why and for whom — the release objective and business purpose of an IA
- * sheet, say. Not PRDs (`productBackground` has them) and not API specs, whose
- * requirements already carry the endpoint.
+ * has the goals, flows and rules around it. Not PRDs (`productBackground` has
+ * them) and not API specs, whose requirements already carry their fields.
+ *
+ * The IA's requirements keep only what its rows say: the FRDs it was
+ * generated from have the detail — fields, limits, messages. They come first,
+ * every version the IA was generated from, newest first: a release's file of
+ * only its changes leaves the earlier ones describing the rest.
  */
 export async function sourceBackground(docIds: string[]): Promise<string | undefined> {
-  const docs = await prisma.requirementDoc.findMany({
+  const found = await prisma.requirementDoc.findMany({
     where: { id: { in: docIds }, kind: { not: "PRD" } },
-    orderBy: { createdAt: "asc" },
-    select: { title: true, content: true },
+    select: { id: true, projectId: true, iaManaged: true },
   });
-  const text = docs
-    .filter((doc) => !isConvertedApiSpec(doc.content))
-    .map((doc) => `# ${doc.title}\n\n${doc.content.trim()}`)
-    .join("\n\n");
-  if (!text) return undefined;
-  return text.length > BACKGROUND_CHARS
-    ? `${text.slice(0, BACKGROUND_CHARS)}\n[… the rest of the document is left out]`
-    : text;
+  const ia = found.find((doc) => doc.iaManaged);
+  const versionsOf = ia ? await iaSourceVersions(ia.projectId) : new Map<string, Set<number>>();
+  const frds = versionsOf.size
+    ? await prisma.requirementDoc.findMany({
+        where: { id: { in: [...versionsOf.keys()] }, projectId: ia!.projectId, kind: { not: "PRD" }, iaManaged: false },
+        select: { id: true },
+      })
+    : [];
+  const frdIds = frds.map((doc) => doc.id);
+  const texts = [
+    ...(await documentTexts(frdIds, { versionsOf })),
+    ...(await documentTexts(found.map((doc) => doc.id).filter((id) => !frdIds.includes(id)))),
+  ];
+  return newestFirst(texts, BACKGROUND_CHARS, "document text");
 }
 
 export async function startGeneration(
@@ -601,7 +677,7 @@ defineJob("GENERATE_TEST_CASES", async (job) => {
       if (index < done) continue;
       // Read per batch, so modules and coverage added by earlier batches —
       // or by QA meanwhile — are taken into account.
-      const [requirements, modules] = await Promise.all([
+      const [requirements, modules, ia] = await Promise.all([
         prisma.requirement.findMany({
           where: { id: { in: ids } },
           orderBy: { position: "asc" },
@@ -614,6 +690,7 @@ defineJob("GENERATE_TEST_CASES", async (job) => {
             acceptanceCriteria: true,
             openQuestions: true,
             section: true,
+            doc: { select: { iaManaged: true } },
             testCases: {
               where: { testCase: { deletedAt: null } },
               select: { testCase: { select: { title: true } } },
@@ -621,8 +698,20 @@ defineJob("GENERATE_TEST_CASES", async (job) => {
           },
         }),
         moduleOutline(projectId),
+        currentIaItems(projectId),
       ]);
       if (requirements.length === 0) continue;
+      // Drafts not reviewed yet count as covered too, so drafting again
+      // before Review drafts is worked through does not write them twice.
+      const pending = await prisma.testCaseDraft.findMany({
+        where: { projectId, status: "PENDING", requirementIds: { hasSome: ids } },
+        select: { title: true, requirementIds: true },
+        orderBy: { createdAt: "asc" },
+      });
+      const withPending = requirements.map((req) => ({
+        ...req,
+        pendingDrafts: pending.filter((d) => d.requirementIds.includes(req.id)).map((d) => d.title),
+      }));
       const source = await sourceBackground([...new Set(requirements.map((req) => req.docId))]);
 
       const reply = await askClaude({
@@ -638,12 +727,17 @@ defineJob("GENERATE_TEST_CASES", async (job) => {
           instructions: input.instructions,
           background,
           source,
-          requirements,
+          requirements: withPending,
         }),
       });
 
       const idByCode = new Map(requirements.map((req) => [req.code, req.id]));
       const moduleById = new Map(requirements.map((req) => [req.id, moduleFromSection(req.section)]));
+      // An IA requirement's case goes under its IA module and feature, so the
+      // test case list follows the IA however the model named things.
+      const placeById = new Map(
+        requirements.map((req) => [req.id, req.doc.iaManaged ? iaPlacement(ia, req.code) : null]),
+      );
       const cases = parseItems(reply, "testCases", draftReplySchema).map(cleanGenerated);
 
       // Cancelled: earlier batches' drafts stay for review; this one is not saved.
@@ -657,12 +751,15 @@ defineJob("GENERATE_TEST_CASES", async (job) => {
           // similar existing one the model picked.
           const named = linked.map((id) => moduleById.get(id)).find(Boolean)
             ?? (requirements.length === 1 ? moduleById.get(requirements[0]!.id) : undefined);
+          // The first requirement places it, as it names its TC ID on accept.
+          const firstId = linked[0] ?? (requirements.length === 1 ? requirements[0]!.id : undefined);
+          const placed = firstId ? placeById.get(firstId) : null;
           return {
             projectId,
             jobId,
             origin: "REQUIREMENTS" as const,
-            moduleName: named ?? testCase.module,
-            subModule: testCase.subModule,
+            moduleName: placed?.module ?? named ?? testCase.module,
+            subModule: placed ? placed.subModule : testCase.subModule,
             title: testCase.title,
             preconditions: testCase.preconditions ?? null,
             steps: testCase.steps ?? null,
