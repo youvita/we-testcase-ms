@@ -381,6 +381,13 @@ priority and open questions. It has its own page, **Requirements › IA**
   The matches stay to review until saved, and *Find matches again* asks only
   about the cases still unlinked. Then *Organize by IA* can move them into the
   IA's folders, and the FRD's earlier requirements can be removed.
+- **Renaming them to IA codes.** Linked cases keep their old TC IDs
+  (TC-2FA-B01-S02-05). **Rename to IA codes**, under *Link to IA*, previews
+  the ID a case drafted from its IA item would get — TC-1.1.1-01, the first
+  numbers no case has, the Trash included — and renames the ones QA keeps.
+  Only the ID changes; results, history, scripts and links stay. The old ID
+  is kept (*formerly …* on the case page): search, a client's UAT result
+  sheet and an Excel re-import still find the case by it.
 
 Documents can be kept in a feature folder (chosen on upload, or *Move to
 folder…*); the pencil on a folder's heading renames it — every document in
