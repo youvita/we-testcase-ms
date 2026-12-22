@@ -19,7 +19,9 @@ import {
 /**
  * "Excel" (export and import), "Explore the app", "Copy to project" and
  * "New test case" for the test case list header. Exploring opens on the
- * Requirements page, where its suggestions are reviewed as drafts.
+ * Requirements page, where its suggestions are reviewed as drafts; it is
+ * offered only until the project has an IA, since explored cases follow no
+ * IA item.
  *
  * Owns the dialogs so the page itself can stay a server component.
  */
@@ -28,11 +30,14 @@ export function TestCaseToolbar({
   modules,
   subModules,
   platforms,
+  hasIa,
 }: {
   projectId: string;
   modules: ModuleOption[];
   subModules: SubModuleOption[];
   platforms: Platform[];
+  /** An IA is applied: cases come from it, so "Explore the app" is hidden. */
+  hasIa: boolean;
 }) {
   const [importOpen, setImportOpen] = useState(false);
   const [clientResultsOpen, setClientResultsOpen] = useState(false);
@@ -52,8 +57,10 @@ export function TestCaseToolbar({
         />
       </span>
 
-      {/* For an app with no PRD or FRD: suggests cases from its running pages. */}
-      {platforms.includes("WEB") && (
+      {/* For an app with no PRD or FRD (so no IA): suggests cases from its
+          running pages. Explored cases carry no IA code, so once an IA is
+          applied, cases come from it instead. */}
+      {platforms.includes("WEB") && !hasIa && (
         <Button variant="outline" asChild>
           <Link href={`/projects/${projectId}/requirements?explore=1`}>
             <Compass className="mr-2 size-4" />

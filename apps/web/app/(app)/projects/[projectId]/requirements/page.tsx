@@ -130,7 +130,8 @@ export default async function RequirementsPage({
         canVerify={canVerifyRequirements(user.role)}
         environments={environments}
         signInCases={signInCases}
-        openExplore={explore === "1" && canManageTestCases(user.role)}
+        // Not once an IA is applied: explored cases would follow no IA item.
+        openExplore={explore === "1" && !ia.current && canManageTestCases(user.role)}
         openGenerate={generate === "ia" && canManageTestCases(user.role)}
         questions={questions}
         po={{

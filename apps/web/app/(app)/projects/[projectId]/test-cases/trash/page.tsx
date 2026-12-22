@@ -35,6 +35,7 @@ export default async function TrashPage({
         items={[
           { label: "Projects", href: "/projects" },
           { label: project.name, href: `/projects/${projectId}` },
+          { label: "Test Cases", href: `/projects/${projectId}/test-cases` },
           { label: "Trash" },
         ]}
       />

@@ -338,7 +338,7 @@ priority and open questions. It has its own page, **Requirements › IA**
   named after its IA module. The **Folders** column, docked full height
   beside the app's menu rail, shows the folders with their modules inside,
   then the modules in no folder, then each module's sub-modules. Folders (and
-  *All test cases*) show "passed / total", modules and sub-modules their count;
+  *All test cases*) show "N passed / total" (the passed part in green), modules and sub-modules their count;
   an IA code is shown in grey before the name, and within a folder modules
   named after IA items keep code order. The list's Module column shows the
   module's name alone — its code and sub-module are in the panel, and in the
@@ -409,7 +409,8 @@ and a row's ⋯ → **Quick view** shows the case's text, requirements and lates
 result in a side panel, stepping through the page with ← →.
 
 **No document? Explore the app.** *Explore the app* (on the test case list,
-for projects with a Web platform) suggests cases from the application
+for projects with a Web platform and no IA applied yet — explored cases carry
+no IA code, so once there is an IA, cases come from it) suggests cases from the application
 itself: the runner opens up to five pages — after signing in with an automated
 case's script, for pages behind login — and captures each page's outline and a
 screenshot; Claude suggests positive, negative, validation and boundary cases
@@ -471,6 +472,9 @@ automated; iOS and Android come later (they need emulators or devices).
    page (e.g. `/kh/login`, where Claude begins when writing scripts or
    exploring, prefilled in those dialogs) and variables (`vars.USER_EMAIL`). Secret variables are encrypted, never sent
    back to the browser, and only the runner receives them at run time.
+   Each environment's card shows only the sites it has (start page after the
+   URL) and its variables as one line — how many, secrets with no value, and
+   how many other environments have that it lacks — with *Show* to list them.
 2. **Scripts** — on a test case, under *Automation*: the body of one
    Playwright test. `page` (Web) or `request` (API), `expect`, `env` and `vars`
    are in scope. Paths join onto the base URL, so `request.get("/users")` on
