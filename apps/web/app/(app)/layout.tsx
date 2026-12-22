@@ -32,7 +32,9 @@ export default async function AppLayout({
           <UserMenu user={user} />
         </header>
 
-        <main className="mx-auto w-full max-w-[1400px] px-4 py-6 sm:px-6 sm:py-8">
+        {/* Beside a docked column the page takes the full width left, so the
+            table gets the room instead of empty margins. */}
+        <main className="mx-auto w-full max-w-[1400px] px-4 py-6 sm:px-6 sm:py-8 lg:group-has-[[data-docked-panel]]/shell:max-w-none">
           {children}
         </main>
       </div>

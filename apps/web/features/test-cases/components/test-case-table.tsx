@@ -50,6 +50,7 @@ import {
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { EmptyState } from "@/components/shared/empty-state";
 import { PaginationControls } from "@/components/shared/pagination-controls";
+import { useFillViewport } from "@/hooks/use-fill-viewport";
 import {
   PlatformBadge,
   PriorityBadge,
@@ -271,6 +272,10 @@ export function TestCaseTable({
     leading: canManage ? [48] : [],
     trailing: 52,
   });
+  // The table's height: down toward the window's bottom, leaving room for the
+  // page controls under it (~40px and the gap above them), and all of it
+  // above the Ask AI button (56px, 24px up from the bottom, with its ring).
+  const fill = useFillViewport<HTMLDivElement>({ reserve: 152 });
 
   function headerCell(column: DataColumn) {
     const { label, sort: sortKey } = HEADERS[column];
@@ -486,8 +491,14 @@ export function TestCaseTable({
         </div>
       )}
 
-      <div className="rounded-lg border bg-background">
-        <Table containerClassName={SCROLL_BOX} {...layout.tableProps}>
+      {/* Down to the bottom of the window, leaving room for the page
+          controls under it, instead of SCROLL_BOX's fixed cap. */}
+      <div ref={fill.ref} className="rounded-lg border bg-background">
+        <Table
+          containerClassName={fill.maxHeight === undefined ? SCROLL_BOX : undefined}
+          containerStyle={fill.maxHeight === undefined ? undefined : { maxHeight: fill.maxHeight }}
+          {...layout.tableProps}
+        >
           {layout.colgroup}
           <TableHeader className={cn(STICKY_HEADER, "bg-background")}>
             <TableRow className={layout.headRowClassName}>

@@ -79,19 +79,19 @@ export function AppTour({ userId, name, role }: { userId: string; name: string; 
 export function ProjectTour({ userId }: { userId: string }) {
   const steps: CoachStep[] = [
     {
-      target: "project-test-cases",
-      title: "Test cases",
-      body: "Write or import the cases, run them, and record each result with notes and screenshots.",
-    },
-    {
       target: "project-requirements",
       title: "Requirements",
-      body: "Upload the spec and let the AI draft cases from it. Open questions go to the PO, and their answers update the cases.",
+      body: "Start here: upload the spec and let the AI draft cases from it. Open questions go to the PO, and their answers update the cases. The tabs follow the order of the work, left to right.",
     },
     {
-      target: "project-failed",
-      title: "Failed & blocked",
-      body: "Everything waiting for a fix or a retest, in one list. The number shows how many.",
+      target: "project-test-cases",
+      title: "Test cases",
+      body: "Review the drafts, or write or import cases, then run them and record each result with notes and screenshots. Deleted cases wait in Trash, at the top of that page.",
+    },
+    {
+      target: "project-environments",
+      title: "Environments",
+      body: "Where the project is tested — its URLs and settings — and which one runs by default.",
     },
     {
       target: "project-automation",
@@ -99,9 +99,9 @@ export function ProjectTour({ userId }: { userId: string }) {
       body: "Run cases automatically in a browser and watch them live.",
     },
     {
-      target: "project-environments",
-      title: "Environments",
-      body: "Where the project is tested — its URLs and settings — and which one runs by default.",
+      target: "project-failed",
+      title: "Failed & blocked",
+      body: "Everything waiting for a fix or a retest, in one list. The number shows how many.",
     },
     {
       target: "project-export",

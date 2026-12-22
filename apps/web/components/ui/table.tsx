@@ -22,9 +22,11 @@ const Table = React.forwardRef<
      * table scrolls inside itself instead of stretching the page.
      */
     containerClassName?: string;
+    /** Inline style for that box, e.g. a measured max height. */
+    containerStyle?: React.CSSProperties;
   }
->(({ className, containerClassName, ...props }, ref) => (
-  <div className={cn("relative w-full overflow-auto", containerClassName)}>
+>(({ className, containerClassName, containerStyle, ...props }, ref) => (
+  <div className={cn("relative w-full overflow-auto", containerClassName)} style={containerStyle}>
     <table
       ref={ref}
       className={cn("w-full caption-bottom text-sm", className)}

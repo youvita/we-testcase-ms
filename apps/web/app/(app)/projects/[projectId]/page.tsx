@@ -11,7 +11,6 @@ import {
   FileText,
   ListChecks,
   Server,
-  Trash2,
   XCircle,
 } from "lucide-react";
 
@@ -47,7 +46,6 @@ import { getProjectDashboard } from "@/services/dashboard.service";
 import { listModules } from "@/services/module.service";
 import { getProject } from "@/services/project.service";
 import { listReportEnvironments } from "@/services/report.service";
-import { countTrash } from "@/services/test-case.service";
 import { formatDate } from "@/utils/format";
 
 export async function generateMetadata({
@@ -83,11 +81,10 @@ export default async function ProjectOverviewPage({
   const project = await getProject(projectId).catch(() => null);
   if (!project) notFound();
 
-  const [dashboard, modules, reportEnvironments, trashed] = await Promise.all([
+  const [dashboard, modules, reportEnvironments] = await Promise.all([
     getProjectDashboard(projectId),
     listModules(projectId),
     listReportEnvironments(projectId),
-    countTrash(projectId),
   ]);
 
   const { stats } = dashboard;
@@ -152,37 +149,56 @@ export default async function ProjectOverviewPage({
           )}
         </Details>
 
-        {/* The project's pages, as a tab bar under the details. Trash sits
-            apart at the far end: somewhere to look, not somewhere to work. */}
+        {/* The project's pages, as a tab bar under the details. Trash is on
+            the Test cases page, beside the list it belongs to. */}
         <nav
           aria-label="Project pages"
           className="flex items-end gap-1 overflow-x-auto border-b"
         >
-          <PageTab href={`/projects/${projectId}/test-cases`} icon={ListChecks} tour="project-test-cases">
+          {/* In the order the work goes, so a newcomer knows where to start
+              and what comes next; each says what to do there on hover. */}
+          <PageTab
+            href={`/projects/${projectId}/requirements`}
+            icon={FileText}
+            tour="project-requirements"
+            hint="Upload the PRD/FRD and let the AI draft test cases from it"
+          >
+            Requirements
+          </PageTab>
+          <PageTab
+            href={`/projects/${projectId}/test-cases`}
+            icon={ListChecks}
+            tour="project-test-cases"
+            hint="Review, write or import the cases, then run them and record results"
+          >
             Test cases
             <TabCount>{stats.total}</TabCount>
           </PageTab>
-          <PageTab href={`/projects/${projectId}/failed`} icon={BugPlay} tour="project-failed">
-            Failed &amp; blocked
-            {problemCount > 0 && <TabCount tone="problem">{problemCount}</TabCount>}
-          </PageTab>
-          <PageTab href={`/projects/${projectId}/automation`} icon={Bot} tour="project-automation">
-            Automation
-          </PageTab>
-          <PageTab href={`/projects/${projectId}/requirements`} icon={FileText} tour="project-requirements">
-            Requirements
-          </PageTab>
-          <PageTab href={`/projects/${projectId}/environments`} icon={Server} tour="project-environments">
+          <PageTab
+            href={`/projects/${projectId}/environments`}
+            icon={Server}
+            tour="project-environments"
+            hint="Set up where the project is tested: its URLs and settings"
+          >
             Environments
             <TabCount>{project.runEnvironments.length}</TabCount>
           </PageTab>
           <PageTab
-            href={`/projects/${projectId}/test-cases/trash`}
-            icon={Trash2}
-            className="ml-auto text-xs"
+            href={`/projects/${projectId}/automation`}
+            icon={Bot}
+            tour="project-automation"
+            hint="Run cases automatically in a browser against an environment"
           >
-            Trash
-            {trashed > 0 && <TabCount>{trashed}</TabCount>}
+            Automation
+          </PageTab>
+          <PageTab
+            href={`/projects/${projectId}/failed`}
+            icon={BugPlay}
+            tour="project-failed"
+            hint="Follow up what failed or is blocked, and retest once it's fixed"
+          >
+            Failed &amp; blocked
+            {problemCount > 0 && <TabCount tone="problem">{problemCount}</TabCount>}
           </PageTab>
         </nav>
       </PageHeader>
@@ -300,12 +316,15 @@ function PageTab({
   href,
   icon: Icon,
   tour,
+  hint,
   className,
   children,
 }: {
   href: string;
   icon: LucideIcon;
   tour?: string;
+  /** What to do on the page, on hover. */
+  hint?: string;
   className?: string;
   children: React.ReactNode;
 }) {
@@ -313,6 +332,7 @@ function PageTab({
     <Link
       href={href}
       data-tour={tour}
+      title={hint}
       className={cn(
         "-mb-px inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-t-md border-b-2 border-transparent px-3 py-2.5 text-sm font-medium text-muted-foreground transition-colors",
         "hover:border-foreground/30 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",

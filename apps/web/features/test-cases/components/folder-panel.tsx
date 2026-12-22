@@ -185,7 +185,7 @@ function Row({
   muted?: boolean;
   /** A folder's row: its name in bold. */
   strong?: boolean;
-  /** Shows "passed / total" instead of the count: folders and All test cases. */
+  /** Shows "N passed / total" instead of the count: folders and All test cases. */
   showPassed?: boolean;
   menu?: React.ReactNode;
   zone?: DropZone;
@@ -256,7 +256,16 @@ function Row({
             )}
             title={resultsTitle(counts)}
           >
-            {showPassed ? `${counts.PASSED} / ${counts.total} passed` : counts.total}
+            {showPassed ? (
+              <>
+                <span className={cn(counts.PASSED > 0 && "text-status-passed")}>
+                  {counts.PASSED} passed
+                </span>{" "}
+                / {counts.total}
+              </>
+            ) : (
+              counts.total
+            )}
           </span>
         </span>
       </button>

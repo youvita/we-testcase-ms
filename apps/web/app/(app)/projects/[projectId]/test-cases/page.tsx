@@ -1,10 +1,14 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
+import Link from "next/link";
 import { redirect } from "next/navigation";
+
+import { Trash2 } from "lucide-react";
 
 import { PageTour } from "@/components/coach-marks/tours";
 import { Breadcrumbs } from "@/components/layout/breadcrumbs";
 import { PageHeader } from "@/components/shared/page-header";
+import { Button } from "@/components/ui/button";
 import { ScriptJobsPanel } from "@/features/automation/components/script-jobs-panel";
 import { ExportMenu } from "@/features/reports/components/export-menu";
 import { TestCaseFilters } from "@/features/test-cases/components/test-case-filters";
@@ -20,7 +24,7 @@ import { getCaseTree } from "@/services/case-organize.service";
 import { currentIaItems } from "@/services/ia.service";
 import { listModules } from "@/services/module.service";
 import { getProject } from "@/services/project.service";
-import { listSubModules, listTestCases } from "@/services/test-case.service";
+import { countTrash, listSubModules, listTestCases } from "@/services/test-case.service";
 import { listScriptJobs } from "@/services/ai-scripts.service";
 import { listSignInCases } from "@/services/automation-script.service";
 import { listRunEnvironments } from "@/services/run-environment.service";
@@ -55,7 +59,7 @@ export default async function TestCasesPage({
   const query = testCaseQuerySchema.parse(normalized);
 
   const canManage = canManageTestCases(user.role);
-  const [project, modules, subModules, page, environments, scriptJobs, signInCases, tree, ia] = await Promise.all([
+  const [project, modules, subModules, page, environments, scriptJobs, signInCases, tree, ia, trashed] = await Promise.all([
     getProject(projectId),
     listModules(projectId),
     listSubModules(projectId),
@@ -65,6 +69,7 @@ export default async function TestCasesPage({
     canManage ? listSignInCases(projectId) : Promise.resolve([]),
     getCaseTree(projectId),
     canManage ? currentIaItems(projectId) : Promise.resolve([]),
+    countTrash(projectId),
   ]);
   const treeTotal = { total: 0, NOT_RUN: 0, PASSED: 0, FAILED: 0, BLOCKED: 0 };
   for (const mod of tree.modules) {
@@ -87,6 +92,18 @@ export default async function TestCasesPage({
         description={`${page.total} test case${page.total === 1 ? "" : "s"} in ${project.name}`}
         actions={
           <>
+            {/* Deleted cases, beside the list they came from. */}
+            <Button asChild variant="ghost" size="sm" className="text-muted-foreground">
+              <Link href={`/projects/${projectId}/test-cases/trash`}>
+                <Trash2 className="mr-1.5 size-4" />
+                Trash
+                {trashed > 0 && (
+                  <span className="ml-1.5 rounded-full bg-muted px-1.5 text-xs font-semibold tabular-nums">
+                    {trashed}
+                  </span>
+                )}
+              </Link>
+            </Button>
             {/* Those who can import get one Excel menu from the toolbar. */}
             {!canManage && (
               <span data-tour="cases-excel" className="inline-flex">
@@ -103,6 +120,7 @@ export default async function TestCasesPage({
                 modules={modules.map((m) => ({ id: m.id, name: m.name }))}
                 subModules={subModules}
                 platforms={project.platforms}
+                hasIa={ia.length > 0}
               />
             )}
           </>

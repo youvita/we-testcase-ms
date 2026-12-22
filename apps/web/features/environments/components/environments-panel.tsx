@@ -4,11 +4,11 @@ import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowRightLeft,
+  ChevronDown,
   Copy,
   Globe,
   KeyRound,
   Loader2,
-  LogIn,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -50,6 +50,7 @@ import {
   type RunEnvironmentOutput,
   type RunVariableGroup,
 } from "@wetestcase/dto";
+import { cn } from "@/lib/utils";
 import { api, errorMessage } from "@/utils/api-client";
 import type { SuggestedVariable } from "@/utils/case-variables";
 import { missingVariables } from "@/utils/environment-variables";
@@ -180,58 +181,17 @@ export function EnvironmentsPanel({
                   )}
                 </CardHeader>
                 <CardContent className="space-y-2 text-sm">
-                  <p className="flex items-center gap-2">
-                    <Globe className="size-4 text-muted-foreground" />
-                    <span className="text-muted-foreground">Web</span>
-                    <span className="truncate font-mono text-xs">{env.webBaseUrl ?? "—"}</span>
-                  </p>
-                  <p className="flex items-center gap-2">
-                    <ShieldCheck className="size-4 text-muted-foreground" />
-                    <span className="text-muted-foreground">Admin</span>
-                    <span className="truncate font-mono text-xs">{env.adminBaseUrl ?? "—"}</span>
-                  </p>
-                  <p className="flex items-center gap-2">
-                    <Server className="size-4 text-muted-foreground" />
-                    <span className="text-muted-foreground">API</span>
-                    <span className="truncate font-mono text-xs">{env.apiBaseUrl ?? "—"}</span>
-                  </p>
-                  <p className="flex items-center gap-2">
-                    <LogIn className="size-4 text-muted-foreground" />
-                    <span className="text-muted-foreground">Start</span>
-                    <span className="truncate font-mono text-xs">
-                      {env.startPath ?? "/"}
-                      {env.adminBaseUrl && ` · Admin ${env.adminStartPath ?? "/"}`}
-                    </span>
-                  </p>
-                  {env.variables.length > 0 && (
-                    <div className="flex flex-wrap gap-1 pt-1">
-                      {env.variables.map((v) => (
-                        <Badge
-                          key={v.key}
-                          variant="outline"
-                          className={
-                            v.secret && v.empty
-                              ? "gap-1 border-destructive font-mono text-destructive"
-                              : "gap-1 font-mono"
-                          }
-                          title={v.secret && v.empty ? `${v.key} has no value — edit to fill it in` : undefined}
-                        >
-                          {v.secret && <KeyRound className="size-3" />}
-                          {v.key}
-                          {v.secret && v.empty && <span className="font-sans">· no value</span>}
-                        </Badge>
-                      ))}
-                    </div>
+                  {/* Only the sites it has, each with its start page after the URL. */}
+                  {!env.webBaseUrl && !env.adminBaseUrl && !env.apiBaseUrl && (
+                    <p className="text-muted-foreground">No base URL yet</p>
                   )}
-                  {(() => {
-                    const missing = missingVariables(env.variables, environments.filter((other) => other.id !== env.id));
-                    return missing.length > 0 ? (
-                      <p className="text-xs text-status-blocked">
-                        Missing compared with other environments:{" "}
-                        <span className="font-mono">{missing.map((m) => m.key).join(", ")}</span>
-                      </p>
-                    ) : null;
-                  })()}
+                  <SiteLine icon={Globe} label="Web" url={env.webBaseUrl} start={env.startPath} />
+                  <SiteLine icon={ShieldCheck} label="Admin" url={env.adminBaseUrl} start={env.adminStartPath} />
+                  <SiteLine icon={Server} label="API" url={env.apiBaseUrl} />
+                  <VariableSummary
+                    variables={env.variables}
+                    missing={missingVariables(env.variables, environments.filter((other) => other.id !== env.id))}
+                  />
                 </CardContent>
               </Card>
             ))}
@@ -254,6 +214,114 @@ export function EnvironmentsPanel({
         description="Past runs keep its name. New runs can no longer use it."
         onConfirm={handleDelete}
       />
+    </div>
+  );
+}
+
+/** A site's base URL, with its start page in grey after it; nothing when unset. */
+function SiteLine({
+  icon: Icon,
+  label,
+  url,
+  start,
+}: {
+  icon: React.ComponentType<{ className?: string }>;
+  label: string;
+  url: string | null;
+  start?: string | null;
+}) {
+  if (!url) return null;
+  const showStart = !!start && start !== "/";
+  return (
+    <p className="flex min-w-0 items-center gap-2">
+      <Icon className="size-4 shrink-0 text-muted-foreground" />
+      <span className="w-11 shrink-0 text-muted-foreground">{label}</span>
+      <span className="min-w-0 truncate font-mono text-xs" title={start ? `${url} (starts at ${start})` : url}>
+        {showStart ? url.replace(/\/+$/, "") : url}
+        {showStart && <span className="text-muted-foreground">{start}</span>}
+      </span>
+    </p>
+  );
+}
+
+/**
+ * The variables in one line — how many, how many secrets lack a value, how
+ * many other environments have that this one lacks — opened on demand to
+ * list them, so a long list doesn't swamp the card.
+ */
+function VariableSummary({
+  variables,
+  missing,
+}: {
+  variables: RunEnvironmentDto["variables"];
+  missing: { key: string }[];
+}) {
+  const [open, setOpen] = useState(false);
+  const empty = variables.filter((v) => v.secret && v.empty).length;
+  if (variables.length === 0 && missing.length === 0) return null;
+  return (
+    <div className="space-y-2 border-t pt-2">
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+        className="flex w-full items-center gap-2 rounded-sm text-left text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <KeyRound className="size-4 shrink-0 text-muted-foreground" />
+        <span>
+          {variables.length} variable{variables.length === 1 ? "" : "s"}
+        </span>
+        {empty > 0 && <span className="text-destructive">· {empty} with no value</span>}
+        {missing.length > 0 && (
+          <span className="text-status-blocked" title="Variables other environments have and this one lacks">
+            · {missing.length} missing
+          </span>
+        )}
+        <span className="ml-auto inline-flex items-center gap-0.5 text-muted-foreground">
+          {open ? "Hide" : "Show"}
+          <ChevronDown className={cn("size-3.5 transition-transform", open && "rotate-180")} />
+        </span>
+      </button>
+      {open && (
+        <div className="space-y-2">
+          {variables.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {variables.map((v) => (
+                <Badge
+                  key={v.key}
+                  variant="outline"
+                  className={
+                    v.secret && v.empty
+                      ? "gap-1 border-destructive font-mono text-destructive"
+                      : "gap-1 font-mono"
+                  }
+                  title={v.secret && v.empty ? `${v.key} has no value — edit to fill it in` : undefined}
+                >
+                  {v.secret && <KeyRound className="size-3" />}
+                  {v.key}
+                  {v.secret && v.empty && <span className="font-sans">· no value</span>}
+                </Badge>
+              ))}
+            </div>
+          )}
+          {missing.length > 0 && (
+            <div className="space-y-1">
+              <p className="text-xs text-status-blocked">Missing compared with other environments</p>
+              <div className="flex flex-wrap gap-1">
+                {missing.map((m) => (
+                  <Badge
+                    key={m.key}
+                    variant="outline"
+                    className="border-dashed border-status-blocked/50 font-mono text-status-blocked"
+                  >
+                    {m.key}
+                  </Badge>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
