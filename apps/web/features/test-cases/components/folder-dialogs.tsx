@@ -23,7 +23,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { useQueryParams } from "@/hooks/use-query-params";
 import { api, errorMessage } from "@/utils/api-client";
+import { LIST_QUERY_COOKIE } from "../list-query";
 
 /**
  * What the folder panel is asking for. A folder only groups modules
@@ -103,6 +105,7 @@ export function FolderNameDialog({
   onClose: () => void;
 }) {
   const router = useRouter();
+  const { get, setParams } = useQueryParams({ rememberAs: LIST_QUERY_COOKIE });
   const naming =
     action && action.kind !== "merge-module" && action.kind !== "move-module"
       ? action
@@ -153,13 +156,15 @@ export function FolderNameDialog({
           to: trimmed,
         });
         toast.success(`Renamed to "${trimmed}"`);
-        // The list may be filtered by the old name.
-        const url = new URL(window.location.href);
-        if (url.searchParams.get("subModule") === naming.name) {
-          url.searchParams.set("subModule", trimmed);
-          router.replace(`${url.pathname}?${url.searchParams.toString()}`, {
-            scroll: false,
-          });
+        // The list may be filtered by the old name: follow it to the new
+        // one. Through setParams, whose path leaves out the basePath; one
+        // read off window.location has it (/cases in production), and Next
+        // would add it again, landing on a 404.
+        if (
+          get("moduleId") === naming.moduleId &&
+          get("subModule") === naming.name
+        ) {
+          setParams({ subModule: trimmed });
         }
       }
       onClose();

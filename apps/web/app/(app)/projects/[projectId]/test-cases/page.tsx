@@ -22,7 +22,7 @@ import { requireUser } from "@/lib/session";
 import { testCaseQuerySchema } from "@/lib/validations";
 import { getCaseTree } from "@/services/case-organize.service";
 import { currentIaItems } from "@/services/ia.service";
-import { listModules } from "@/services/module.service";
+import { listModules, moduleMainPlatforms } from "@/services/module.service";
 import { getProject } from "@/services/project.service";
 import { countTrash, listSubModules, listTestCases } from "@/services/test-case.service";
 import { listScriptJobs } from "@/services/ai-scripts.service";
@@ -59,7 +59,7 @@ export default async function TestCasesPage({
   const query = testCaseQuerySchema.parse(normalized);
 
   const canManage = canManageTestCases(user.role);
-  const [project, modules, subModules, page, environments, scriptJobs, signInCases, tree, ia, trashed] = await Promise.all([
+  const [project, modules, subModules, page, environments, scriptJobs, signInCases, tree, ia, trashed, modulePlatforms] = await Promise.all([
     getProject(projectId),
     listModules(projectId),
     listSubModules(projectId),
@@ -70,6 +70,7 @@ export default async function TestCasesPage({
     getCaseTree(projectId),
     canManage ? currentIaItems(projectId) : Promise.resolve([]),
     countTrash(projectId),
+    moduleMainPlatforms(projectId),
   ]);
   const treeTotal = { total: 0, NOT_RUN: 0, PASSED: 0, FAILED: 0, BLOCKED: 0 };
   for (const mod of tree.modules) {
@@ -140,6 +141,7 @@ export default async function TestCasesPage({
         modules={modules.map((m) => ({ id: m.id, name: m.name }))}
         subModules={subModules}
         platforms={project.platforms}
+        modulePlatforms={modulePlatforms}
         viewerId={user.id}
       />
 

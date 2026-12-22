@@ -8,7 +8,10 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -49,12 +52,15 @@ export function TestCaseFilters({
   modules,
   subModules,
   platforms,
+  modulePlatforms = {},
   viewerId,
 }: {
   modules: ModuleOption[];
   subModules: SubModuleOption[];
   /** The project's platforms. The filter is hidden when there is only one. */
   platforms: Platform[];
+  /** Each module's main platform, for the module list's Web / API sections. */
+  modulePlatforms?: Record<string, Platform>;
   /** The person looking, for "Created by: Me". */
   viewerId: string;
 }) {
@@ -121,11 +127,27 @@ export function TestCaseFilters({
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="ALL">All modules</SelectItem>
-            {modules.map((mod) => (
-              <SelectItem key={mod.id} value={mod.id}>
-                {mod.name}
-              </SelectItem>
-            ))}
+            {moduleSections(modules, modulePlatforms, platforms).map((section) =>
+              section.label === null ? (
+                section.modules.map((mod) => (
+                  <SelectItem key={mod.id} value={mod.id}>
+                    {mod.name}
+                  </SelectItem>
+                ))
+              ) : (
+                <SelectGroup key={section.label}>
+                  <SelectSeparator />
+                  <SelectLabel className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                    {section.label}
+                  </SelectLabel>
+                  {section.modules.map((mod) => (
+                    <SelectItem key={mod.id} value={mod.id}>
+                      {mod.name}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              ),
+            )}
           </SelectContent>
         </Select>
 
@@ -432,4 +454,35 @@ export function TestCaseFilters({
       </button>
     </div>
   );
+}
+
+/**
+ * The module list in sections by platform (Web, API, …), in the project's
+ * platform order; a module sits under the platform most of its cases are on,
+ * and one with no cases yet under "No cases yet". One plain list (label
+ * null) when every module falls on the same platform.
+ */
+function moduleSections(
+  modules: ModuleOption[],
+  modulePlatforms: Record<string, Platform>,
+  projectPlatforms: Platform[],
+): { label: string | null; modules: ModuleOption[] }[] {
+  const order = [
+    ...projectPlatforms,
+    ...(["WEB", "API", "IOS", "ANDROID"] as const).filter((p) => !projectPlatforms.includes(p)),
+  ];
+  const byPlatform = new Map<Platform | null, ModuleOption[]>();
+  for (const mod of modules) {
+    const platform = modulePlatforms[mod.id] ?? null;
+    byPlatform.set(platform, [...(byPlatform.get(platform) ?? []), mod]);
+  }
+  const used = order.filter((platform) => byPlatform.has(platform));
+  if (used.length <= 1) return [{ label: null, modules }];
+  const sections: { label: string | null; modules: ModuleOption[] }[] = used.map((platform) => ({
+    label: PLATFORM_LABELS[platform],
+    modules: byPlatform.get(platform) ?? [],
+  }));
+  const empty = byPlatform.get(null);
+  if (empty) sections.push({ label: "No cases yet", modules: empty });
+  return sections;
 }
