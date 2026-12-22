@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  ArrowRight,
   Check,
   ChevronDown,
   Braces,
@@ -526,15 +527,37 @@ export function DocumentsPanel({
       )}
 
       {iaProposalWaiting && (
-        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-sm">
-          <span className="font-medium">
-            The IA has {iaChangesWaiting} change{iaChangesWaiting === 1 ? "" : "s"} waiting for review.
+        // A call to act, not a footnote: the whole strip opens the review.
+        <button
+          type="button"
+          onClick={onOpenIa}
+          className="group flex w-full items-center gap-3 rounded-lg border border-primary/30 bg-primary/5 px-4 py-3 text-left transition-colors hover:border-primary/50 hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span className="relative flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+            <Workflow className="size-4" aria-hidden />
+            {/* Something is waiting: a soft pulse on the icon. */}
+            <span className="absolute -right-0.5 -top-0.5 flex size-2.5">
+              <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary/60" />
+              <span className="relative inline-flex size-2.5 rounded-full bg-primary" />
+            </span>
           </span>
-          <span className="text-muted-foreground">Nothing changes until it is applied.</span>
-          <Button size="sm" variant="link" className="h-auto p-0" onClick={onOpenIa}>
-            Review in the IA
-          </Button>
-        </p>
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-medium">
+              The IA has{" "}
+              <span className="rounded-full bg-primary px-1.5 py-0.5 text-xs font-semibold tabular-nums text-primary-foreground">
+                {iaChangesWaiting}
+              </span>{" "}
+              change{iaChangesWaiting === 1 ? "" : "s"} waiting for review
+            </span>
+            <span className="block text-xs text-muted-foreground">
+              Nothing changes until it is applied. Check each change, untick what to leave out, then Apply.
+            </span>
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground shadow-sm transition-colors group-hover:bg-primary/90">
+            Review changes
+            <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" aria-hidden />
+          </span>
+        </button>
       )}
 
       {outdatedSources.length > 0 && (
