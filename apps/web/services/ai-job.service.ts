@@ -274,6 +274,31 @@ export async function cancelJob(jobId: string, byName: string): Promise<AiJobDto
 }
 
 /**
+ * Cancel the waiting and running jobs that read this document — its
+ * extraction, or an IA draft it was picked for — before it is deleted.
+ * Otherwise an IA draft from it would carry on, and block the next one
+ * ("The IA is already being drafted") until it finished.
+ */
+export async function cancelJobsReadingDoc(docId: string, byName: string): Promise<number> {
+  const jobs = await prisma.aiJob.findMany({
+    where: {
+      status: { in: ["QUEUED", "RUNNING"] },
+      OR: [{ docId }, { input: { path: ["docIds"], array_contains: [docId] } }],
+    },
+    select: { id: true, status: true },
+  });
+  if (jobs.length === 0) return 0;
+  // As cancelJob does, for each, without reading them back.
+  for (const job of jobs) if (job.status === "RUNNING") runtime.cancelled.add(job.id);
+  await prisma.aiJob.updateMany({
+    where: { id: { in: jobs.map((job) => job.id) }, status: { in: ["QUEUED", "RUNNING"] } },
+    data: { status: "FAILED", error: `Cancelled by ${byName}.`, finishedAt: new Date() },
+  });
+  for (const job of jobs) runtime.aborts.get(job.id)?.abort();
+  return jobs.length;
+}
+
+/**
  * Stop jobs that have not started yet. Running ones finish — they are
  * mid-conversation with Claude and partway through the runner.
  */
@@ -344,13 +369,18 @@ export async function listJobs(
   options: { kinds?: AiJobKind[]; limit?: number } = {},
 ): Promise<AiJobDto[]> {
   await sweepInterrupted({ projectId });
-  const jobs = await prisma.aiJob.findMany({
-    where: { projectId, ...(options.kinds ? { kind: { in: options.kinds } } : {}) },
-    // By id as well, so jobs created in the same instant page in a fixed order.
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    take: options.limit ?? 10,
-    include: jobInclude,
-  });
+  const where: Prisma.AiJobWhereInput = { projectId, ...(options.kinds ? { kind: { in: options.kinds } } : {}) };
+  // By id as well, so jobs created in the same instant page in a fixed order.
+  const orderBy: Prisma.AiJobOrderByWithRelationInput[] = [{ createdAt: "desc" }, { id: "desc" }];
+  const [recent, active] = await Promise.all([
+    prisma.aiJob.findMany({ where, orderBy, take: options.limit ?? 10, include: jobInclude }),
+    // Waiting and running ones always, however many finished since: a
+    // page that cannot see one can neither show it, cancel it, nor know
+    // why a new one is refused.
+    prisma.aiJob.findMany({ where: { ...where, status: { in: ["QUEUED", "RUNNING"] } }, orderBy, include: jobInclude }),
+  ]);
+  const ids = new Set(recent.map((job) => job.id));
+  const jobs = [...recent, ...active.filter((job) => !ids.has(job.id))];
   return jobs.map(toDto);
 }
 

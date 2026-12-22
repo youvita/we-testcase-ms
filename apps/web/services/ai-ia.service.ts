@@ -205,11 +205,17 @@ export async function startIaDraft(projectId: string, user: SessionUser, input: 
     prisma.iaVersion.findFirst({ where: { projectId, status: "PROPOSED" }, select: { id: true } }),
     prisma.aiJob.findFirst({
       where: { projectId, kind: "DRAFT_IA", status: { in: ["QUEUED", "RUNNING"] } },
-      select: { id: true },
+      select: { status: true, createdAt: true, createdBy: { select: { name: true } } },
     }),
   ]);
   if (waiting) throw conflict("There is already a proposed IA waiting for review. Apply or discard it first.");
-  if (busy) throw conflict("The IA is already being drafted.");
+  if (busy) {
+    const minutes = Math.max(1, Math.round((Date.now() - busy.createdAt.getTime()) / 60_000));
+    throw conflict(
+      `The IA is already being drafted: ${busy.createdBy.name} started it ${minutes} minute${minutes === 1 ? "" : "s"} ago` +
+        `${busy.status === "QUEUED" ? " (still waiting its turn)" : ""}. Wait for it, or cancel it in the AI jobs list above the tabs.`,
+    );
+  }
 
   return enqueueJob({ projectId, kind: "DRAFT_IA", userId: user.id, input: options });
 }
