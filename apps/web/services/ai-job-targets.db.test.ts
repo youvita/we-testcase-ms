@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { createProject, resetDatabase } from "@/test/db";
 
-import { listJobHistory, listJobs } from "./ai-job.service";
+import { cancelJobsReadingDoc, listJobHistory, listJobs } from "./ai-job.service";
 
 beforeEach(resetDatabase);
 
@@ -88,5 +88,32 @@ describe("listJobHistory", () => {
     expect(searched.jobs.map((job) => job.id)).toEqual([failed.id]);
     // A page past the end shows the last one.
     expect((await listJobHistory(project.id, [...kinds], { kind: "DRAFT_IA", page: 9, pageSize: 25 })).page).toBe(1);
+  });
+});
+
+describe("cancelJobsReadingDoc", () => {
+  it("cancels the waiting IA drafts and extractions that read the document, and nothing else", async () => {
+    const { project, owner } = await createProject();
+    const doc = (title: string) =>
+      prisma.requirementDoc.create({
+        data: { projectId: project.id, createdById: owner.id, title, content: "x", charCount: 1 },
+      });
+    const [frd, other] = await Promise.all([doc("FRD"), doc("Other")]);
+    const base = { projectId: project.id, createdById: owner.id, status: "QUEUED" as const };
+    const [draft, extract, unrelated, done] = await Promise.all([
+      prisma.aiJob.create({ data: { ...base, kind: "DRAFT_IA", input: { docIds: [other.id, frd.id] } } }),
+      prisma.aiJob.create({ data: { ...base, kind: "EXTRACT_REQUIREMENTS", docId: frd.id, input: {} } }),
+      prisma.aiJob.create({ data: { ...base, kind: "DRAFT_IA", input: { docIds: [other.id] } } }),
+      prisma.aiJob.create({ data: { ...base, status: "SUCCEEDED", kind: "DRAFT_IA", input: { docIds: [frd.id] } } }),
+    ]);
+
+    expect(await cancelJobsReadingDoc(frd.id, "Ann")).toBe(2);
+
+    const status = async (id: string) =>
+      prisma.aiJob.findUniqueOrThrow({ where: { id }, select: { status: true, error: true } });
+    expect(await status(draft.id)).toEqual({ status: "FAILED", error: "Cancelled by Ann." });
+    expect(await status(extract.id)).toEqual({ status: "FAILED", error: "Cancelled by Ann." });
+    expect((await status(unrelated.id)).status).toBe("QUEUED");
+    expect((await status(done.id)).status).toBe("SUCCEEDED");
   });
 });

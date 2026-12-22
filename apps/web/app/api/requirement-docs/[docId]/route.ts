@@ -8,6 +8,7 @@ import {
   getRequirementDoc,
   setRequirementDocFolder,
 } from "@/services/requirement.service";
+import { cancelJobsReadingDoc } from "@/services/ai-job.service";
 
 type Ctx = { params: Promise<{ docId: string }> };
 
@@ -44,6 +45,8 @@ export const DELETE = route<Ctx>(
     const { docId } = await params;
     await assertRequirementDocAccess(docId, user);
     await assertUploadedDoc(docId);
+    // An IA draft or extraction still reading it stops with it.
+    await cancelJobsReadingDoc(docId, `${user.name}, who deleted the document`);
     await deleteRequirementDoc(docId);
     return ok({ deleted: true });
   },

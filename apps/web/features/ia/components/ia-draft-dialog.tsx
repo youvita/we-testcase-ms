@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { Loader2, Sparkles } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -61,6 +62,7 @@ export function IaDraftDialog({
   const [instructions, setInstructions] = useState("");
   const [removeUnmentioned, setRemoveUnmentioned] = useState(false);
   const [busy, setBusy] = useState(false);
+  const router = useRouter();
   /**
    * What the IA has not taken in: documents it was not generated from, and
    * ones with a newer version. A release's file of only its changes is read
@@ -98,6 +100,9 @@ export function IaDraftDialog({
         }),
       );
       if (started) onOpenChange(false);
+      // Refused, e.g. a draft already under way that this page missed:
+      // refetch, so it shows in the AI jobs list with its Cancel.
+      else router.refresh();
     } finally {
       setBusy(false);
     }
