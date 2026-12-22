@@ -1,7 +1,7 @@
 import { includingTrash, prisma } from "@/lib/prisma";
 import { badRequest, conflict, notFound } from "@/lib/api";
 import type { ModuleInput } from "@/lib/validations";
-import type { ModuleProgress } from "@/types";
+import type { ModuleProgress, Platform } from "@/types";
 import { buildBreakdown } from "@/utils/stats";
 
 import { assertProjectExists } from "./project.service";
@@ -12,6 +12,33 @@ export async function listModules(projectId: string) {
     orderBy: [{ position: "asc" }, { name: "asc" }],
     include: { _count: { select: { testCases: { where: { deletedAt: null } } } } },
   });
+}
+
+/**
+ * Each module's platform: the one most of its cases are on (a tie goes to
+ * the first in PLATFORMS order). Modules with no cases are left out.
+ */
+export async function moduleMainPlatforms(projectId: string): Promise<Record<string, Platform>> {
+  const groups = await prisma.testCase.groupBy({
+    by: ["moduleId", "platform"],
+    where: { projectId },
+    _count: { _all: true },
+  });
+  const order: Platform[] = ["WEB", "API", "IOS", "ANDROID"];
+  const best = new Map<string, { platform: Platform; count: number }>();
+  for (const group of groups) {
+    const platform = group.platform as Platform;
+    const count = group._count._all;
+    const current = best.get(group.moduleId);
+    if (
+      !current ||
+      count > current.count ||
+      (count === current.count && order.indexOf(platform) < order.indexOf(current.platform))
+    ) {
+      best.set(group.moduleId, { platform, count });
+    }
+  }
+  return Object.fromEntries([...best].map(([id, { platform }]) => [id, platform]));
 }
 
 /**
