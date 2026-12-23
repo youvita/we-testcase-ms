@@ -116,6 +116,11 @@ export async function downloadFile(url: string): Promise<void> {
   const match = /filename="?([^";]+)"?/.exec(disposition);
   const filename = match?.[1] ?? "download";
 
+  saveBlob(blob, filename);
+}
+
+/** Hand the browser a file to save. */
+export function saveBlob(blob: Blob, filename: string): void {
   const objectUrl = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = objectUrl;

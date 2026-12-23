@@ -475,6 +475,12 @@ automated; iOS and Android come later (they need emulators or devices).
    Each environment's card shows only the sites it has (start page after the
    URL) and its variables as one line — how many, secrets with no value, and
    how many other environments have that it lacks — with *Show* to list them.
+   *Export* saves all of a project's environments as one JSON file and *Import*
+   adds them to any project, e.g. one created again. The file holds plain
+   variable values as text. Secret values are included only encrypted, with a
+   password chosen on export and asked for on import; without it they come back
+   blank, to fill in.
+   An environment whose name the project already has is skipped.
 2. **Scripts** — on a test case, under *Automation*: the body of one
    Playwright test. `page` (Web) or `request` (API), `expect`, `env` and `vars`
    are in scope. Paths join onto the base URL, so `request.get("/users")` on

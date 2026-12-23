@@ -1,8 +1,13 @@
 import { prisma, type Tx } from "@/lib/prisma";
 import { badRequest, conflict, notFound } from "@/lib/api";
+import { openWithPassword, sealWithPassword } from "@/lib/password-box";
 import { open, seal } from "@/lib/secret-box";
+import { environmentsFile } from "@/utils/environment-file";
 import type {
   RunEnvironmentDto,
+  RunEnvironmentFile,
+  RunEnvironmentImportOutput,
+  RunEnvironmentImportResult,
   RunEnvironmentInput,
   RunVariableDto,
   RunVariableGroup,
@@ -209,6 +214,104 @@ export async function createRunEnvironment(projectId: string, input: ParsedInput
       data: { defaultEnvironmentId: row.id, environment: null },
     });
     return toDto(row, claimed.count > 0 ? row.id : await defaultIdOf(projectId));
+  });
+}
+
+/** Secret values by environment name, then variable name: what `secrets` in the file holds. */
+type FileSecrets = Record<string, Record<string, string>>;
+
+/**
+ * The project's environments as a file that can restore them, secrets
+ * included. Secret values leave the server only here, and only encrypted
+ * with the password given.
+ */
+export async function exportRunEnvironments(projectId: string, password: string): Promise<RunEnvironmentFile> {
+  await assertProjectExists(projectId);
+  const [environments, defaultId] = await Promise.all([
+    prisma.runEnvironment.findMany({ where: { projectId }, orderBy: { name: "asc" } }),
+    defaultIdOf(projectId),
+  ]);
+  if (!environments.length) throw badRequest("This project has no environments to export");
+  const secrets: FileSecrets = Object.fromEntries(
+    environments.map((env) => [
+      env.name,
+      Object.fromEntries(
+        readVariables(env.variablesSealed)
+          .filter((v) => v.secret && v.value !== "")
+          .map((v) => [v.key, v.value]),
+      ),
+    ]),
+  );
+  return {
+    ...environmentsFile(environments.map((env) => toDto(env, defaultId))),
+    secrets: await sealWithPassword(JSON.stringify(secrets), password),
+  };
+}
+
+async function readFileSecrets(sealed: string, password: string): Promise<Map<string, Map<string, string>>> {
+  const json = await openWithPassword(sealed, password);
+  if (json === null) throw badRequest("Wrong password, or the file was changed");
+  return new Map(
+    Object.entries(JSON.parse(json) as FileSecrets).map(([name, values]) => [name, new Map(Object.entries(values))]),
+  );
+}
+
+/**
+ * Add the environments of an exported file. One whose name the project
+ * already has is skipped, never overwritten. A secret's value comes from the
+ * file's encrypted part when its password is given; without one it is kept
+ * blank, as in a copied project: its card asks for it. The file's default is
+ * taken only when the project has none.
+ */
+export async function importRunEnvironments(
+  projectId: string,
+  file: RunEnvironmentImportOutput,
+): Promise<RunEnvironmentImportResult> {
+  await assertProjectExists(projectId);
+  const secrets = file.secrets && file.password ? await readFileSecrets(file.secrets, file.password) : null;
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.runEnvironment.findMany({ where: { projectId }, select: { name: true } });
+    const taken = new Set(existing.map((env) => env.name));
+    const result: RunEnvironmentImportResult = { added: [], skipped: [], blankSecrets: [] };
+    const ids = new Map<string, string>();
+
+    for (const env of file.environments) {
+      if (taken.has(env.name)) {
+        result.skipped.push(env.name);
+        continue;
+      }
+      const variables: StoredVariable[] = env.variables.map((v) => ({
+        ...v,
+        value: v.value ?? secrets?.get(env.name)?.get(v.key) ?? "",
+      }));
+      const row = await tx.runEnvironment.create({
+        data: {
+          projectId,
+          name: env.name,
+          webBaseUrl: env.webBaseUrl ?? null,
+          apiBaseUrl: env.apiBaseUrl ?? null,
+          adminBaseUrl: env.adminBaseUrl ?? null,
+          startPath: env.startPath ?? null,
+          adminStartPath: env.adminStartPath ?? null,
+          variablesSealed: variables.length ? seal(JSON.stringify(variables)) : null,
+        },
+        select: { id: true },
+      });
+      ids.set(env.name, row.id);
+      result.added.push(env.name);
+      for (const v of variables) {
+        if (v.secret && v.value === "") result.blankSecrets.push({ environment: env.name, key: v.key });
+      }
+    }
+
+    const defaultId = ids.get(file.defaultEnvironmentName ?? "") ?? [...ids.values()][0];
+    if (defaultId) {
+      await tx.project.updateMany({
+        where: { id: projectId, defaultEnvironmentId: null },
+        data: { defaultEnvironmentId: defaultId, environment: null },
+      });
+    }
+    return result;
   });
 }
 

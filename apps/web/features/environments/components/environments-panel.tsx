@@ -6,6 +6,7 @@ import {
   ArrowRightLeft,
   ChevronDown,
   Copy,
+  Download,
   Globe,
   KeyRound,
   Loader2,
@@ -47,12 +48,17 @@ import {
   runEnvironmentSchema,
   type Platform,
   type RunEnvironmentDto,
+  type RunEnvironmentFile,
+  type RunEnvironmentFileOutput,
+  type RunEnvironmentImportResult,
   type RunEnvironmentOutput,
   type RunVariableGroup,
 } from "@wetestcase/dto";
 import { cn } from "@/lib/utils";
-import { api, errorMessage } from "@/utils/api-client";
+import { SecretsPasswordDialog } from "./secrets-password-dialog";
+import { api, errorMessage, saveBlob } from "@/utils/api-client";
 import type { SuggestedVariable } from "@/utils/case-variables";
+import { environmentsFile, environmentsFileName, readEnvironmentsFile } from "@/utils/environment-file";
 import { missingVariables } from "@/utils/environment-variables";
 import { readPostmanEnvironment, skippedSummary } from "@/utils/postman-environment";
 
@@ -65,11 +71,13 @@ import { readPostmanEnvironment, skippedSummary } from "@/utils/postman-environm
  */
 export function EnvironmentsPanel({
   projectId,
+  projectName,
   environments,
   canManage,
   platforms,
 }: {
   projectId: string;
+  projectName: string;
   environments: RunEnvironmentDto[];
   canManage: boolean;
   platforms?: Platform[];
@@ -77,6 +85,72 @@ export function EnvironmentsPanel({
   const router = useRouter();
   const [editing, setEditing] = useState<RunEnvironmentDto | "new" | null>(null);
   const [deleting, setDeleting] = useState<RunEnvironmentDto | null>(null);
+
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [importing, setImporting] = useState(false);
+
+  /** The file being exported or imported whose secrets need a password. */
+  const [passwordFor, setPasswordFor] = useState<"export" | RunEnvironmentFileOutput | null>(null);
+  const secretCount = environments.reduce((n, env) => n + env.variables.filter((v) => v.secret && !v.empty).length, 0);
+
+  /** Every environment as one file; with a password, the server adds the secret values encrypted. */
+  async function exportAll(password?: string) {
+    const file = password
+      ? await api.post<RunEnvironmentFile>(`/api/projects/${projectId}/run-environments/export`, { password })
+      : environmentsFile(environments);
+    saveBlob(new Blob([JSON.stringify(file, null, 2)], { type: "application/json" }), environmentsFileName(projectName));
+    const count = `Exported ${file.environments.length} environment${file.environments.length === 1 ? "" : "s"}`;
+    if (!password && secretCount > 0) {
+      toast.warning(count, {
+        description: "Secret values are not in the file: they must be typed in again after an import.",
+        duration: 12_000,
+      });
+    } else {
+      toast.success(count, {
+        description: password
+          ? "Keep the password: the secrets cannot be read without it. Other values are plain text."
+          : "The file holds the variable values as plain text. Keep it private.",
+      });
+    }
+  }
+
+  async function chooseFile(chosen: File) {
+    try {
+      const file = readEnvironmentsFile(await chosen.text());
+      if (file.secrets) {
+        setPasswordFor(file);
+        return;
+      }
+      setImporting(true);
+      await importFile(file);
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  async function importFile(file: RunEnvironmentFileOutput, password?: string) {
+    const result = await api.post<RunEnvironmentImportResult>(
+      `/api/projects/${projectId}/run-environments/import`,
+      { ...file, password },
+    );
+    const skipped = result.skipped.length ? `Skipped ${result.skipped.join(", ")}: already in this project.` : "";
+    const blank = result.blankSecrets.length
+      ? `Fill in the secrets: ${result.blankSecrets.map((s) => `${s.key} (${s.environment})`).join(", ")}.`
+      : "";
+    const description = [skipped, blank].filter(Boolean).join(" ") || undefined;
+    if (result.added.length === 0) toast.warning("Nothing imported", { description });
+    else toast.success(`Imported ${result.added.join(", ")}`, { description, duration: description ? 12_000 : undefined });
+    router.refresh();
+  }
+
+  const importButton = (
+    <Button variant="outline" disabled={importing} onClick={() => fileInput.current?.click()}>
+      {importing ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Upload className="mr-2 size-4" />}
+      Import
+    </Button>
+  );
 
   async function makeDefault(env: RunEnvironmentDto) {
     try {
@@ -116,6 +190,18 @@ export function EnvironmentsPanel({
 
   return (
     <div className="space-y-4">
+      <input
+        ref={fileInput}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        aria-label="Environments file"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (file) void chooseFile(file);
+        }}
+      />
       {environments.length === 0 ? (
         <EmptyState
           icon={Server}
@@ -123,17 +209,25 @@ export function EnvironmentsPanel({
           description="Add the environment your scripts run against — for example SIT with its web and API base URLs and a test account."
           action={
             canManage ? (
-              <Button onClick={() => setEditing("new")} data-tour="env-add">
-                <Plus className="mr-2 size-4" />
-                Add environment
-              </Button>
+              <div className="flex flex-wrap justify-center gap-2">
+                {importButton}
+                <Button onClick={() => setEditing("new")} data-tour="env-add">
+                  <Plus className="mr-2 size-4" />
+                  Add environment
+                </Button>
+              </div>
             ) : undefined
           }
         />
       ) : (
         <>
           {canManage && (
-            <div className="flex justify-end">
+            <div className="flex flex-wrap justify-end gap-2">
+              {importButton}
+              <Button variant="outline" onClick={() => (secretCount > 0 ? setPasswordFor("export") : void exportAll())}>
+                <Download className="mr-2 size-4" />
+                Export
+              </Button>
               <Button onClick={() => setEditing("new")} data-tour="env-add">
                 <Plus className="mr-2 size-4" />
                 Add environment
@@ -206,6 +300,16 @@ export function EnvironmentsPanel({
         platforms={platforms}
         otherEnvironments={environments}
       />
+
+      {passwordFor && (
+        <SecretsPasswordDialog
+          mode={passwordFor === "export" ? "export" : "import"}
+          onClose={() => setPasswordFor(null)}
+          onSubmit={(password) =>
+            passwordFor === "export" ? exportAll(password) : importFile(passwordFor, password)
+          }
+        />
+      )}
 
       <ConfirmDialog
         open={deleting !== null}

@@ -388,6 +388,15 @@ export type RunEnvironmentDto = {
   isDefault: boolean;
 };
 
+/** What importing an environments file did. */
+export type RunEnvironmentImportResult = {
+  added: string[];
+  /** Left as they are: the project already has an environment of that name. */
+  skipped: string[];
+  /** Secrets the file had no value for, to fill in by hand. */
+  blankSecrets: { environment: string; key: string }[];
+};
+
 export type TestRunDto = {
   id: string;
   /** Null once the environment is deleted. */

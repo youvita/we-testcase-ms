@@ -50,6 +50,7 @@ export default async function EnvironmentsPage({
 
       <EnvironmentsPanel
         projectId={projectId}
+        projectName={project.name}
         environments={environments}
         canManage={canManageTestCases(user.role)}
         platforms={project.platforms}
