@@ -1,6 +1,7 @@
 import {
   FolderKanban,
   LayoutDashboard,
+  QrCode,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -25,6 +26,7 @@ export const NAV_ITEMS: NavItem[] = [
     icon: FolderKanban,
     matchNested: true,
   },
+  { href: "/qr-checker", label: "QR check", icon: QrCode },
   {
     href: "/admin/users",
     label: "Users",

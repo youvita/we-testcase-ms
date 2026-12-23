@@ -176,6 +176,7 @@ in one place.
 | Download Excel/PDF reports  |   ✓   |  ✓  |     ✓     |
 | Create/edit projects & modules |  ✓  |  ✓  |     —     |
 | Import Excel, edit test cases |  ✓  |  ✓  |     —     |
+| Check a KHQR image          |   ✓   |  ✓  |     ✓     |
 | Record execution results    |   ✓   |  ✓  |     —     |
 | Delete a project            |   ✓   |  —  |     —     |
 | Manage users and roles      |   ✓   |  —  |     —     |
@@ -583,6 +584,25 @@ Inside the runner container `localhost` is the container: a script aimed at
 something on the same machine must use `host.docker.internal`. The image is
 large (~3.6 GB, mostly browsers); its tag must match `@playwright/test` in
 `apps/runner/package.json`.
+
+---
+
+## KHQR checker
+
+**QR check** in the menu (`/qr-checker`) tells whether a QR image is a valid
+KHQR, and if not, why. Drop, choose or paste a PNG, JPG or WebP (max 10 MB). It
+is read in the browser and never uploaded, stored or logged: a payload is
+payment data. The decoder (`zxing-wasm`) and the Khmer font are served by the
+app, not a CDN.
+
+- Checks run on the QR's **raw bytes** (`utils/khqr.ts`, a pure function), since
+  a hidden UTF-8 BOM before the payload looks the same as text but makes banking
+  apps refuse the QR. They cover the BOM, `000201`, UTF-8, TLV structure
+  (lengths count characters, not bytes), required tags, CRC, currency, amount
+  and expiry.
+- A QR that cannot be read is tried again at 2×, 3× and 4× (`utils/qr-decode.ts`).
+- It checks the format only, not that the account exists or a bank will accept
+  the payment.
 
 ---
 
