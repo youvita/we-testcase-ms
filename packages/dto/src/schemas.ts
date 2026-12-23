@@ -768,6 +768,47 @@ export const runEnvironmentSchema = z
 export type RunEnvironmentInput = z.input<typeof runEnvironmentSchema>;
 export type RunEnvironmentOutput = z.output<typeof runEnvironmentSchema>;
 
+/** What an environments backup file says it is, so another JSON file is refused. */
+export const RUN_ENVIRONMENT_FILE_TYPE = "wetestcase-environments";
+
+/**
+ * A project's environments as a file, to add to a project later. A secret's
+ * value is null in it; one typed into the file is taken. `secrets` holds the
+ * values, encrypted with a password chosen on export (lib/password-box.ts).
+ */
+export const runEnvironmentFileSchema = z.object({
+  type: z.literal(RUN_ENVIRONMENT_FILE_TYPE, {
+    errorMap: () => ({ message: "This is not an environments file exported from WeTestCase" }),
+  }),
+  version: z.literal(1, {
+    errorMap: () => ({ message: "This environments file has a version this app cannot read" }),
+  }),
+  environments: z
+    .array(runEnvironmentSchema)
+    .min(1, "There are no environments in this file")
+    .max(100, "Import at most 100 environments at a time")
+    .refine(
+      (list) => new Set(list.map((env) => env.name)).size === list.length,
+      "Each environment needs its own name",
+    ),
+  defaultEnvironmentName: z.string().nullish(),
+  secrets: z.string().max(2_000_000).nullish(),
+});
+
+/** The password an export's secret values are encrypted with. */
+export const runEnvironmentExportSchema = z.object({
+  password: z.string().min(8, "Use at least 8 characters").max(200),
+});
+
+/** A file to import, with its password; without one its secrets come in blank. */
+export const runEnvironmentImportSchema = runEnvironmentFileSchema.extend({
+  password: z.string().max(200).nullish(),
+});
+
+export type RunEnvironmentImportOutput = z.output<typeof runEnvironmentImportSchema>;
+export type RunEnvironmentFile = z.input<typeof runEnvironmentFileSchema>;
+export type RunEnvironmentFileOutput = z.output<typeof runEnvironmentFileSchema>;
+
 /**
  * A new project, with any run environments added in its form. They are
  * created with it, in one go; `defaultEnvironmentName` picks one of them as
