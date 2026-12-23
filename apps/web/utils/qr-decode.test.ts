@@ -3,12 +3,13 @@ import { createRequire } from "node:module";
 
 import QRCode from "qrcode";
 import { beforeAll, describe, expect, it } from "vitest";
-import { prepareZXingModule } from "zxing-wasm/reader";
+import { prepareZXingModule, readBarcodes } from "zxing-wasm/reader";
 
 import { BOM, NOW, VALID, utf8 } from "@/test/khqr";
 
 import { validateKhqr } from "./khqr";
 import { findQr, type PixelSource } from "./qr-decode";
+import { drawQr } from "./qr-image";
 
 beforeAll(async () => {
   const wasm = readFileSync(createRequire(import.meta.url).resolve("zxing-wasm/reader/zxing_reader.wasm"));
@@ -79,6 +80,15 @@ describe("a QR picture, decoded and checked", () => {
       const blank = picture(2400, 300, []);
       const outcome = await findQr({ ...source, region: (...at) => (at[4] === 1 ? blank : source).region(...at) });
       expect(outcome).toMatchObject({ kind: "found", qr: { bytes, scale: 2 } });
+    }
+  });
+
+  it("is drawn again with the same bytes, a BOM included", async () => {
+    for (const [content, ecLevel] of [[bytes, "M"], [withBom, "H"]] as const) {
+      const url = await drawQr({ bytes: content, ecLevel });
+      const [read] = await readBarcodes(new Uint8Array(Buffer.from(url.split(",")[1]!, "base64")));
+      expect(new Uint8Array(read!.bytes)).toEqual(content);
+      expect(JSON.parse(read!.extra)).toMatchObject({ ECLevel: ecLevel });
     }
   });
 

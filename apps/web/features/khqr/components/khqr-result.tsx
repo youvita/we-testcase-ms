@@ -3,25 +3,25 @@
 import "@fontsource/noto-sans-khmer/khmer-400.css";
 import "@fontsource/noto-sans-khmer/khmer-600.css";
 
-import { ChevronRight, CircleCheck, CircleX, Copy, RotateCcw, TriangleAlert } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ChevronRight, Copy, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
-import { TAG_NAMES, type Check, type CheckStatus, type TlvNode, type ValidationResult } from "@/utils/khqr";
+import { TAG_NAMES, type Check, type TlvNode, type ValidationResult } from "@/utils/khqr";
 import { detailRows, FORMAT_ONLY_NOTE, khqrReport, STATUS_LABELS } from "@/utils/khqr-report";
 import type { DecodedQr } from "@/utils/qr-decode";
+import { drawQr } from "@/utils/qr-image";
+
+import { ChecksTable } from "./checks-table";
+import { LOOK } from "./status-look";
 
 /** The app's fonts, then one served by the app for Khmer, which not every device has. */
 const KHMER_SANS = { fontFamily: 'ui-sans-serif, system-ui, "Noto Sans Khmer", sans-serif' };
 const KHMER_MONO = { fontFamily: 'ui-monospace, Menlo, Consolas, "Noto Sans Khmer", monospace' };
 
-const LOOK: Record<CheckStatus, { icon: typeof CircleCheck; text: string; box: string }> = {
-  PASS: { icon: CircleCheck, text: "text-status-passed", box: "border-status-passed/40 bg-status-passed/10" },
-  WARNING: { icon: TriangleAlert, text: "text-status-blocked", box: "border-status-blocked/40 bg-status-blocked/10" },
-  FAIL: { icon: CircleX, text: "text-status-failed", box: "border-status-failed/40 bg-status-failed/10" },
-};
 const OVERALL = { VALID: "PASS", VALID_WITH_WARNINGS: "WARNING", INVALID: "FAIL" } as const;
 
 export function KhqrResult({
@@ -90,7 +90,8 @@ export function KhqrResult({
         </Button>
       </div>
 
-      <div className="grid items-start gap-4 md:grid-cols-2">
+      <div className="grid gap-4 md:grid-cols-2">
+        <ScanCard qr={qr} invalid={result.status === "INVALID"} />
         <Card>
           <CardHeader className="pb-3">
             <CardTitle className="text-base">Payment details</CardTitle>
@@ -106,32 +107,9 @@ export function KhqrResult({
             </dl>
           </CardContent>
         </Card>
-
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base">Checks</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <ul className="space-y-3 text-sm">
-              {checks.map((check) => {
-                const look = LOOK[check.status];
-                return (
-                  <li key={check.id} className="flex gap-2">
-                    <look.icon className={cn("mt-0.5 size-4 shrink-0", look.text)} aria-hidden />
-                    <div className="min-w-0 flex-1">
-                      <p className="flex justify-between gap-2 font-medium">
-                        {check.title}
-                        <span className={cn("text-xs font-semibold", look.text)}>{check.status}</span>
-                      </p>
-                      <p className="break-words text-muted-foreground">{check.reason}</p>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          </CardContent>
-        </Card>
       </div>
+
+      <ChecksTable checks={checks} />
 
       <details className="group rounded-lg border bg-card">
         <summary className="flex cursor-pointer list-none items-center gap-2 p-4 text-sm font-medium [&::-webkit-details-marker]:hidden">
@@ -179,6 +157,47 @@ export function KhqrResult({
 
       <p className="text-xs text-muted-foreground">{FORMAT_ONLY_NOTE}</p>
     </div>
+  );
+}
+
+/** The QR on screen, to scan with a real banking app. */
+function ScanCard({ qr, invalid }: { qr: DecodedQr; invalid: boolean }) {
+  const [src, setSrc] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    setSrc(null);
+    setFailed(false);
+    drawQr(qr)
+      .then((url) => live && setSrc(url))
+      .catch(() => live && setFailed(true));
+    return () => {
+      live = false;
+    };
+  }, [qr]);
+
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <CardTitle className="text-base">Scan with a bank app</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3 text-center">
+        <div className="mx-auto aspect-square w-full max-w-72 overflow-hidden rounded-md border bg-white">
+          {src ? (
+            // eslint-disable-next-line @next/next/no-img-element -- a generated data URL
+            <img src={src} alt="The uploaded QR, to scan" className="size-full" />
+          ) : (
+            <p className="flex h-full items-center justify-center text-xs text-neutral-500">
+              {failed ? "Could not draw this QR" : "Drawing…"}
+            </p>
+          )}
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Drawn again from the uploaded QR, with exactly the same content
+          {invalid && ", so its problems are still in it"}. Confirming the payment in a real app sends real money.
+        </p>
+      </CardContent>
+    </Card>
   );
 }
 

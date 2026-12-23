@@ -601,6 +601,8 @@ app, not a CDN.
   (lengths count characters, not bytes), required tags, CRC, currency, amount
   and expiry.
 - A QR that cannot be read is tried again at 2×, 3× and 4× (`utils/qr-decode.ts`).
+- The result shows the QR drawn again from the same bytes, a BOM included, to
+  scan with a real banking app.
 - It checks the format only, not that the account exists or a bank will accept
   the payment.
 
