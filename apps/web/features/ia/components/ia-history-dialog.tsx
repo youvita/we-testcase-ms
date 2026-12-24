@@ -11,6 +11,7 @@ import { api, downloadFile, errorMessage } from "@/utils/api-client";
 import { formatDateTime } from "@/utils/format";
 
 import { ChangeList } from "./ia-changes";
+import { IaSources } from "./ia-sources";
 
 const ORIGIN_LABELS: Record<IaVersionSummaryDto["origin"], string> = {
   AI: "Drafted by AI",
@@ -85,11 +86,7 @@ export function IaHistoryDialog({
                 Download as Excel
               </Button>
             </div>
-            {opened.sources.length > 0 && (
-              <p className="text-sm text-muted-foreground">
-                From {opened.sources.map((source) => `${source.title} v${source.version}${source.undone ? " (undone since)" : ""}`).join(", ")}
-              </p>
-            )}
+            <IaSources sources={opened.sources} />
             <ChangeList items={opened.items} changes={opened.changes} />
           </div>
         ) : versions === null ? (
@@ -109,7 +106,7 @@ export function IaHistoryDialog({
                     {ORIGIN_LABELS[version.origin]} · applied by {version.appliedBy?.name ?? "someone"}{" "}
                     {formatDateTime(version.appliedAt)} · {version.itemCount} items
                     {version.sources.length > 0 &&
-                      ` · from ${version.sources.map((source) => `${source.title} v${source.version}${source.undone ? " (undone since)" : ""}`).join(", ")}`}
+                      ` · from ${version.sources.length} document${version.sources.length === 1 ? "" : "s"}`}
                   </p>
                 </div>
                 <span className="text-xs text-muted-foreground">

@@ -67,7 +67,8 @@ import { StoryboardDialog } from "@/features/requirements/components/storyboard-
 import { TestCaseQuickView, type QuickViewItem } from "@/features/test-cases/components/test-case-quick-view";
 
 import { IaCell } from "./ia-cell";
-import { FieldDiff, IaChangeBadge } from "./ia-changes";
+import { FieldDiff, IaChangeBadge, IaChangeCount } from "./ia-changes";
+import { IaSources } from "./ia-sources";
 import { IaGoBackButton, IaOutdatedText } from "./ia-outdated";
 import { IaHistoryDialog } from "./ia-history-dialog";
 import { IaItemDialog } from "./ia-item-dialog";
@@ -480,22 +481,37 @@ export function IaPanel({
         <Card className="border-primary/40 bg-primary/5">
           <CardContent className="space-y-3 p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0 space-y-1">
-                <p className="font-medium">
-                  {proposal.origin === "MANUAL" && proposal.summary
-                    ? `${proposal.summary}, proposed`
-                    : `Proposed IA, ${ORIGIN_LABELS[proposal.origin]}`} by {proposal.createdBy.name}{" "}
-                  {formatRelative(proposal.createdAt)}
-                </p>
-                <p className="text-sm text-muted-foreground">
-                  {changeCount === 0
-                    ? "No changes yet: edit, add or remove items below."
-                    : `${counts!.added} new, ${counts!.changed} changed, ${counts!.removed} removed. Untick a change to leave it out.`}
-                  {proposal.sources.some((source) => source.undone) &&
-                    " A document version it was drafted from was undone: discard it unless it still applies."}
-                  {proposal.sources.length > 0 &&
-                    ` From ${proposal.sources.map((source) => `${source.title} v${source.version}`).join(", ")}.`}
-                </p>
+              <div className="min-w-0 flex-1 basis-80 space-y-2">
+                <div>
+                  <p className="font-medium">
+                    {proposal.origin === "MANUAL" && proposal.summary
+                      ? proposal.summary
+                      : changeCount === 0
+                        ? "Editing the IA"
+                        : `Review ${changeCount} change${changeCount === 1 ? "" : "s"} to the IA`}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {proposal.createdBy.name} · {ORIGIN_LABELS[proposal.origin]} · {formatRelative(proposal.createdAt)}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
+                  {changeCount === 0 ? (
+                    "No changes yet: edit, add or remove items below."
+                  ) : (
+                    <>
+                      <IaChangeCount kind="ADDED" count={counts!.added} />
+                      <IaChangeCount kind="CHANGED" count={counts!.changed} />
+                      <IaChangeCount kind="REMOVED" count={counts!.removed} />
+                      <span className="ml-1">Untick a change below to leave it out.</span>
+                    </>
+                  )}
+                </div>
+                {proposal.sources.some((source) => source.undone) && (
+                  <p className="text-sm text-status-blocked">
+                    A document version it was drafted from was undone: discard it unless it still applies.
+                  </p>
+                )}
+                <IaSources sources={proposal.sources} />
                 {toFlag.length > 0 && (
                   <FlaggedCases
                     onOpen={(id) => openQuick(toFlag.map((entry) => entry.testCase), id, "to be flagged")}
