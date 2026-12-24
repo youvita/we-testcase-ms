@@ -273,6 +273,18 @@ describe("development requests that all have an FR-01", () => {
     expect(prompts.at(-1)).toContain("- Write in English.");
   });
 
+  it("refuses another request as a new version of this one", async () => {
+    const { user, docId } = await setup();
+    const other = DR.replace("DR-261222-001", "DR-261224-003");
+    await expect(addRequirementDocVersion(docId, user.id, { fileName: null, content: other })).rejects.toThrow(
+      /This file is DR-261224-003, but this document holds DR-261222-001/,
+    );
+    const doc = await prisma.requirementDoc.findUniqueOrThrow({ where: { id: docId } });
+    expect([doc.version, doc.content]).toEqual([1, DR]);
+    // A corrected file of the same request goes in.
+    await addRequirementDocVersion(docId, user.id, { fileName: null, content: DR.replace("926.35", "926.36") });
+  });
+
   it("refuses the same request twice, however it was exported", async () => {
     const { project, user, docId } = await setup();
     expect(docId).toBeTruthy();

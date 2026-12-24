@@ -128,6 +128,9 @@ function englishLine(line: string): string {
   // "- [필수] FR-01 …"
   const tagged = /^(\s*[-*]\s+)(\[[^\]]+\])(.*)$/.exec(line);
   if (tagged && TAGS[tagged[2]!]) return `${tagged[1]}${TAGS[tagged[2]!]}${tagged[3]}`;
+  // "  - 화면: new-loan-application-5"
+  const screen = /^(\s*[-*]\s+)화면(\s*:.*)$/.exec(line);
+  if (screen) return `${screen[1]}Screen${screen[2]}`;
   // "- `screens/WB/…/to-be.html` — 이렇게 바꿔 주세요 — 수정한 화면"
   const file = /^(\s*[-*]\s+`[^`]+` — )(.+?)\s*$/.exec(line);
   if (file && labels.has(file[2]!)) return `${file[1]}${labels.get(file[2]!)}`;

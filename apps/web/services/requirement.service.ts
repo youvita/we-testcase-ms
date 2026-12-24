@@ -387,6 +387,15 @@ export async function addRequirementDocVersion(
   if (doc.content === content) {
     throw badRequest("This text is the same as the current version");
   }
+  // Another request as a version of this one would replace its text and
+  // compare its requirements with a change they have nothing to do with.
+  const held = readDevRequest(doc.content);
+  const given = readDevRequest(content);
+  if (held && given && held.id !== given.id) {
+    throw conflict(
+      `This file is ${given.id}, but this document holds ${held.id}. Add it as a new document instead.`,
+    );
+  }
 
   const [, updated] = await prisma.$transaction([
     prisma.requirementDocVersion.create({

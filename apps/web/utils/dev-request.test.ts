@@ -57,6 +57,7 @@ describe("development requests from WE-ADP Builder", () => {
 ## 5. 완료 조건
 
 - [필수] FR-01 지점 요구사항을 저장한다
+  - 화면: new-loan-application-5
 - \`screens/WB/a/to-be.html\` — 이렇게 바꿔 주세요 — 수정한 화면
 해당 항목이 없습니다.
 ### 지점 완료 조건`;
@@ -69,6 +70,7 @@ describe("development requests from WE-ADP Builder", () => {
 ## 5. Completion conditions
 
 - [Required] FR-01 지점 요구사항을 저장한다
+  - Screen: new-loan-application-5
 - \`screens/WB/a/to-be.html\` — Please change to this — updated screen
 None.
 ### 지점 완료 조건`);

@@ -101,6 +101,24 @@ describe("the IA storyboard", () => {
     ]);
   });
 
+  it("puts an item without a path on the screen its Next Screen names", () => {
+    const board = buildStoryboard(
+      ia([
+        row("Feature", "1.1", "1", "New Loan Application", "", "Stays on New Loan Application"),
+        row("Sub-feature", "1.1.1", "1.1", "Branch dropdown", "", "Stays on New Loan Application"),
+        row("Feature", "1.2", "1", "Schedule preview", "", "Stays on schedule preview"),
+        row("Feature", "1.3", "1", "Saved schedule", "", ""),
+        row("Feature", "1.4", "1", "Report", "", "Stays on the same screen"),
+      ]),
+    );
+    expect(board.screens.map((s) => [s.name, s.itemIds])).toEqual([
+      ["New Loan Application", ["1.1", "1.1.1"]],
+      ["Schedule preview", ["1.2"]],
+    ]);
+    expect(board.edges).toEqual([]);
+    expect(board.unplaced).toEqual(["1.3", "1.4"]);
+  });
+
   it("lays screens out left to right, a round trip not pushing them on", () => {
     const board = buildStoryboard(PAYMENTS);
     const { placed, back } = layoutStoryboard(board);

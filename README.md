@@ -278,7 +278,7 @@ The page has three steps.
      requirements; with one it updates the IA like any FRD. Either way its
      [impact on the test cases](#impact-of-a-change) is checked straight away.
      The same DR number twice is refused: a corrected one goes up as a new
-     version. The Builder's own Korean labels are saved in English (a fixed word
+     version, which must carry the same DR number. The Builder's own Korean labels are saved in English (a fixed word
      list, `utils/dev-request.ts`), and what Claude writes from it is in English.
    - **PRD** — product background for the AI; it is not read into requirements.
    - **API spec, other specs** — read straight into requirements, one per
