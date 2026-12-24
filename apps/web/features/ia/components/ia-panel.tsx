@@ -939,7 +939,7 @@ function FlaggedCases({
                 className="flex min-w-0 items-baseline gap-2 text-left hover:underline"
                 onClick={() => onOpen(testCase.id)}
               >
-                <span className="shrink-0 font-mono text-xs">{testCase.tcId}</span>
+                <span className="shrink-0 font-mono text-xs font-bold">{testCase.tcId}</span>
                 <span className="min-w-0 truncate">{testCase.title}</span>
               </button>
               <span className="shrink-0 text-xs text-muted-foreground">
