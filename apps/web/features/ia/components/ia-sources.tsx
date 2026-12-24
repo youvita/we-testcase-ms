@@ -7,6 +7,19 @@ import type { IaSourceDto } from "@wetestcase/dto";
 
 const label = (source: IaSourceDto) => (source.version > 1 ? `${source.title} (v${source.version})` : source.title);
 
+/** The title, its development request number ("DR-261224-003") in bold. */
+function Title({ source }: { source: IaSourceDto }) {
+  const text = label(source);
+  const id = /^DR-\d+-\d+/i.exec(text)?.[0];
+  if (!id) return text;
+  return (
+    <>
+      <span className="font-semibold tabular-nums text-foreground">{id}</span>
+      {text.slice(id.length)}
+    </>
+  );
+}
+
 /** The documents an IA version was drafted from: one by its name, several as a count that opens the list. */
 export function IaSources({ sources }: { sources: IaSourceDto[] }) {
   const [open, setOpen] = useState(false);
@@ -18,7 +31,7 @@ export function IaSources({ sources }: { sources: IaSourceDto[] }) {
       <p className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
         <FileText className="size-4 shrink-0" />
         <span className="min-w-0 truncate" title={label(sources[0]!)}>
-          From {label(sources[0]!)}
+          From <Title source={sources[0]!} />
         </span>
         {undone > 0 && <span className="shrink-0">· undone since</span>}
       </p>
@@ -41,7 +54,7 @@ export function IaSources({ sources }: { sources: IaSourceDto[] }) {
           {sources.map((source) => (
             <li key={`${source.docId}:${source.version}`} className="flex min-w-0 gap-1.5">
               <span className="min-w-0 truncate" title={label(source)}>
-                {label(source)}
+                <Title source={source} />
               </span>
               {source.undone && <span className="shrink-0">· undone since</span>}
             </li>
