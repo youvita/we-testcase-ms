@@ -132,7 +132,8 @@ function toDto(job: JobRow): AiJobDto {
     error: job.error,
     docId: job.docId,
     targets: jobTargets(job),
-    result: job.result,
+    // An impact check's is every suggestion's full text: its review loads it.
+    result: job.kind === "CHECK_IMPACT" ? null : job.result,
     createdAt: job.createdAt.toISOString(),
     finishedAt: job.finishedAt?.toISOString() ?? null,
     createdBy: job.createdBy,
@@ -366,10 +367,14 @@ export async function sweepInterrupted(where: Prisma.AiJobWhereInput) {
 
 export async function listJobs(
   projectId: string,
-  options: { kinds?: AiJobKind[]; limit?: number } = {},
+  options: { kinds?: AiJobKind[]; docId?: string; limit?: number } = {},
 ): Promise<AiJobDto[]> {
   await sweepInterrupted({ projectId });
-  const where: Prisma.AiJobWhereInput = { projectId, ...(options.kinds ? { kind: { in: options.kinds } } : {}) };
+  const where: Prisma.AiJobWhereInput = {
+    projectId,
+    ...(options.kinds ? { kind: { in: options.kinds } } : {}),
+    ...(options.docId ? { docId: options.docId } : {}),
+  };
   // By id as well, so jobs created in the same instant page in a fixed order.
   const orderBy: Prisma.AiJobOrderByWithRelationInput[] = [{ createdAt: "desc" }, { id: "desc" }];
   const [recent, active] = await Promise.all([

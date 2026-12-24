@@ -24,6 +24,7 @@ import { AiJobList, REQUIREMENT_JOBS_QUERY, isSubscriptionError } from "./ai-job
 import { DocumentsPanel } from "./documents-panel";
 import { DraftsPanel } from "./drafts-panel";
 import { ExploreAppDialog, type SignInCase } from "./explore-app-dialog";
+import { ImpactDialog } from "./impact-dialog";
 import { RequirementsPanel } from "./requirements-panel";
 import type { Focus, PoContext } from "./po-questions";
 
@@ -64,6 +65,7 @@ export function RequirementsWorkspace({
   showUnverified = false,
   people = [],
   moduleNames = [],
+  hasTestCases = false,
 }: {
   projectId: string;
   /** To tell when an uploaded IA sheet is for another version. */
@@ -94,6 +96,8 @@ export function RequirementsWorkspace({
   people?: MentionablePerson[];
   /** The project's modules, for telling a draft group's new module from an existing one. */
   moduleNames?: string[];
+  /** The project has test cases a new document could change. */
+  hasTestCases?: boolean;
 }) {
   const router = useRouter();
   const [jobs, setJobs] = useState(initialJobs);
@@ -125,6 +129,8 @@ export function RequirementsWorkspace({
   // Opened from the test case list's "Explore the app" (?explore=1); exploring needs a Web platform.
   const [exploreOpen, setExploreOpen] = useState(openExplore && platforms.includes("WEB"));
   const [connectOpen, setConnectOpen] = useState(false);
+  /** The document whose impact on the test cases is open. */
+  const [impactOf, setImpactOf] = useState<string | null>(null);
   const retryRef = useRef<(() => void) | null>(null);
 
   // Server data changed (router.refresh) — take its job list as the new truth.
@@ -158,7 +164,13 @@ export function RequirementsWorkspace({
 
       for (const job of finished) {
         if (job.status === "SUCCEEDED") {
-          toast.success(job.summary ?? "Done", job.kind === "DRAFT_IA" ? { action: { label: "Open IA", onClick: openIa } } : undefined);
+          const action =
+            job.kind === "DRAFT_IA"
+              ? { label: "Open IA", onClick: openIa }
+              : job.kind === "CHECK_IMPACT" && job.docId
+                ? { label: "Review", onClick: () => setImpactOf(job.docId) }
+                : undefined;
+          toast.success(job.summary ?? "Done", action ? { action } : undefined);
           if (job.kind === "GENERATE_TEST_CASES" || job.kind === "EXPLORE_APP") setTab("drafts");
           if (job.kind === "EXTRACT_REQUIREMENTS") setTab("requirements");
         } else {
@@ -226,7 +238,10 @@ export function RequirementsWorkspace({
   );
 
   const activeDocIds = new Set(
-    jobs.filter((job) => isActive(job) && job.docId).map((job) => job.docId!),
+    jobs.filter((job) => isActive(job) && job.kind === "EXTRACT_REQUIREMENTS" && job.docId).map((job) => job.docId!),
+  );
+  const checkingDocIds = new Set(
+    jobs.filter((job) => isActive(job) && job.kind === "CHECK_IMPACT" && job.docId).map((job) => job.docId!),
   );
   const generating = jobs.some(
     (job) => isActive(job) && job.kind === "GENERATE_TEST_CASES",
@@ -244,6 +259,7 @@ export function RequirementsWorkspace({
         jobs={jobs}
         onRetry={canManage ? retryJob : undefined}
         onCancel={canManage ? cancelJob : undefined}
+        onReviewImpact={canManage ? setImpactOf : undefined}
       />
 
       <Tabs value={tab} onValueChange={setTab}>
@@ -285,6 +301,9 @@ export function RequirementsWorkspace({
             docs={docs}
             canManage={canManage}
             activeDocIds={activeDocIds}
+            checkingDocIds={checkingDocIds}
+            hasTestCases={hasTestCases}
+            onOpenImpact={setImpactOf}
             startAi={startAi}
             onIaImported={openIa}
             hasIa={ia.current !== null || ia.proposal !== null}
@@ -332,6 +351,8 @@ export function RequirementsWorkspace({
           />
         </TabsContent>
       </Tabs>
+
+      <ImpactDialog projectId={projectId} docId={impactOf} onClose={() => setImpactOf(null)} startAi={startAi} />
 
       <ExploreAppDialog
         projectId={projectId}

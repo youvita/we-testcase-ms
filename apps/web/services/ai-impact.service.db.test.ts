@@ -1,0 +1,274 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { prisma } from "@/lib/prisma";
+import type { SessionUser } from "@/lib/session";
+import { createProject, createTestCase, resetDatabase } from "@/test/db";
+
+import { decideImpact, getDocImpact, startImpactCheck } from "./ai-impact.service";
+import { startGeneration } from "./ai-requirements.service";
+import { createRequirementDoc, listRequirementDocs } from "./requirement.service";
+import { createAssistantDraft } from "./test-case-draft.service";
+
+vi.mock("./claude-connection.service", () => ({ requireClaudeToken: async () => "test-token" }));
+
+const prompts: string[] = [];
+const replies: unknown[] = [];
+vi.mock("@/lib/claude", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/claude")>()),
+  askClaude: async ({ prompt }: { prompt: string }) => {
+    prompts.push(prompt);
+    return JSON.stringify(replies.shift() ?? { affected: [], newCases: [], testCases: [] });
+  },
+}));
+
+beforeEach(async () => {
+  await resetDatabase();
+  prompts.length = 0;
+  replies.length = 0;
+});
+
+const DR = "---\nid: DR-261222-001\ntitle: Annuity fee\n---\n\nThe Total is the same every month: 926.35.";
+
+async function setup() {
+  const { project, module, owner } = await createProject("Loans");
+  const user = { ...owner, role: "QA", isActive: true, username: null, image: null } as SessionUser;
+  const { id: docId } = await createRequirementDoc(project.id, owner.id, {
+    title: "DR-261222-001 Annuity fee",
+    kind: "FRD",
+    fileName: "DR-261222-001.md",
+    content: DR,
+  });
+  const req = await prisma.requirement.create({
+    data: { docId, projectId: project.id, code: "FR-02", title: "Level payment includes the fee" },
+  });
+  const total = await prisma.testCase.update({
+    where: { id: (await createTestCase(project.id, module.id, "TC-1", "Total each month")).id },
+    data: { steps: "1. Open Loan Suggestion.", expectedResult: "Total falls from 933.47 to 918.31.", status: "PASSED" },
+  });
+  const old = await createTestCase(project.id, module.id, "TC-2", "Fee is added on top");
+  const login = await createTestCase(project.id, module.id, "TC-3", "Login");
+  return { project, module, user, docId, req, total, old, login };
+}
+
+const suggest = () => {
+  replies.push(
+    {
+      affected: [
+        {
+          tcId: "TC-1",
+          action: "UPDATE",
+          reason: "The Total no longer falls.",
+          title: null,
+          expectedResult: "Total is 926.35 every month.",
+          questions: ["Is the fee charged in grace months?"],
+          requirementCodes: ["FR-02", "FR-99"],
+        },
+        { tcId: "TC-2", action: "REMOVE", reason: "The fee is no longer added on top." },
+        { tcId: "TC-404", action: "REMOVE", reason: "Not a case it was shown." },
+      ],
+    },
+    {
+      newCases: [
+        {
+          reason: "Completion condition 7.",
+          requirementCodes: ["FR-02"],
+          module: "Login",
+          title: "Schedule is unchanged without the fee",
+          steps: ["Untick the fee", "Open the schedule"],
+          expectedResult: "Same as before.",
+          openQuestions: "",
+        },
+      ],
+    },
+  );
+};
+
+async function finished(jobId: string) {
+  return vi.waitFor(
+    async () => {
+      const row = await prisma.aiJob.findUniqueOrThrow({ where: { id: jobId } });
+      if (row.status === "RUNNING" || row.status === "QUEUED") throw new Error("still going");
+      return row;
+    },
+    { timeout: 5000, interval: 30 },
+  );
+}
+
+async function checked() {
+  const ctx = await setup();
+  suggest();
+  const job = await finished((await startImpactCheck(ctx.docId, ctx.user, {})).id);
+  expect(job.error).toBeNull();
+  const { review } = await getDocImpact(ctx.docId);
+  const idOf = (action: string) => review!.items.find((item) => item.action === action)!.id;
+  return { ...ctx, jobId: job.id, review: review!, idOf };
+}
+
+describe("checking a document's impact on the test cases", () => {
+  it("suggests updates, removals and new cases, and changes nothing by itself", async () => {
+    const { project, docId, review, total, old } = await checked();
+
+    expect(prompts[0]).toContain("Total falls from 933.47 to 918.31.");
+    expect(prompts[0]).toContain("FR-02: Level payment includes the fee");
+    expect(review.checked.map((row) => row.tcId)).toEqual(["TC-1", "TC-2", "TC-3"]);
+    expect(review.items.map((item) => [item.action, item.tcId, item.stale])).toEqual([
+      ["UPDATE", "TC-1", null],
+      ["REMOVE", "TC-2", null],
+      ["ADD", null, null],
+    ]);
+    // What the AI left out stays; a code the document does not have is dropped.
+    expect(review.items[0]!.after).toMatchObject({ title: "Total each month", steps: "1. Open Loan Suggestion." });
+    expect(review.items[0]!.requirementCodes).toEqual(["FR-02"]);
+
+    expect(await prisma.testCase.findUniqueOrThrow({ where: { id: total.id } })).toMatchObject({
+      expectedResult: "Total falls from 933.47 to 918.31.",
+    });
+    expect(await prisma.testCase.findUnique({ where: { id: old.id } })).not.toBeNull();
+    expect(await prisma.testCaseDraft.count()).toBe(0);
+    const [doc] = await listRequirementDocs(project.id);
+    expect(doc).toMatchObject({ id: docId, devRequestId: "DR-261222-001", impactOpen: 3 });
+  });
+
+  it("applies what is accepted: saves the text, trashes the case, drafts the new one", async () => {
+    const { project, docId, jobId, user, review, req, total, old } = await checked();
+    const result = await decideImpact(docId, user, {
+      jobId,
+      itemIds: review.items.map((item) => item.id),
+      action: "accept",
+    });
+    expect(result).toEqual({ accepted: 3, skipped: 0, left: 0 });
+
+    const updated = await prisma.testCase.findUniqueOrThrow({ where: { id: total.id }, include: { requirements: true } });
+    expect(updated).toMatchObject({ expectedResult: "Total is 926.35 every month.", steps: "1. Open Loan Suggestion.", openQuestions: null });
+    expect(updated.requirements.map((link) => link.requirementId)).toEqual([req.id]);
+    // The question is where the PO reads them.
+    expect((await prisma.requirement.findUniqueOrThrow({ where: { id: req.id } })).openQuestions).toContain("grace months");
+
+    const trashed = await prisma.testCase.findFirstOrThrow({ where: { id: old.id, deletedAt: { not: null } } });
+    expect(trashed.deletedById).toBe(user.id);
+
+    const draft = await prisma.testCaseDraft.findFirstOrThrow({ where: { projectId: project.id } });
+    expect(draft).toMatchObject({
+      status: "PENDING",
+      title: "Schedule is unchanged without the fee",
+      steps: "1. Untick the fee\n2. Open the schedule",
+      requirementIds: [req.id],
+    });
+    expect((await listRequirementDocs(project.id))[0]!.impactOpen).toBe(0);
+    expect((await getDocImpact(docId)).review!.items[0]!.decision).toMatchObject({ action: "ACCEPTED", byName: user.name });
+  });
+
+  it("saves QA's own wording, and never decides twice", async () => {
+    const { docId, jobId, user, total, idOf } = await checked();
+    const id = idOf("UPDATE");
+    const text = { title: "Total stays level", preconditions: "", steps: "1. Look.", expectedResult: "926.35" };
+    // Two people pressing Accept at the same moment: one wins.
+    const both = await Promise.all([
+      decideImpact(docId, user, { jobId, itemIds: [id], action: "accept", text }),
+      decideImpact(docId, user, { jobId, itemIds: [id], action: "skip" }).catch(() => null),
+    ]);
+    expect(both.reduce((sum, one) => sum + (one?.accepted ?? 0) + (one?.skipped ?? 0), 0)).toBe(1);
+    if (both[0].accepted) {
+      expect(await prisma.testCase.findUniqueOrThrow({ where: { id: total.id } })).toMatchObject({
+        title: "Total stays level",
+        expectedResult: "926.35",
+      });
+    }
+  });
+
+  it("leaves a case edited since the check alone", async () => {
+    const { docId, jobId, user, total, old, idOf } = await checked();
+    await prisma.testCase.update({ where: { id: total.id }, data: { expectedResult: "QA's own fix" } });
+    await prisma.testCase.updateMany({ where: { id: old.id }, data: { deletedAt: new Date() } });
+
+    expect((await getDocImpact(docId)).review!.items.map((item) => item.stale)).toEqual(["CHANGED", "GONE", null]);
+    expect(
+      await decideImpact(docId, user, { jobId, itemIds: [idOf("UPDATE"), idOf("REMOVE")], action: "accept" }),
+    ).toEqual({ accepted: 0, skipped: 0, left: 2 });
+    expect((await prisma.testCase.findUniqueOrThrow({ where: { id: total.id } })).expectedResult).toBe("QA's own fix");
+    // It can still be cleared off the list.
+    expect(await decideImpact(docId, user, { jobId, itemIds: [idOf("UPDATE")], action: "skip" })).toMatchObject({ skipped: 1 });
+  });
+
+  it("refuses suggestions from an older version or an earlier check", async () => {
+    const { docId, jobId, user, idOf } = await checked();
+    await prisma.requirementDoc.update({ where: { id: docId }, data: { version: 2 } });
+    await expect(decideImpact(docId, user, { jobId, itemIds: [idOf("ADD")], action: "accept" })).rejects.toThrow(/version 1/);
+    await finished((await startImpactCheck(docId, user, {})).id);
+    await expect(decideImpact(docId, user, { jobId, itemIds: [idOf("ADD")], action: "accept" })).rejects.toThrow(/checked again/);
+  });
+
+  it("fails rather than drop an answer it cannot read", async () => {
+    const { docId, user } = await setup();
+    replies.push({ affected: [{ tcId: "TC-1", action: "CHANGE IT", reason: "?" }] });
+    const job = await finished((await startImpactCheck(docId, user, {})).id);
+    expect(job).toMatchObject({ status: "FAILED", error: expect.stringContaining("could not be read") });
+    expect((await getDocImpact(docId)).review).toBeNull();
+  });
+
+  it("reads every case, in batches", async () => {
+    const { project, module, docId, user } = await setup();
+    for (let n = 10; n < 55; n += 1) await createTestCase(project.id, module.id, `TC-${n}`);
+    await finished((await startImpactCheck(docId, user, {})).id);
+    expect(prompts).toHaveLength(4); // 48 cases in threes of 20, then the new scenarios.
+    const { review } = await getDocImpact(docId);
+    expect(review!.checked).toHaveLength(48);
+    expect(review!.items).toHaveLength(0);
+  });
+});
+
+describe("development requests that all have an FR-01", () => {
+  async function twoRequests() {
+    const { project, module, owner } = await createProject();
+    const user = { ...owner, role: "QA", isActive: true, username: null, image: null } as SessionUser;
+    const make = async (n: number) => {
+      const doc = await createRequirementDoc(project.id, owner.id, {
+        title: `DR ${n}`,
+        kind: "FRD",
+        fileName: null,
+        content: `# DR-26122${n}-001 Change ${n}\n\nText ${n}`,
+      });
+      return prisma.requirement.create({
+        data: { docId: doc.id, projectId: project.id, code: "FR-01", title: `Requirement of DR ${n}` },
+      });
+    };
+    return { project, module, user, first: await make(1), second: await make(2) };
+  }
+
+  it("links each drafted case to its own document's requirement", async () => {
+    const { project, user, first, second } = await twoRequests();
+    const reply = (title: string) => ({
+      testCases: [{ requirementCodes: ["FR-01"], module: "M", title, steps: ["Go"], expectedResult: "Ok" }],
+    });
+    replies.push(reply("Case one"), reply("Case two"));
+    const job = await startGeneration(project.id, user, { requirementIds: [first.id, second.id], depth: "essential" });
+    await finished(job.id);
+
+    expect(prompts).toHaveLength(2);
+    expect(prompts[0]).toContain("Requirement of DR 1");
+    expect(prompts[0]).not.toContain("Requirement of DR 2");
+    const drafts = await prisma.testCaseDraft.findMany({ orderBy: { title: "asc" } });
+    expect(drafts.map((draft) => draft.requirementIds)).toEqual([[first.id], [second.id]]);
+  });
+
+  it("does not guess which one Ask AI means by a code alone", async () => {
+    const { project, user, first } = await twoRequests();
+    const draft = { moduleName: "M", title: "A case" };
+    await expect(createAssistantDraft(project.id, user.id, { ...draft, requirementIds: ["FR-01"] })).rejects.toThrow(/more than one document/);
+    const { id } = await createAssistantDraft(project.id, user.id, { ...draft, requirementIds: [first.id] });
+    expect((await prisma.testCaseDraft.findUniqueOrThrow({ where: { id } })).requirementIds).toEqual([first.id]);
+  });
+
+  it("refuses the same request twice, however it was exported", async () => {
+    const { project, user, docId } = await setup();
+    expect(docId).toBeTruthy();
+    await expect(
+      createRequirementDoc(project.id, user.id, {
+        title: "dev-request",
+        kind: "FRD",
+        fileName: "dev-request.md",
+        content: "# DR-261222-001 Annuity fee\n\nThe same request from its bundle.",
+      }),
+    ).rejects.toThrow(/Upload new version/);
+  });
+});

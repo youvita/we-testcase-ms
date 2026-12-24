@@ -275,6 +275,33 @@ export const suggestCaseUpdateSchema = z.object({
 
 export type SuggestCaseUpdateInput = z.infer<typeof suggestCaseUpdateSchema>;
 
+/** Check which of the project's test cases a document changes. */
+export const impactCheckSchema = z.object({
+  /** Blank means the server's default model. */
+  model: z.enum(AI_MODELS).optional(),
+});
+export type ImpactCheckInput = z.input<typeof impactCheckSchema>;
+
+/** Accept or skip an impact check's suggestions; `text` is QA's own wording of one update. */
+export const impactDecisionSchema = z
+  .object({
+    jobId: z.string().min(1),
+    itemIds: z.array(z.string().min(1)).min(1, "Pick at least one suggestion").max(2000),
+    action: z.enum(["accept", "skip"]),
+    text: z
+      .object({
+        title: trimmed(500).min(3, "Give the test case a title"),
+        preconditions: z.string().max(20_000),
+        steps: z.string().max(20_000),
+        expectedResult: z.string().max(20_000),
+      })
+      .optional(),
+  })
+  .refine((input) => !input.text || (input.itemIds.length === 1 && input.action === "accept"), {
+    message: "Edit one suggestion at a time",
+  });
+export type ImpactDecisionInput = z.input<typeof impactDecisionSchema>;
+
 /** Restore from, or delete forever out of, the Trash. No ids: the whole Trash. */
 export const trashActionSchema = z.object({
   ids: z.array(z.string().min(1)).min(1).max(500).optional(),

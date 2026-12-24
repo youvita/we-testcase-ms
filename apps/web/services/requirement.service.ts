@@ -15,6 +15,7 @@ import type {
   RequirementReviewInput,
   RequirementSnapshot,
 } from "@wetestcase/dto";
+import { DEV_REQUEST_HEAD_CHARS, readDevRequest } from "@/utils/dev-request";
 import { API_SPEC_MARKER } from "@/utils/openapi-markdown";
 import { findMatch, sameRequirementText } from "@/utils/requirement-match";
 
@@ -107,6 +108,22 @@ export async function removeIaSourceRequirements(docId: string): Promise<{ remov
   return { removed: count };
 }
 
+/** The project's development requests (utils/dev-request.ts), by document, without loading their text. */
+async function devRequestDocs(projectId: string): Promise<Map<string, { id: string; docTitle: string }>> {
+  const rows = await prisma.$queryRaw<{ id: string; title: string; head: string }[]>`
+    SELECT "id", "title", left("content", ${DEV_REQUEST_HEAD_CHARS}::int) AS "head"
+    FROM "RequirementDoc"
+    WHERE "projectId" = ${projectId} AND ("content" LIKE '---%' OR "content" LIKE '#%')
+    ORDER BY "createdAt"
+  `;
+  return new Map(
+    rows.flatMap((row) => {
+      const request = readDevRequest(row.head);
+      return request ? [[row.id, { id: request.id, docTitle: row.title }] as const] : [];
+    }),
+  );
+}
+
 export async function createRequirementDoc(
   projectId: string,
   userId: string,
@@ -129,6 +146,16 @@ export async function createRequirementDoc(
       `This is the same text as "${same.title}" (v${same.version}), already added. To update a document, use Upload new version on it.`,
     );
   }
+  // Sent again, or uploaded from its bundle too: one document per request.
+  const request = readDevRequest(input.content);
+  if (request) {
+    const [sameId] = [...(await devRequestDocs(projectId))].filter(([, one]) => one.id === request.id);
+    if (sameId) {
+      throw badRequest(
+        `${request.id} is already added as "${sameId[1].docTitle}". If it was corrected and sent again, use Upload new version on it.`,
+      );
+    }
+  }
   return prisma.requirementDoc.create({
     data: {
       projectId,
@@ -144,13 +171,29 @@ export async function createRequirementDoc(
   });
 }
 
+/** Suggestions still to review of each document's latest finished impact check (ai-impact.service.ts). */
+async function openImpactByDoc(projectId: string): Promise<Map<string, number>> {
+  const jobs = await prisma.aiJob.findMany({
+    where: { projectId, kind: "CHECK_IMPACT", status: "SUCCEEDED", docId: { not: null } },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    distinct: ["docId"],
+    select: { docId: true, result: true },
+  });
+  return new Map(
+    jobs.map((job) => {
+      const items = (job.result as { items?: { decision: unknown }[] } | null)?.items ?? [];
+      return [job.docId!, items.filter((item) => !item.decision).length];
+    }),
+  );
+}
+
 export async function listRequirementDocs(
   projectId: string,
 ): Promise<RequirementDocDto[]> {
-  const [docs, specs, storyboards, iaSources] = await Promise.all([
+  const [docs, specs, storyboards, iaSources, devRequests, impact] = await Promise.all([
     prisma.requirementDoc.findMany({
       where: { projectId },
-      orderBy: { createdAt: "asc" },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       select: {
         id: true,
         title: true,
@@ -185,6 +228,8 @@ export async function listRequirementDocs(
       select: { id: true },
     }),
     iaSourceDocIds(projectId),
+    devRequestDocs(projectId),
+    openImpactByDoc(projectId),
   ]);
   const specIds = new Set(specs.map((spec) => spec.id));
   const storyboardIds = new Set(storyboards.map((doc) => doc.id));
@@ -193,6 +238,8 @@ export async function listRequirementDocs(
     isApiSpec: specIds.has(doc.id),
     hasStoryboard: storyboardIds.has(doc.id),
     iaSource: iaSources.has(doc.id),
+    devRequestId: devRequests.get(doc.id)?.id ?? null,
+    impactOpen: impact.get(doc.id) ?? null,
     createdAt: createdAt.toISOString(),
     versionAt: (latest?.replacedAt ?? createdAt).toISOString(),
     versionBy: latest?.replacedBy ?? doc.createdBy,

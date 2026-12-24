@@ -150,6 +150,9 @@ enum AiJobKind {
   /// Match test cases made before the IA to the IA items they verify, as
   /// links QA reviews before any is saved.
   LINK_CASES_TO_IA
+  /// Which test cases a document changes, makes obsolete or lacks, for QA to
+  /// review one by one.
+  CHECK_IMPACT
 }
 
 enum AiJobStatus {

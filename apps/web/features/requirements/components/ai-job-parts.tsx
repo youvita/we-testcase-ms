@@ -18,6 +18,7 @@ export const KIND_LABELS: Record<AiJobDto["kind"], string> = {
   SUGGEST_CASE_UPDATE: "Updating a case from a PO answer",
   DRAFT_IA: "Drafting the IA",
   LINK_CASES_TO_IA: "Matching test cases to the IA",
+  CHECK_IMPACT: "Checking which test cases a document changes",
 };
 
 /** The bridge's answer when the subscription token is missing or refused. */

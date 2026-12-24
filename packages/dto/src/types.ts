@@ -197,6 +197,10 @@ export type RequirementDocDto = {
   iaSource: boolean;
   /** Written from the project's IA, on the IA tab; not uploaded. */
   iaManaged: boolean;
+  /** A development request from WE-ADP Builder: its number ("DR-261222-001"). */
+  devRequestId: string | null;
+  /** Suggestions of its latest impact check still to review; null when never checked. */
+  impactOpen: number | null;
   /** The feature folder it is kept in; null for none. */
   folder: string | null;
   createdAt: string;
@@ -554,6 +558,64 @@ export type CaseUpdateSuggestion = {
   summary: string;
   /** Behaviour the answer adds that this case cannot cover, for a new case. */
   newCaseIdea: string | null;
+};
+
+/** The parts of a test case an impact check may rewrite. */
+export type ImpactText = {
+  title: string;
+  preconditions: string;
+  steps: string;
+  expectedResult: string;
+};
+
+/** One thing a document changes about the test cases, for QA to decide. */
+export type ImpactItemDto = {
+  id: string;
+  /** Rewrite a case, drop one the document makes obsolete, or add a scenario nothing covers. */
+  action: "UPDATE" | "REMOVE" | "ADD";
+  /** The case it is about; null for ADD. */
+  testCaseId: string | null;
+  tcId: string | null;
+  /** Its module and sub-module, or where the new one would go. */
+  place: string;
+  reason: string;
+  /** The case as it was when checked; null for ADD. */
+  before: ImpactText | null;
+  /** What it would become; null for REMOVE. */
+  after: ImpactText | null;
+  /** What the document leaves open for this case: added to its open questions. */
+  questions: string[];
+  /** Codes of the document's requirements it would verify. */
+  requirementCodes: string[];
+  decision: { action: "ACCEPTED" | "SKIPPED"; byName: string; at: string } | null;
+  /** The case was edited since it was checked, or is gone: the suggestion no longer fits. */
+  stale: "CHANGED" | "GONE" | null;
+};
+
+/** Where checking a document against the project's test cases stands. */
+export type DocImpactDto = {
+  docTitle: string;
+  docVersion: number;
+  /** Test cases in the project now. */
+  caseCount: number;
+  /** The latest check, running or not. */
+  job: AiJobDto | null;
+  /** The latest finished check, whose suggestions are shown. */
+  review: {
+    jobId: string;
+    docVersion: number;
+    finishedAt: string;
+    /** Every case it looked at. */
+    checked: { tcId: string; title: string }[];
+    items: ImpactItemDto[];
+  } | null;
+};
+
+export type ImpactDecisionResult = {
+  accepted: number;
+  skipped: number;
+  /** Left alone: decided already, or the case changed since the check. */
+  left: number;
 };
 
 /** What a WRITE_SCRIPT job leaves in `AiJobDto.result`. */
