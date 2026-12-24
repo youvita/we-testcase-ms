@@ -25,6 +25,17 @@ export function IaChangeBadge({ kind, version }: { kind: IaChangeDto["kind"]; ve
   );
 }
 
+/** "60 new", coloured as the badge on each such item; nothing for none. */
+export function IaChangeCount({ kind, count }: { kind: IaChangeDto["kind"]; count: number }) {
+  if (count === 0) return null;
+  const badge = BADGES[kind];
+  return (
+    <span className={cn("shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium tabular-nums", badge.className)}>
+      {count} {badge.label.toLowerCase()}
+    </span>
+  );
+}
+
 const fieldLabel = (field: IaChangeDto["fields"][number]) =>
   field === "level" ? "Level" : field === "parentCode" ? "Parent" : IA_FIELD_LABELS[field];
 
