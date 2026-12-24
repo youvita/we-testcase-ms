@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { badRequest, notFound } from "@/lib/api";
 import { AiError, askClaude, parseJsonBlock } from "@/lib/claude";
-import { isAdmin } from "@/lib/permissions";
+import { canAnswerPo } from "@/lib/permissions";
 import type { SessionUser } from "@/lib/session";
 import { caseQuestions, splitOpenQuestions } from "@/utils/open-questions";
 import type { AiJobDto, CaseUpdateSuggestion, SuggestCaseUpdateInput } from "@wetestcase/dto";
@@ -90,7 +90,7 @@ async function loadContext(testCaseId: string, source: Source) {
     question = { author: comment.author.name, fromPo: false, body: comment.body };
     thread = comment.answers.map((reply) => ({
       author: reply.author.name,
-      fromPo: reply.kind === "ANSWER" || isAdmin(reply.author.role),
+      fromPo: reply.kind === "ANSWER" || canAnswerPo(reply.author.role),
       body: reply.body,
     }));
   } else {
@@ -111,7 +111,7 @@ async function loadContext(testCaseId: string, source: Source) {
     question = { author: asked.asker.name, fromPo: false, body: asked.body };
     thread = asked.replies.map((reply) => ({
       author: reply.author.name,
-      fromPo: isAdmin(reply.author.role),
+      fromPo: canAnswerPo(reply.author.role),
       body: reply.body,
     }));
   }

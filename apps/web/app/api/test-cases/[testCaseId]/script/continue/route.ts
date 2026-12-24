@@ -1,4 +1,4 @@
-import { ROLES } from "@/lib/constants";
+import { EDITOR_ROLES } from "@/lib/permissions";
 import { badRequest, ok, readJson, route } from "@/lib/api";
 import { prisma } from "@/lib/prisma";
 import { assertTestCaseAccess } from "@/lib/project-access";
@@ -13,7 +13,7 @@ type Ctx = { params: Promise<{ testCaseId: string }> };
  * a hint from QA — same environment and start page as that job.
  */
 export const POST = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (request, { params, user }) => {
     const { testCaseId } = await params;
     await assertTestCaseAccess(testCaseId, user);

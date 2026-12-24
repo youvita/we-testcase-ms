@@ -11,15 +11,33 @@ import { ROLE_DESCRIPTIONS, ROLE_LABELS } from "@/lib/constants";
 import { isNavItemActive, navItemsForRole } from "./nav-config";
 import { UserGuideButton } from "./user-guide-button";
 
+/** Sign-ups waiting for approval, on the Users link. */
+function ApprovalCount({ count, className }: { count: number; className?: string }) {
+  if (count === 0) return null;
+  return (
+    <span
+      className={cn(
+        "flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-400 px-1 text-[10px] font-semibold text-black",
+        className,
+      )}
+    >
+      {count > 99 ? "99+" : count}
+      <span className="sr-only"> waiting for approval</span>
+    </span>
+  );
+}
+
 /**
  * Primary navigation. Rendered inside the fixed desktop sidebar and inside the
  * mobile sheet, so it takes `onNavigate` to let the sheet close itself.
  */
 export function SidebarNav({
   role,
+  approvals,
   onNavigate,
 }: {
   role: Role;
+  approvals: number;
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
@@ -65,6 +83,7 @@ export function SidebarNav({
             >
               <item.icon className="size-4 shrink-0" aria-hidden />
               {item.label}
+              {item.showsApprovals && <ApprovalCount count={approvals} className="ml-auto" />}
             </Link>
           );
         })}
@@ -91,7 +110,7 @@ export function SidebarNav({
  * icon with its name under it, the user guide at the foot. A page may dock a
  * column of its own beside it (the test case folders).
  */
-export function RailNav({ role }: { role: Role }) {
+export function RailNav({ role, approvals }: { role: Role; approvals: number }) {
   const pathname = usePathname();
   const items = navItemsForRole(role);
 
@@ -116,7 +135,7 @@ export function RailNav({ role }: { role: Role }) {
               data-tour={`nav${item.href.replace(/\//g, "-")}`}
               aria-current={active ? "page" : undefined}
               className={cn(
-                "flex flex-col items-center gap-1 rounded-lg px-1 py-2 text-[11px] font-medium transition-colors",
+                "relative flex flex-col items-center gap-1 rounded-lg px-1 py-2 text-[11px] font-medium transition-colors",
                 active
                   ? "bg-sidebar-accent text-white"
                   : "text-sidebar-foreground/70 hover:bg-sidebar-accent/60 hover:text-white",
@@ -124,6 +143,7 @@ export function RailNav({ role }: { role: Role }) {
             >
               <item.icon className="size-5 shrink-0" aria-hidden />
               <span className="w-full truncate text-center">{item.label}</span>
+              {item.showsApprovals && <ApprovalCount count={approvals} className="absolute right-1.5 top-1" />}
             </Link>
           );
         })}

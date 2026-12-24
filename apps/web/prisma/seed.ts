@@ -24,6 +24,7 @@ const DEMO_PASSWORD = "Password123!";
 
 const USERS = [
   { name: "Alice Admin", email: "admin@example.com", username: "admin", role: "ADMIN" },
+  { name: "Pat Owner", email: "po@example.com", username: "pat", role: "PO" },
   { name: "Quinn Tester", email: "qa@example.com", username: "quinn", role: "QA" },
   { name: "Dev Duong", email: "dev@example.com", username: "dev", role: "DEVELOPER" },
 ] as const;
@@ -297,6 +298,7 @@ async function createUser(name: string, email: string, username: string, role: s
         role,
         name,
         isActive: true,
+        pendingApproval: false,
         ...(existing.username ? {} : { username, displayUsername: username }),
       },
     });
@@ -307,8 +309,8 @@ async function createUser(name: string, email: string, username: string, role: s
   });
 
   // `role` is `input: false` in the auth config, so it cannot be set at
-  // sign-up. Assign it here, the same way the Admin screen does.
-  return prisma.user.update({ where: { email }, data: { role } });
+  // sign-up, and a sign-up waits for approval. Set both here, the same way the Admin screen does.
+  return prisma.user.update({ where: { email }, data: { role, isActive: true, pendingApproval: false } });
 }
 
 async function main() {

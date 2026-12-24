@@ -12,7 +12,7 @@ import type { Role } from "@/lib/constants";
 import { SidebarNav } from "./sidebar-nav";
 
 /** Sidebar in a slide-over, for tablet and mobile widths. */
-export function MobileNav({ role }: { role: Role }) {
+export function MobileNav({ role, approvals }: { role: Role; approvals: number }) {
   const [open, setOpen] = useState(false);
   const pathname = usePathname();
 
@@ -36,7 +36,7 @@ export function MobileNav({ role }: { role: Role }) {
       </SheetTrigger>
       <SheetContent side="left" className="w-64 border-0 bg-sidebar p-0">
         <SheetTitle className="sr-only">Navigation</SheetTitle>
-        <SidebarNav role={role} onNavigate={() => setOpen(false)} />
+        <SidebarNav role={role} approvals={approvals} onNavigate={() => setOpen(false)} />
       </SheetContent>
     </Sheet>
   );

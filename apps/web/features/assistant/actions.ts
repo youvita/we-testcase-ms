@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { assistantActionSchema, PLATFORMS, PRIORITIES, TEST_TYPES, type AssistantAction } from "@wetestcase/dto";
 
-import { PLATFORM_LABELS } from "@/lib/constants";
+import { PLATFORM_LABELS, ROLE_LABELS, ROLE_VALUES, type Role } from "@/lib/constants";
+import { canAnswerPo } from "@/lib/permissions";
 import { api } from "@/utils/api-client";
 
 /**
@@ -145,7 +146,7 @@ export type Field =
 const titleCase = (value: string) => value.charAt(0) + value.slice(1).toLowerCase().replace(/_/g, " ");
 const options = (values: readonly string[], label: (value: string) => string = titleCase): Option[] =>
   values.map((value) => ({ value, label: label(value) }));
-const ROLE_OPTIONS = options(["ADMIN", "QA", "DEVELOPER"], (role) => (role === "ADMIN" ? "Admin" : role === "QA" ? "QA" : "Developer"));
+const ROLE_OPTIONS = options(ROLE_VALUES, (role) => ROLE_LABELS[role as Role]);
 
 /** A field's value on the action: "title", or "changes.title". */
 export function getField(action: AssistantAction, key: string): unknown {
@@ -164,7 +165,7 @@ export function setField(action: AssistantAction, key: string, value: unknown): 
 export function describe(action: AssistantAction, links: Record<string, string>, people: Person[] = []) {
   const tc = (id: string) => labelFor(id, links) ?? "the test case";
   const person = (id: string) => people.find((p) => p.id === id)?.name ?? "the user";
-  const admins = people.filter((p) => p.role === "ADMIN").map((p) => ({ value: p.id, label: p.name }));
+  const owners = people.filter((p) => canAnswerPo(p.role)).map((p) => ({ value: p.id, label: p.name }));
   /** Only the changes the AI proposed, for an edit. */
   const changed = (keys: string[], changes: Record<string, unknown>) => keys.filter((key) => changes[key] !== undefined);
 
@@ -291,8 +292,8 @@ export function describe(action: AssistantAction, links: Record<string, string>,
         fields: [
           { key: "name", label: "Name", kind: "text", required: true },
           { key: "description", label: "Description", kind: "textarea" },
-          admins.length
-            ? { key: "productOwnerId", label: "Product owner", kind: "select", options: admins, required: true }
+          owners.length
+            ? { key: "productOwnerId", label: "Product owner", kind: "select", options: owners, required: true }
             : { key: "productOwnerId", label: "Product owner", kind: "people" },
           { key: "memberIds", label: "People in charge", kind: "people" },
           { key: "platforms", label: "Platforms", kind: "people" },

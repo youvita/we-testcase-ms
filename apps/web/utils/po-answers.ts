@@ -1,4 +1,4 @@
-import { answersQuestion, isAdmin } from "@/lib/permissions";
+import { answersQuestion, canAnswerPo } from "@/lib/permissions";
 
 /**
  * What the PO has answered on a case, and what is still to be put into it.
@@ -26,7 +26,7 @@ const time = (value: Date | string) => new Date(value).getTime();
 /** Whether a post starts a thread the PO's replies answer. */
 function asksThePo(comment: ThreadComment): boolean {
   if (comment.deletedAt || comment.answerToId) return false;
-  return comment.kind === "QUESTION" || (comment.kind === "COMMENT" && !isAdmin(comment.author.role));
+  return comment.kind === "QUESTION" || (comment.kind === "COMMENT" && !canAnswerPo(comment.author.role));
 }
 
 /** Thread id → the PO's answers in it, oldest first. */
@@ -35,7 +35,7 @@ export function poAnswers<T extends ThreadComment>(comments: T[]): Map<string, T
   const answers = new Map<string, T[]>();
   for (const comment of comments) {
     if (!comment.answerToId || comment.deletedAt || !roots.has(comment.answerToId)) continue;
-    // The PO's: an admin's, other than the one who asked.
+    // The PO's: a PO's or admin's, other than the one who asked.
     if (comment.kind !== "ANSWER" && !answersQuestion(comment.author, roots.get(comment.answerToId)!.author.id)) continue;
     answers.set(comment.answerToId, [...(answers.get(comment.answerToId) ?? []), comment]);
   }

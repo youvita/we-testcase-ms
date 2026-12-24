@@ -1,4 +1,4 @@
-import { ROLES } from "@/lib/constants";
+import { EDITOR_ROLES } from "@/lib/permissions";
 import { ok, readJson, route } from "@/lib/api";
 import { assertRequirementAccess } from "@/lib/project-access";
 import { requirementReviewSchema } from "@/lib/validations";
@@ -8,7 +8,7 @@ type Ctx = { params: Promise<{ requirementId: string }> };
 
 /** Settle what a new document version did to it: keep, remove, restore, merge, notSame. */
 export const POST = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (request, { params, user }) => {
     const { requirementId } = await params;
     await assertRequirementAccess(requirementId, user);

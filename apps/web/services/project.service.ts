@@ -7,6 +7,7 @@ import type { ProjectCreateOutput, ProjectOutput } from "@/lib/validations";
 import type { ProjectWithStats, StatusBreakdown } from "@/types";
 import { buildBreakdown } from "@/utils/stats";
 
+import { productOwnerEligible } from "./product-owner.service";
 import { addEnvironmentsToNewProject } from "./run-environment.service";
 
 const productOwnerSelect = {
@@ -171,12 +172,12 @@ function toProjectData(input: ProjectOutput) {
   };
 }
 
-/** The product owner is a PO, and POs are admins here: an active admin. */
+/** The product owner is an active PO, or an admin. */
 async function assertProductOwner(userId: string) {
   const eligible = await prisma.user.count({
-    where: { id: userId, isActive: true, role: "ADMIN" },
+    where: { id: userId, ...productOwnerEligible },
   });
-  if (!eligible) throw badRequest("Choose the product owner from the list — an active admin.");
+  if (!eligible) throw badRequest("Choose the product owner from the list — an active PO or admin.");
 }
 
 /** The default must be one of this project's own environments. */
@@ -359,10 +360,10 @@ export async function assertProjectExists(projectId: string) {
   return exists;
 }
 
-/** Who can be a project's product owner: the active admins, who are the POs. */
+/** Who can be a project's product owner: active POs, and admins. */
 export async function listProductOwnerCandidates() {
   return prisma.user.findMany({
-    where: { isActive: true, role: "ADMIN" },
+    where: productOwnerEligible,
     select: { id: true, name: true, email: true },
     orderBy: { name: "asc" },
   });

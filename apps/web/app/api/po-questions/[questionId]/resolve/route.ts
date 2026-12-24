@@ -1,4 +1,4 @@
-import { ROLES } from "@/lib/constants";
+import { EDITOR_ROLES } from "@/lib/permissions";
 import { ok, readJson, route } from "@/lib/api";
 import { poQuestionResolveSchema } from "@/lib/validations";
 import { assertPoQuestionAccess } from "@/lib/project-access";
@@ -8,7 +8,7 @@ type Ctx = { params: Promise<{ questionId: string }> };
 
 /** Settle a question for the PO — taking the open questions it settled off the list — or open it again. */
 export const POST = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (request, { params, user }) => {
     const { questionId } = await params;
     await assertPoQuestionAccess(questionId, user);

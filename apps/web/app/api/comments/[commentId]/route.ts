@@ -1,6 +1,6 @@
 import { commentEditSchema } from "@wetestcase/dto";
 
-import { ROLES } from "@/lib/constants";
+import { ALL_ROLES } from "@/lib/permissions";
 import { ok, readJson, route } from "@/lib/api";
 import { assertCommentAccess } from "@/lib/project-access";
 import { deleteComment, editComment } from "@/services/comment.service";
@@ -9,7 +9,7 @@ type Ctx = { params: Promise<{ commentId: string }> };
 
 /** Authors delete their own; the service enforces that, and admins override. */
 export const DELETE = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA, ROLES.DEVELOPER] },
+  { roles: ALL_ROLES },
   async (_request, { params, user }) => {
     const { commentId } = await params;
     await assertCommentAccess(commentId, user);
@@ -20,7 +20,7 @@ export const DELETE = route<Ctx>(
 
 /** Authors change their own text; the service enforces that, admins included. */
 export const PATCH = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA, ROLES.DEVELOPER] },
+  { roles: ALL_ROLES },
   async (request, { params, user }) => {
     const { commentId } = await params;
     await assertCommentAccess(commentId, user);

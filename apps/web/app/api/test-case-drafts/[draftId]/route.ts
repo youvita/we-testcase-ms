@@ -1,4 +1,4 @@
-import { ROLES } from "@/lib/constants";
+import { EDITOR_ROLES } from "@/lib/permissions";
 import { ok, readJson, route } from "@/lib/api";
 import { assertDraftAccess } from "@/lib/project-access";
 import { testCaseDraftSchema } from "@/lib/validations";
@@ -8,7 +8,7 @@ type Ctx = { params: Promise<{ draftId: string }> };
 
 /** Edit a draft before accepting it. */
 export const PATCH = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (request, { params, user }) => {
     const { draftId } = await params;
     await assertDraftAccess(draftId, user);

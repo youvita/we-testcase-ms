@@ -9,6 +9,7 @@
 
 export const ROLES = {
   ADMIN: "ADMIN",
+  PO: "PO",
   QA: "QA",
   DEVELOPER: "DEVELOPER",
 } as const;
@@ -17,8 +18,9 @@ export type Role = (typeof ROLES)[keyof typeof ROLES];
 
 export const ROLE_VALUES = Object.values(ROLES) as Role[];
 
+/** An unknown role gets the least access: Developer, which only reads. */
 export function toRole(value: string | null | undefined): Role {
-  return ROLE_VALUES.includes(value as Role) ? (value as Role) : ROLES.QA;
+  return ROLE_VALUES.includes(value as Role) ? (value as Role) : ROLES.DEVELOPER;
 }
 
 // ---------------------------------------------------------------------------

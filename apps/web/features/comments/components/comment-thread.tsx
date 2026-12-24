@@ -62,7 +62,7 @@ export function CommentThread({
   currentUserId: string;
   canComment: boolean;
   canModerate: boolean;
-  /** An admin — a PO — who can answer questions. */
+  /** A PO or an admin, who can answer questions. */
   canAnswer?: boolean;
   /**
    * The case's expected result and open questions, for those who edit cases:

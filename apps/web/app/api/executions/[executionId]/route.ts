@@ -1,4 +1,4 @@
-import { ROLES } from "@/lib/constants";
+import { EDITOR_ROLES } from "@/lib/permissions";
 import { ok, readJson, route } from "@/lib/api";
 import { assertExecutionAccess } from "@/lib/project-access";
 import { executionEditSchema } from "@/lib/validations";
@@ -14,7 +14,7 @@ type Ctx = { params: Promise<{ executionId: string }> };
  * refreshes the test case's denormalized status afterwards.
  */
 export const PATCH = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (request, { params, user }) => {
     const { executionId } = await params;
     await assertExecutionAccess(executionId, user);
@@ -33,7 +33,7 @@ export const PATCH = route<Ctx>(
  * once a developer has answered it; the service enforces both.
  */
 export const DELETE = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (_request, { params, user }) => {
     const { executionId } = await params;
     await assertExecutionAccess(executionId, user);

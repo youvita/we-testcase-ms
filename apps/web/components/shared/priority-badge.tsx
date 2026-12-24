@@ -148,6 +148,7 @@ export function ProjectStatusBadge({
 const ROLE_STYLES: Record<Role, string> = {
   ADMIN:
     "border-violet-500/30 bg-violet-500/10 text-violet-600 dark:text-violet-400",
+  PO: "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400",
   QA: "border-sky-500/30 bg-sky-500/10 text-sky-600 dark:text-sky-400",
   DEVELOPER: "border-border bg-muted text-muted-foreground",
 };

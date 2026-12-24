@@ -17,7 +17,8 @@ import { canAnswerPo, canAskPo, canManageTestCases, canVerifyRequirements } from
 import { requireProjectAccess } from "@/lib/project-access";
 import { requireUser } from "@/lib/session";
 import { listJobs } from "@/services/ai-job.service";
-import { listAdmins, listPoQuestions } from "@/services/clarification.service";
+import { listPoQuestions } from "@/services/clarification.service";
+import { listProjectPos } from "@/services/product-owner.service";
 import { listMentionable } from "@/services/mention.service";
 import { listModules } from "@/services/module.service";
 import { listSignInCases } from "@/services/automation-script.service";
@@ -47,7 +48,7 @@ export default async function RequirementsPage({
   const project = await getProject(projectId).catch(() => null);
   if (!project) notFound();
 
-  const [docs, requirements, ia, drafts, jobs, environments, signInCases, questions, admins, people, modules, { explore, generate, tab, focus, coverage: coverageParam }] =
+  const [docs, requirements, ia, drafts, jobs, environments, signInCases, questions, pos, people, modules, { explore, generate, tab, focus, coverage: coverageParam }] =
     await Promise.all([
       listRequirementDocs(projectId),
       listRequirements(projectId),
@@ -57,7 +58,7 @@ export default async function RequirementsPage({
       listRunEnvironments(projectId),
       listSignInCases(projectId),
       listPoQuestions(projectId),
-      listAdmins(),
+      listProjectPos(projectId, user.id),
       listMentionable(projectId),
       listModules(projectId),
       searchParams,
@@ -135,7 +136,7 @@ export default async function RequirementsPage({
         openGenerate={generate === "ia" && canManageTestCases(user.role)}
         questions={questions}
         po={{
-          admins,
+          pos,
           currentUserId: user.id,
           canAsk: canAskPo(user.role),
           canAnswer: canAnswerPo(user.role),

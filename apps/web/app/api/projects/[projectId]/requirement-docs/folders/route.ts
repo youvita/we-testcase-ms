@@ -1,4 +1,4 @@
-import { ROLES } from "@/lib/constants";
+import { EDITOR_ROLES } from "@/lib/permissions";
 import { ok, readJson, route } from "@/lib/api";
 import { assertProjectAccess } from "@/lib/project-access";
 import { requirementDocFolderRenameSchema } from "@/lib/validations";
@@ -8,7 +8,7 @@ type Ctx = { params: Promise<{ projectId: string }> };
 
 /** Rename a feature folder; its documents (and their requirements) follow. */
 export const PATCH = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (request, { params, user }) => {
     const { projectId } = await params;
     await assertProjectAccess(projectId, user);

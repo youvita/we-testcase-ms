@@ -2,6 +2,8 @@ import { prisma } from "@/lib/prisma";
 import { mentionedUsernames, type MentionablePerson } from "@/utils/mentions";
 import { shownUsername } from "@/utils/username";
 
+import { onProject } from "./product-owner.service";
+
 /** Active people who can open the project: only they can read the post. */
 function canOpen(projectId: string) {
   return {
@@ -9,9 +11,7 @@ function canOpen(projectId: string) {
     username: { not: null },
     OR: [
       { role: "ADMIN" as const },
-      { ownedProjects: { some: { id: projectId } } },
-      { createdProjects: { some: { id: projectId } } },
-      { projectRoles: { some: { projectId } } },
+      ...onProject(projectId),
     ],
   };
 }

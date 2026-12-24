@@ -5,20 +5,24 @@ import { NotificationBell } from "@/components/layout/notification-bell";
 import { RailNav } from "@/components/layout/sidebar-nav";
 import { UserGuideDialog } from "@/components/layout/user-guide-button";
 import { UserMenu } from "@/components/layout/user-menu";
+import { canManageUsers } from "@/lib/permissions";
 import { requireUser } from "@/lib/session";
+import { countPendingApprovals } from "@/services/user.service";
 
 export default async function AppLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   // Authoritative gate. The middleware only checks for a cookie's presence.
   const user = await requireUser();
+  // Sign-ups to approve, shown on the Users link.
+  const approvals = canManageUsers(user.role) ? await countPendingApprovals() : 0;
 
   return (
     <AssistantProvider user={{ id: user.id, name: user.name, role: user.role }}>
     <div className="group/shell min-h-screen bg-muted/30">
       {/* The menu as a rail on desktop; the mobile sheet shows it in full. */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-[4.5rem] lg:block">
-        <RailNav role={user.role} />
+        <RailNav role={user.role} approvals={approvals} />
       </aside>
 
       {/* A page may dock a column beside the rail ([data-docked-panel], e.g.
@@ -26,7 +30,7 @@ export default async function AppLayout({
           width the column sets in --docked-panel-w. */}
       <div className="lg:pl-[4.5rem] lg:group-has-[[data-docked-panel]]/shell:pl-[calc(4.5rem+var(--docked-panel-w,320px))]">
         <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b bg-background px-4 sm:px-6">
-          <MobileNav role={user.role} />
+          <MobileNav role={user.role} approvals={approvals} />
           <div className="flex-1" />
           <NotificationBell />
           <UserMenu user={user} />

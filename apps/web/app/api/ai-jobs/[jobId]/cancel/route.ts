@@ -1,4 +1,4 @@
-import { ROLES } from "@/lib/constants";
+import { EDITOR_ROLES } from "@/lib/permissions";
 import { ok, route } from "@/lib/api";
 import { prisma } from "@/lib/prisma";
 import { assertAiJobAccess } from "@/lib/project-access";
@@ -13,7 +13,7 @@ type Ctx = { params: Promise<{ jobId: string }> };
  * does not carry on for nothing.
  */
 export const POST = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (_request, { params, user }) => {
     const { jobId } = await params;
     await assertAiJobAccess(jobId, user);

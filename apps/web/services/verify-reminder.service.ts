@@ -4,15 +4,15 @@ import { badRequest, HttpError, notFound } from "@/lib/api";
 import { prisma } from "@/lib/prisma";
 import { formatRelative } from "@/utils/format";
 
-import { listAdmins } from "./clarification.service";
 import { mentionedPeople } from "./mention.service";
+import { listProjectPos } from "./product-owner.service";
 import { telegramVerifyReminder } from "./telegram.service";
 
 /**
  * Reminding the PO that requirements are waiting to be verified — test cases
  * drafted from an unverified requirement may test the wrong thing.
  *
- * It goes to the project's product owner, or every active admin while it has
+ * It goes to the project's product owner, or every PO on it while it has
  * none: in their bell, opening the requirements still to verify, and to the
  * team's Telegram chat. Anyone @mentioned in its message gets it too. At most
  * one an hour per project, so a PO is reminded,
@@ -33,7 +33,7 @@ export async function lastVerifyReminder(projectId: string): Promise<LastReminde
   return row ? { by: row.actor.name, at: row.createdAt.toISOString() } : null;
 }
 
-/** Who a reminder goes to: the project's PO, or every admin while it has none. */
+/** Who a reminder goes to: the project's product owner, or every PO on it while it has none. */
 async function poOf(projectId: string): Promise<{ id: string; name: string }[]> {
   const project = await prisma.project.findUnique({
     where: { id: projectId },
@@ -41,7 +41,7 @@ async function poOf(projectId: string): Promise<{ id: string; name: string }[]> 
   });
   if (!project) throw notFound("Project");
   const owner = project.productOwner;
-  return owner?.isActive ? [{ id: owner.id, name: owner.name }] : listAdmins();
+  return owner?.isActive ? [{ id: owner.id, name: owner.name }] : listProjectPos(projectId);
 }
 
 export async function remindToVerify(

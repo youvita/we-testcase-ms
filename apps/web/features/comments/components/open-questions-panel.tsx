@@ -27,7 +27,7 @@ export function OpenQuestionsPanel({
   text: string | null;
   /** Where they are kept. */
   note: string | null;
-  /** QA and admins. */
+  /** QA, POs and admins. */
   canEdit: boolean;
   /** The reader is the PO, whom the questions are for. */
   forPo: boolean;

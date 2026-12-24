@@ -1,4 +1,4 @@
-import { ROLES } from "@/lib/constants";
+import { EDITOR_ROLES } from "@/lib/permissions";
 import { ok, route } from "@/lib/api";
 import { assertProjectAccess } from "@/lib/project-access";
 import { importClientResults } from "@/services/client-results.service";
@@ -11,7 +11,7 @@ export const runtime = "nodejs";
 
 /** Record the results on a UAT checklist the client returned. */
 export const POST = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (request, { params, user }) => {
     const { projectId } = await params;
     await assertProjectAccess(projectId, user);

@@ -1,4 +1,4 @@
-import { ROLES } from "@/lib/constants";
+import { EDITOR_ROLES } from "@/lib/permissions";
 import { ok, readJson, route } from "@/lib/api";
 import { assertRequirementAccess } from "@/lib/project-access";
 import { requirementSchema } from "@/lib/validations";
@@ -17,7 +17,7 @@ export const GET = route<Ctx>({}, async (_request, { params, user }) => {
 });
 
 export const PATCH = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (request, { params, user }) => {
     const { requirementId } = await params;
     await assertRequirementAccess(requirementId, user);
@@ -28,7 +28,7 @@ export const PATCH = route<Ctx>(
 
 /** Unlinks it from its test cases; the cases themselves stay. */
 export const DELETE = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (_request, { params, user }) => {
     const { requirementId } = await params;
     await assertRequirementAccess(requirementId, user);

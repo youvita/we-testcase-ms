@@ -52,7 +52,8 @@ import { getJob } from "@/services/ai-job.service";
 import { getLatestScriptJob } from "@/services/ai-scripts.service";
 import { getAutomationScript, listSignInCases } from "@/services/automation-script.service";
 import { listComments } from "@/services/comment.service";
-import { listAdmins, listRequirementQuestionsForCase } from "@/services/clarification.service";
+import { listRequirementQuestionsForCase } from "@/services/clarification.service";
+import { listProjectPos } from "@/services/product-owner.service";
 import { listRunEnvironments } from "@/services/run-environment.service";
 import { scriptHelpersCode } from "@/services/script-helpers.service";
 import {
@@ -139,7 +140,7 @@ export default async function TestCaseDetailPage({
           ).map((row) => row.code),
         )
       : [];
-  const admins = requirementQuestions.length ? await listAdmins() : [];
+  const pos = requirementQuestions.length ? await listProjectPos(projectId, user.id) : [];
   const latestWriteJob = latestWrite ? await getJob(latestWrite.id) : null;
   // What the edit form offers; only for those who may edit.
   const editForm = canManageTestCases(user.role)
@@ -542,7 +543,7 @@ export default async function TestCaseDetailPage({
                   : undefined
               }
               po={{
-                admins,
+                pos,
                 currentUserId: user.id,
                 canAsk: canAskPo(user.role),
                 canAnswer: canAnswerPo(user.role),

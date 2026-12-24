@@ -1,5 +1,6 @@
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
+import { APIError } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
 import { username } from "better-auth/plugins";
 
@@ -50,9 +51,11 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
     minPasswordLength: 8,
-    // Phase 1 has no mail transport; accounts are usable immediately and an
-    // Admin manages who exists. Turn this on once SMTP is wired up.
+    // No mail transport yet: an Admin approves each sign-up instead. Turn
+    // this on once SMTP is wired up.
     requireEmailVerification: false,
+    // Signing up does not sign in: the account waits for approval first.
+    autoSignIn: false,
   },
 
   session: {
@@ -80,8 +83,48 @@ export const auth = betterAuth({
       isActive: {
         type: "boolean",
         required: false,
+        // A sign-up is let in by an Admin. Accounts an Admin creates set
+        // both of these themselves (services/user.service.ts).
+        defaultValue: false,
+        input: false,
+      },
+      pendingApproval: {
+        type: "boolean",
+        required: false,
         defaultValue: true,
         input: false,
+      },
+    },
+  },
+
+  databaseHooks: {
+    session: {
+      create: {
+        // After the password is checked, so this tells a stranger nothing.
+        before: async (session) => {
+          const user = await prisma.user.findUnique({
+            where: { id: session.userId },
+            select: { isActive: true, pendingApproval: true, declinedAt: true },
+          });
+          if (user?.pendingApproval) {
+            throw new APIError("FORBIDDEN", {
+              message: "Your account is waiting for an administrator to approve it.",
+              code: "ACCOUNT_PENDING_APPROVAL",
+            });
+          }
+          if (user && !user.isActive && user.declinedAt) {
+            throw new APIError("FORBIDDEN", {
+              message: "Your sign-up request was declined. Contact an administrator if you think this is a mistake.",
+              code: "SIGN_UP_DECLINED",
+            });
+          }
+          if (user && !user.isActive) {
+            throw new APIError("FORBIDDEN", {
+              message: "That account has been disabled. Contact an administrator.",
+              code: "ACCOUNT_DISABLED",
+            });
+          }
+        },
       },
     },
   },

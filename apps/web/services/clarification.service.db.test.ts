@@ -78,7 +78,7 @@ describe("asking the PO", () => {
 
     await expect(
       askPoQuestion(project.id, qa, { requirementId: requirement.id, body: "?", toUserId: qa.id }),
-    ).rejects.toThrow("Questions go to an admin");
+    ).rejects.toThrow("Questions go to the project's PO");
   });
 
   it("refuses a requirement from another project, and a draft already reviewed", async () => {
@@ -135,7 +135,7 @@ describe("answering", () => {
     await expect(resolvePoQuestion(asked.id, as(developer), true)).rejects.toThrow("Only the person who asked");
 
     const question = await caseQuestion(testCase.id, qa.id, "Limit?");
-    await expect(answerQuestion(question.id, as(developer), "No idea")).rejects.toThrow("Only an admin");
+    await expect(answerQuestion(question.id, as(developer), "No idea")).rejects.toThrow("Only a PO or an admin");
     const answer = await answerQuestion(question.id, as(po), "50.");
     await expect(answerQuestion(answer.id, as(po), "again")).rejects.toThrow("Question");
   });
@@ -297,8 +297,8 @@ describe("an admin asking another admin", () => {
   it("is refused when there is no other admin to ask", async () => {
     const { project, testCase, po, otherAdmin } = await setUp();
     await prisma.user.update({ where: { id: otherAdmin.id }, data: { isActive: false } });
-    await expect(postComment(testCase.id, as(po), { body: "Anyone?", question: true })).rejects.toThrow(/no other admin/);
-    await expect(askPoQuestion(project.id, as(po), { requirementId: (await setUpRequirement(project.id)).id, body: "?" })).rejects.toThrow(/no other admin/);
+    await expect(postComment(testCase.id, as(po), { body: "Anyone?", question: true })).rejects.toThrow(/no other PO/);
+    await expect(askPoQuestion(project.id, as(po), { requirementId: (await setUpRequirement(project.id)).id, body: "?" })).rejects.toThrow(/no other PO/);
   });
 });
 

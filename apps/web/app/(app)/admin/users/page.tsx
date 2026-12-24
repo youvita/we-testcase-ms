@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { PageTour } from "@/components/coach-marks/tours";
 import { Breadcrumbs } from "@/components/layout/breadcrumbs";
 import { PageHeader } from "@/components/shared/page-header";
+import { ApprovalRequests } from "@/features/users/components/approval-requests";
 import { CreateUserButton } from "@/features/users/components/user-form-dialog";
 import { UserTable } from "@/features/users/components/user-table";
 import { ROLE_VALUES, ROLES, type Role } from "@/lib/constants";
@@ -14,18 +15,22 @@ export const metadata: Metadata = { title: "Users" };
 /** Plural role labels for the summary row; "QA" is already a plural-safe label. */
 const ROLE_COUNT_LABELS: Record<Role, (count: number) => string> = {
   ADMIN: (count) => `${count} ${count === 1 ? "Admin" : "Admins"}`,
+  PO: (count) => `${count} ${count === 1 ? "PO" : "POs"}`,
   QA: (count) => `${count} QA`,
   DEVELOPER: (count) => `${count} ${count === 1 ? "Developer" : "Developers"}`,
 };
 
 export default async function AdminUsersPage() {
   const admin = await requireRole(ROLES.ADMIN);
-  const users = await listUsers();
+  const everyone = await listUsers();
+  const waiting = everyone.filter((user) => user.pendingApproval);
+  const users = everyone.filter((user) => !user.pendingApproval);
 
   // Derived from the list we already have — no extra service call.
   // `PublicUser.role` is already narrowed to Role by the service.
-  const counts: Record<Role, number> = { ADMIN: 0, QA: 0, DEVELOPER: 0 };
-  for (const user of users) {
+  const counts: Record<Role, number> = { ADMIN: 0, PO: 0, QA: 0, DEVELOPER: 0 };
+  const accounts = users.filter((user) => !user.declinedAt);
+  for (const user of accounts) {
     counts[user.role] += 1;
   }
   const summary = ROLE_VALUES.filter((role) => counts[role] > 0)
@@ -39,7 +44,7 @@ export default async function AdminUsersPage() {
 
       <PageHeader
         title="Users"
-        description="Create accounts, change roles and disable access for your team."
+        description="Create accounts, approve sign-ups, change roles and disable access for your team."
         actions={
           <span data-tour="users-add" className="inline-flex">
             <CreateUserButton />
@@ -47,12 +52,13 @@ export default async function AdminUsersPage() {
         }
       >
         <p className="text-sm text-muted-foreground">
-          {users.length === 0
+          {accounts.length === 0
             ? "No accounts yet."
-            : `${users.length} ${users.length === 1 ? "account" : "accounts"} — ${summary}`}
+            : `${accounts.length} ${accounts.length === 1 ? "account" : "accounts"} — ${summary}`}
         </p>
       </PageHeader>
 
+      <ApprovalRequests users={waiting} />
       <UserTable users={users} currentUserId={admin.id} />
     </div>
   );

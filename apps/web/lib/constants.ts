@@ -34,6 +34,7 @@ export {
 
 export const ROLE_LABELS: Record<import("@wetestcase/dto").Role, string> = {
   ADMIN: "Admin",
+  PO: "PO",
   QA: "QA",
   DEVELOPER: "Developer",
 };
@@ -43,6 +44,7 @@ export const ROLE_DESCRIPTIONS: Record<
   string
 > = {
   ADMIN: "Manages users and all projects",
+  PO: "Verifies requirements, answers questions and accepts test cases, on their projects",
   QA: "Creates projects, imports and executes test cases",
   DEVELOPER: "Reviews failures, comments and flags fixes for retest",
 };

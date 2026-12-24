@@ -2,12 +2,13 @@ import type { Prisma } from "@prisma/client";
 
 import { prisma, type Tx } from "@/lib/prisma";
 import { badRequest, forbidden, notFound } from "@/lib/api";
-import { answersQuestion, isAdmin } from "@/lib/permissions";
+import { answersQuestion, canAnswerPo } from "@/lib/permissions";
 import type { Role } from "@/lib/constants";
 import type { CommentWithAuthor } from "@/types";
 import { withoutQuestions } from "@/utils/open-questions";
 import { withFiles, type PreparedFile } from "./attachment.service";
 import { saveCaseQuestions } from "./case-questions.service";
+import { listProjectPos } from "./product-owner.service";
 import { telegramQuestionAsked, telegramQuestionReplied } from "./telegram.service";
 import type {
   NotificationDto,
@@ -20,8 +21,7 @@ import type {
 /**
  * Asking the PO, and the answer coming back.
  *
- * POs are admins here. QA — or an admin, of another admin such as the
- * project's PO — asks about a requirement or a review draft, which
+ * QA — or a PO or an admin, of another PO — asks about a requirement or a review draft, which
  * have no discussion of their own, so the questions are PoQuestions answered
  * in place. Accepting a draft copies its questions into the case's
  * discussion as comments of their own kind, still answerable there. The
@@ -37,30 +37,21 @@ const commentInclude = {
   attachments: true,
 } as const;
 
-/** Whom QA can ask: every active admin. */
-export async function listAdmins() {
-  return prisma.user.findMany({
-    where: { role: "ADMIN", isActive: true },
-    orderBy: { name: "asc" },
-    select: { id: true, name: true },
-  });
+/** The POs a question goes to — one, or all — never the asker. */
+async function recipientsFor(projectId: string, askerId: string, toUserId: string | undefined): Promise<string[]> {
+  const pos = await listProjectPos(projectId, askerId);
+  if (pos.length === 0) throw badRequest(NO_PO_TO_ASK);
+  if (!toUserId) return pos.map((po) => po.id);
+  if (!pos.some((po) => po.id === toUserId)) {
+    throw badRequest("Questions go to the project's PO — pick one from the list, or ask every PO.");
+  }
+  return [toUserId];
 }
 
-/** The admins a question goes to — one, or all — never the asker. */
-async function recipientsFor(askerId: string, toUserId: string | undefined): Promise<string[]> {
-  const admins = await listAdmins();
-  if (toUserId && !admins.some((admin) => admin.id === toUserId)) {
-    throw badRequest("Questions go to an admin — pick one from the list, or ask every admin.");
-  }
-  const recipients = (toUserId ? [toUserId] : admins.map((admin) => admin.id)).filter((id) => id !== askerId);
-  if (recipients.length === 0) {
-    throw badRequest("There is no other admin to ask. Add the PO as an admin user first.");
-  }
-  return recipients;
-}
+export const NO_PO_TO_ASK = "There is no other PO to ask. Add one to the project's people first.";
 
 function assertCanAnswer(role: Role) {
-  if (!isAdmin(role)) throw forbidden("Only an admin — the PO — answers questions");
+  if (!canAnswerPo(role)) throw forbidden("Only a PO or an admin answers questions");
 }
 
 // ---------------------------------------------------------------------------
@@ -68,7 +59,7 @@ function assertCanAnswer(role: Role) {
 // ---------------------------------------------------------------------------
 
 /**
- * An admin answers. The question is marked answered — the first answer
+ * A PO answers. The question is marked answered — the first answer
  * settles it, later ones add to it — and its author is told. Notifications
  * about the question are marked read for whoever answers it: they acted on it.
  */
@@ -93,7 +84,7 @@ export async function answerQuestion(
   if (!question || question.kind !== "QUESTION" || question.deletedAt) throw notFound("Question");
   assertCanAnswer(answerer.role);
   if (question.authorId === answerer.id) {
-    throw badRequest("You asked this question: another admin — the PO — answers it. Reply to add to it.");
+    throw badRequest("You asked this question: another PO answers it. Reply to add to it.");
   }
 
   const saved = await withFiles(question.testCase.projectId, files, (attachments) => prisma.$transaction(async (tx) => {
@@ -296,7 +287,7 @@ export async function askPoQuestion(
     if (draft.status !== "PENDING") throw badRequest("This draft has already been reviewed — ask on its test case.");
   }
   const toUserId = input.toUserId || undefined;
-  const recipients = await recipientsFor(asker.id, toUserId);
+  const recipients = await recipientsFor(projectId, asker.id, toUserId);
 
   const saved = await prisma.$transaction(async (tx) => {
     const question = await tx.poQuestion.create({
@@ -325,8 +316,8 @@ export async function askPoQuestion(
 }
 
 /**
- * A message under a question. From an admin it answers: the asker, and QA
- * who followed up, are told. From QA it follows up: the admins already in
+ * A message under a question. From a PO it answers: the asker, and QA
+ * who followed up, are told. From QA it follows up: the POs already in
  * the conversation are told — or, before any has answered, those asked.
  * Either way a resolved question opens again, and the writer's own
  * notifications about it are marked read: they have acted on them.
@@ -340,6 +331,7 @@ export async function replyToPoQuestion(
     where: { id: questionId },
     select: {
       id: true,
+      projectId: true,
       askerId: true,
       questionToId: true,
       answeredAt: true,
@@ -348,18 +340,18 @@ export async function replyToPoQuestion(
   });
   if (!question) throw notFound("Question");
 
-  // An admin answers — unless it is the admin who asked, following up.
+  // A PO answers — unless it is the one who asked, following up.
   const fromPo = answersQuestion(author, question.askerId);
   const repliers = question.replies.map((reply) => reply.author);
   let recipients: string[];
   if (fromPo) {
     recipients = [question.askerId, ...repliers.filter((r) => !answersQuestion(r, question.askerId)).map((r) => r.id)];
   } else {
-    const admins = [
+    const asked = [
       ...repliers.filter((r) => answersQuestion(r, question.askerId)).map((r) => r.id),
       ...(question.questionToId ? [question.questionToId] : []),
     ];
-    recipients = admins.length ? admins : (await listAdmins()).map((admin) => admin.id);
+    recipients = asked.length ? asked : (await listProjectPos(question.projectId, author.id)).map((po) => po.id);
   }
   recipients = [...new Set(recipients)].filter((id) => id !== author.id);
 
@@ -396,7 +388,7 @@ export async function replyToPoQuestion(
 }
 
 /**
- * Settle a question, or open it again: the asker, or an admin. Settling can
+ * Settle a question, or open it again: the asker, a PO or an admin. Settling can
  * take the open questions it answered off its requirement's — or pending
  * draft's — list, so the case no longer shows them as waiting on the PO.
  */
@@ -415,8 +407,8 @@ export async function resolvePoQuestion(
     },
   });
   if (!question) throw notFound("Question");
-  if (question.askerId !== actor.id && !isAdmin(actor.role)) {
-    throw forbidden("Only the person who asked, or an admin, can settle a question");
+  if (question.askerId !== actor.id && !canAnswerPo(actor.role)) {
+    throw forbidden("Only the person who asked, a PO or an admin can settle a question");
   }
   return prisma.$transaction(async (tx) => {
     const updated = await tx.poQuestion.update({

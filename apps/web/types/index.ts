@@ -57,7 +57,7 @@ export type {
 export type PublicUser = Omit<
   Pick<
     User,
-    "id" | "name" | "email" | "image" | "role" | "isActive" | "createdAt"
+    "id" | "name" | "email" | "image" | "role" | "isActive" | "pendingApproval" | "declinedAt" | "createdAt"
   >,
   "role"
 > & {
@@ -144,7 +144,7 @@ export type CommentWithAuthor = Comment & {
   author: Pick<User, "id" | "name" | "email" | "image" | "role">;
   /** Set on a withdrawn comment; `body` is blanked out when it is. */
   deletedBy: Pick<User, "id" | "name"> | null;
-  /** A question's addressee, when it went to one admin rather than all. */
+  /** A question's addressee, when it went to one PO rather than all. */
   questionTo?: Pick<User, "id" | "name"> | null;
   /** Who put a question's answer into the case, or said it needed no change. */
   settledBy?: Pick<User, "id" | "name"> | null;

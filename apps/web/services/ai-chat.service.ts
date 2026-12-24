@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { canAnswerPo } from "@/lib/permissions";
 import { notFound } from "@/lib/api";
 
 /**
@@ -113,7 +114,7 @@ function questionLines(questions: Question[], full: boolean): string[] {
     const lines = [`PO question by ${question.asker.name} (${state}): ${clip(question.body, 600)}`];
     if (full) {
       for (const reply of question.replies) {
-        lines.push(`  ↳ ${reply.author.name}${reply.author.role === "ADMIN" ? " (PO)" : ""}: ${clip(reply.body, 600)}`);
+        lines.push(`  ↳ ${reply.author.name}${canAnswerPo(reply.author.role) ? " (PO)" : ""}: ${clip(reply.body, 600)}`);
       }
     } else if (question.replies.length) {
       lines.push(`  ↳ ${question.replies.length} repl${question.replies.length === 1 ? "y" : "ies"}`);

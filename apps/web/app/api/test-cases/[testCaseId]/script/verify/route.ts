@@ -1,4 +1,4 @@
-import { ROLES } from "@/lib/constants";
+import { EDITOR_ROLES } from "@/lib/permissions";
 import { ok, route } from "@/lib/api";
 import { assertTestCaseAccess } from "@/lib/project-access";
 import { verifyAutomationScript } from "@/services/automation-script.service";
@@ -10,7 +10,7 @@ type Ctx = { params: Promise<{ testCaseId: string }> };
  * failures will then be recorded on the case.
  */
 export const POST = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (_request, { params, user }) => {
     const { testCaseId } = await params;
     await assertTestCaseAccess(testCaseId, user);

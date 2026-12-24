@@ -1,4 +1,4 @@
-import { ROLES } from "@/lib/constants";
+import { EDITOR_ROLES } from "@/lib/permissions";
 import { ok, readJson, route } from "@/lib/api";
 import { assertTestCaseAccess } from "@/lib/project-access";
 import { scriptWritingSchema } from "@/lib/validations";
@@ -12,7 +12,7 @@ type Ctx = { params: Promise<{ testCaseId: string }> };
  * never saved on its own.
  */
 export const POST = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (request, { params, user }) => {
     const { testCaseId } = await params;
     await assertTestCaseAccess(testCaseId, user);

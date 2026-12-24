@@ -1,4 +1,4 @@
-import { ROLES } from "@/lib/constants";
+import { EDITOR_ROLES } from "@/lib/permissions";
 import { ok, readJson, route } from "@/lib/api";
 import { assertRunEnvironmentAccess } from "@/lib/project-access";
 import { runEnvironmentSchema } from "@/lib/validations";
@@ -10,7 +10,7 @@ import {
 type Ctx = { params: Promise<{ environmentId: string }> };
 
 export const PATCH = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (request, { params, user }) => {
     const { environmentId } = await params;
     await assertRunEnvironmentAccess(environmentId, user);
@@ -20,7 +20,7 @@ export const PATCH = route<Ctx>(
 );
 
 export const DELETE = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (_request, { params, user }) => {
     const { environmentId } = await params;
     await assertRunEnvironmentAccess(environmentId, user);
