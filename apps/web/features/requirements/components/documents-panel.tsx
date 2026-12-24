@@ -371,7 +371,6 @@ export function DocumentsPanel({
             <span className="truncate font-medium">{doc.title}</span>
             <Badge variant="outline">{doc.iaManaged ? "IA" : doc.kind}</Badge>
             {doc.version > 1 && <Badge variant="secondary">v{doc.version}</Badge>}
-            {doc.devRequestId && <Badge variant="secondary">Development request</Badge>}
             {doc.iaSource && <Badge variant="secondary">Used for the IA</Badge>}
           </div>
           <p className="truncate text-xs text-muted-foreground">

@@ -15,7 +15,7 @@ import type {
   RequirementReviewInput,
   RequirementSnapshot,
 } from "@wetestcase/dto";
-import { DEV_REQUEST_HEAD_CHARS, readDevRequest } from "@/utils/dev-request";
+import { DEV_REQUEST_HEAD_CHARS, englishDevRequest, readDevRequest } from "@/utils/dev-request";
 import { API_SPEC_MARKER } from "@/utils/openapi-markdown";
 import { findMatch, sameRequirementText } from "@/utils/requirement-match";
 
@@ -136,9 +136,10 @@ export async function createRequirementDoc(
   },
 ) {
   await assertProjectExists(projectId);
+  const content = englishDevRequest(input.content);
   // The same file again adds nothing, and regenerating the IA from it would only reword it.
   const same = await prisma.requirementDoc.findFirst({
-    where: { projectId, iaManaged: false, charCount: input.content.length, content: input.content },
+    where: { projectId, iaManaged: false, charCount: content.length, content },
     select: { title: true, version: true },
   });
   if (same) {
@@ -147,7 +148,7 @@ export async function createRequirementDoc(
     );
   }
   // Sent again, or uploaded from its bundle too: one document per request.
-  const request = readDevRequest(input.content);
+  const request = readDevRequest(content);
   if (request) {
     const [sameId] = [...(await devRequestDocs(projectId))].filter(([, one]) => one.id === request.id);
     if (sameId) {
@@ -164,8 +165,8 @@ export async function createRequirementDoc(
       kind: input.kind,
       folder: input.folder?.trim() || null,
       fileName: input.fileName,
-      content: input.content,
-      charCount: input.content.length,
+      content,
+      charCount: content.length,
     },
     select: { id: true },
   });
@@ -382,7 +383,8 @@ export async function addRequirementDocVersion(
     select: { id: true, version: true, fileName: true, content: true, charCount: true },
   });
   if (!doc) throw notFound("Document");
-  if (doc.content === input.content) {
+  const content = englishDevRequest(input.content);
+  if (doc.content === content) {
     throw badRequest("This text is the same as the current version");
   }
 
@@ -401,8 +403,8 @@ export async function addRequirementDocVersion(
       where: { id: docId },
       data: {
         version: { increment: 1 },
-        content: input.content,
-        charCount: input.content.length,
+        content,
+        charCount: content.length,
         fileName: input.fileName,
       },
       select: { id: true, version: true },

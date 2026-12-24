@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { detectDocKind } from "./document-kind";
-import { devRequestTitle, isDevRequestName, readDevRequest } from "./dev-request";
+import { devRequestTitle, englishDevRequest, isDevRequestName, readDevRequest } from "./dev-request";
 
 const FRONT = `---
 id: DR-261222-001
@@ -45,5 +45,34 @@ describe("development requests from WE-ADP Builder", () => {
     expect(isDevRequestName("dev-request.md")).toBe(true);
     expect(isDevRequestName("expected-back.md")).toBe(false);
     expect(isDevRequestName("DR-261222-001.xlsx")).toBe(false);
+  });
+
+  it("puts the Builder's labels in English and leaves the planner's words alone", () => {
+    const text = `# DR-261224-003 Branch search
+
+| 시스템 | WB |
+| # | 요구사항 | 성격 | 비고 |
+| 1 | 지점 이름으로 검색한다 | 개발 | — |
+
+## 5. 완료 조건
+
+- [필수] FR-01 지점 요구사항을 저장한다
+- \`screens/WB/a/to-be.html\` — 이렇게 바꿔 주세요 — 수정한 화면
+해당 항목이 없습니다.
+### 지점 완료 조건`;
+    expect(englishDevRequest(text)).toBe(`# DR-261224-003 Branch search
+
+| System | WB |
+| # | Requirements | Type | Notes |
+| 1 | 지점 이름으로 검색한다 | Development | — |
+
+## 5. Completion conditions
+
+- [Required] FR-01 지점 요구사항을 저장한다
+- \`screens/WB/a/to-be.html\` — Please change to this — updated screen
+None.
+### 지점 완료 조건`);
+    // Only development requests: another Korean document keeps its headings.
+    expect(englishDevRequest("# 대출 FRD\n\n## 요구사항")).toBe("# 대출 FRD\n\n## 요구사항");
   });
 });

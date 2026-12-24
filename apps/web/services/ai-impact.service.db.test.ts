@@ -6,7 +6,7 @@ import { createProject, createTestCase, resetDatabase } from "@/test/db";
 
 import { decideImpact, getDocImpact, startImpactCheck } from "./ai-impact.service";
 import { startGeneration } from "./ai-requirements.service";
-import { createRequirementDoc, listRequirementDocs } from "./requirement.service";
+import { addRequirementDocVersion, createRequirementDoc, listRequirementDocs } from "./requirement.service";
 import { createAssistantDraft } from "./test-case-draft.service";
 
 vi.mock("./claude-connection.service", () => ({ requireClaudeToken: async () => "test-token" }));
@@ -257,6 +257,20 @@ describe("development requests that all have an FR-01", () => {
     await expect(createAssistantDraft(project.id, user.id, { ...draft, requirementIds: ["FR-01"] })).rejects.toThrow(/more than one document/);
     const { id } = await createAssistantDraft(project.id, user.id, { ...draft, requirementIds: [first.id] });
     expect((await prisma.testCaseDraft.findUniqueOrThrow({ where: { id } })).requirementIds).toEqual([first.id]);
+  });
+
+  it("saves the Builder's labels in English, in a new version too", async () => {
+    const { user, docId } = await setup();
+    const korean = DR.replace("The Total", "## 요구사항\n\nThe Total");
+    await addRequirementDocVersion(docId, user.id, { fileName: null, content: korean });
+    const doc = await prisma.requirementDoc.findUniqueOrThrow({ where: { id: docId } });
+    expect(doc.content).toContain("## Requirements\n");
+    expect(doc.charCount).toBe(doc.content.length);
+    // The same file again is still the same text.
+    await expect(addRequirementDocVersion(docId, user.id, { fileName: null, content: korean })).rejects.toThrow(/same as the current/);
+
+    await finished((await startImpactCheck(docId, user, {})).id);
+    expect(prompts.at(-1)).toContain("- Write in English.");
   });
 
   it("refuses the same request twice, however it was exported", async () => {

@@ -193,9 +193,10 @@ ${listing}
  * names), and what a tester can check apart from it, as completion conditions.
  */
 const DEV_REQUEST_RULES = `- This is a development request for one change, from WE-ADP Builder. Its requirements often name code (classes, parameters, fields) no tester sees. List the behaviour they lead to instead, and leave out a requirement that is only about code.
-- Its completion conditions ("완료 조건", or listed under "제약 및 참고") are the acceptance criteria: put each under the requirement it checks, with its values. One no listed requirement fits is a requirement of its own.
+- Its completion conditions ("Completion conditions" / "완료 조건", or listed under "Constraints and notes" / "제약 및 참고") are the acceptance criteria: put each under the requirement it checks, with its values. One no listed requirement fits is a requirement of its own.
 - code: the number of the requirement the behaviour comes from — "FR-01" as written, and "FR-01" also for row 1 of a numbered table. For a completion condition of its own: "AC-01", "AC-02"….
-- Skip how the request is sent, received and returned ("전송 정보", "개발 완료 후 반환", file structures).
+- Skip how the request is sent, received and returned (delivery details, what to return after development, file structures).
+- Write in English, whatever language the document is in, the section included. Keep on-screen text (labels, messages) as the product shows it.
 - openQuestions: also say what the change leaves open for a case it does not mention, only when the text itself raises it.
 `;
 
@@ -226,8 +227,7 @@ Rules:
 - openQuestions: what a tester would need answered — missing error messages, unclear limits, undefined roles, contradictions. One per line starting "- ". Leave empty when there are none.
 - section: the heading the requirement sits under.
 - Skip what is not testable: background, goals, glossary, revision history, roadmap.
-- Write in the same language as the document.
-${options.devRequest ? DEV_REQUEST_RULES : ""}- An API reference, with one "###" section per operation and an "Identifier:" line in each: one requirement per operation. Its code is the Identifier exactly as written (e.g. "GET /pets/{petId}"); its title says what the operation does; its description names the endpoint, the authentication and the request fields that matter; its acceptanceCriteria list each documented response — status code and the fields or rule it checks — and the request constraints (required fields, enums, limits) a tester should violate on purpose; its section is the "##" group. Do not merge operations or split one.
+${options.devRequest ? DEV_REQUEST_RULES : "- Write in the same language as the document.\n"}- An API reference, with one "###" section per operation and an "Identifier:" line in each: one requirement per operation. Its code is the Identifier exactly as written (e.g. "GET /pets/{petId}"); its title says what the operation does; its description names the endpoint, the authentication and the request fields that matter; its acceptanceCriteria list each documented response — status code and the fields or rule it checks — and the request constraints (required fields, enums, limits) a tester should violate on purpose; its section is the "##" group. Do not merge operations or split one.
 
 Answer with JSON only, in exactly this shape:
 {"requirements":[{"code":"","title":"","description":"","acceptanceCriteria":"","openQuestions":"","section":""}]}

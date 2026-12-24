@@ -5,6 +5,7 @@ import { badRequest, conflict, notFound } from "@/lib/api";
 import { AiError, askClaude, parseJsonReply } from "@/lib/claude";
 import { prisma, type Tx } from "@/lib/prisma";
 import type { SessionUser } from "@/lib/session";
+import { readDevRequest } from "@/utils/dev-request";
 import { addQuestions } from "@/utils/open-questions";
 import {
   PLATFORMS,
@@ -137,6 +138,8 @@ You judge only by what the document says. You never invent behaviour, and never 
 
 type DocForPrompt = {
   title: string;
+  /** A development request: what is written new for it is in English. */
+  devRequest: boolean;
   content: string;
   requirements: { id: string; code: string; title: string }[];
 };
@@ -190,7 +193,7 @@ Leave out every case that would still pass and still be right after the change, 
 
 Rules:
 - tcId: exactly as listed.
-- reason: one sentence for QA, naming what in the document makes the case wrong.
+- reason: one sentence for QA, naming what in the document makes the case wrong.${doc.devRequest ? " In English, as are the questions." : ""}
 - title, preconditions, steps, expectedResult (UPDATE only): the full new text of each field that changes, null for each that stays. Change only what the document affects; keep the rest word for word, in the same language, style and numbering. Use the document's exact values. A tester sees only the running product: never put class, parameter or field names from code in a case.
 - questions: what the PO has to settle before this case can pass or fail for sure, when the document leaves it open for this case; [] when nothing is open. Do not guess the answer in the case's text.
 ${REQUIREMENT_CODES_RULE(doc)}
@@ -235,7 +238,7 @@ Rules:
 - testType: FUNCTIONAL unless another type clearly fits. priority: one of ${PRIORITIES.join(", ")}, by business impact.
 - openQuestions: what the PO has to settle first, one per line starting "- "; empty when nothing is open.
 ${REQUIREMENT_CODES_RULE(doc)}
-- Write in the language of the existing cases.
+- Write in ${doc.devRequest ? "English" : "the language of the existing cases"}.
 
 Answer with JSON only, in exactly this shape:
 {"newCases":[{"reason":"","requirementCodes":[""],"module":"","subModule":"","platform":"","title":"","preconditions":"","steps":[""],"expectedResult":"","openQuestions":"","testType":"FUNCTIONAL","priority":"MEDIUM"}]}`;
@@ -323,7 +326,7 @@ function batchCases(cases: CaseRow[]): CaseRow[][] {
 defineJob(KIND, async (job) => {
   const input = impactCheckSchema.parse(job.input ?? {});
   if (!job.docId) throw notFound("Document");
-  const doc = await prisma.requirementDoc.findUnique({
+  const found = await prisma.requirementDoc.findUnique({
     where: { id: job.docId },
     select: {
       title: true,
@@ -337,7 +340,8 @@ defineJob(KIND, async (job) => {
       },
     },
   });
-  if (!doc) throw notFound("Document");
+  if (!found) throw notFound("Document");
+  const doc = { ...found, devRequest: readDevRequest(found.content) !== null };
   const projectId = job.projectId;
 
   return async ({ token, progress, setResult, throwIfCancelled, signal }) => {

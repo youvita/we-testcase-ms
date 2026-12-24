@@ -14,6 +14,7 @@ import {
   IA_PRIORITIES,
   IA_TEXT_FIELDS,
 } from "@wetestcase/dto";
+import { readDevRequest } from "@/utils/dev-request";
 import { splitDocument } from "@/utils/document-text";
 import {
   changeCounts,
@@ -129,6 +130,8 @@ function draftPrompt(options: {
   background?: string;
   ia: IaItemDto[];
   instructions?: string;
+  /** A development request from WE-ADP Builder: read into English. */
+  devRequest: boolean;
   text: string;
 }) {
   const background = options.background
@@ -162,7 +165,7 @@ Rules:
 - Return every item this part describes, new or already in the IA, and the module and feature each one sits under (with their Item IDs), so every item's parent is in the IA or in your answer.
 - For an item already in the IA, give only the fields this text changes: what it says differently, or adds. Leave every other field empty — also one this text says the same as the IA above, in other words. Never reword a field, and never add open questions to an item this text does not change. An item this text describes just as the IA has it: give only its code, parentCode, level and name, with every other field empty.
 - A module has only its name and, if the document gives one, a description.
-- Write in the same language as the document.
+- Write in ${options.devRequest ? "English, whatever language the document is in" : "the same language as the document"}.
 
 Answer with JSON only, in exactly this shape:
 {"items":[{"code":"","parentCode":null,"level":"","name":"","changeType":"","description":"","navigationPath":"","steps":"","nextScreen":"","rules":"","userRole":"","priority":"","openQuestions":""}]}
@@ -278,6 +281,7 @@ defineJob("DRAFT_IA", async (job) => {
       splitDocument(doc.content, PART_CHARS).map((part) => ({
         title: doc.title,
         text: part,
+        devRequest: readDevRequest(doc.content) !== null,
         blanksOnly: takenIn.has(doc.content.trim()),
       })),
     );
@@ -304,6 +308,7 @@ defineJob("DRAFT_IA", async (job) => {
           background,
           ia: working,
           instructions: input.instructions,
+          devRequest: part.devRequest,
           text: part.text,
         }),
       });
