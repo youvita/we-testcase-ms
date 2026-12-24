@@ -214,13 +214,19 @@ model User {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
-  /// One of ADMIN | QA | DEVELOPER. Kept as a String rather than a Prisma enum
+  /// One of ADMIN | PO | QA | DEVELOPER. Kept as a String rather than a Prisma enum
   /// because the Better Auth adapter writes this column through its generic
   /// additional-fields mechanism, which only round-trips scalars reliably.
   /// Always validate through `roleSchema` in lib/validations.ts.
   role String @default("QA")
 
   isActive Boolean @default(true)
+
+  /// Signed up by themselves and not let in yet: `isActive` is false until an
+  /// Admin approves them, which clears this. Tells them from a disabled account.
+  pendingApproval Boolean @default(false)
+  /// When an Admin declined their sign-up; cleared if one lets them in after all.
+  declinedAt      DateTime?
 
   /// Their own Telegram, connected from Your account: notifications reach
   /// them there as private messages from the bot. `telegramChatId` is the
@@ -476,7 +482,7 @@ model TestCase {
   site           WebSite  @default(WEB)
 
   /// Signed off as ready for PMs to test with. A case from AI drafts is
-  /// signed off by the Admin (the QA Lead) who accepted it; one written by
+  /// signed off by the PO or Admin who accepted it; one written by
   /// hand or imported is signed off as it is made.
   signedOffAt   DateTime? @default(now())
   signedOffById String?
@@ -614,7 +620,7 @@ model Comment {
   /// A plain comment, a question for the PO, or a PO's answer to one.
   kind CommentKind @default(COMMENT)
 
-  /// A question's addressee: one admin, or null for every admin.
+  /// A question's addressee: one PO, or null for every PO.
   questionToId String?
   questionTo   User?     @relation("CommentQuestionTo", fields: [questionToId], references: [id], onDelete: SetNull)
   /// When a question was first answered; null while it waits.
@@ -651,7 +657,7 @@ enum CommentKind {
 }
 
 enum NotificationKind {
-  /// QA asked this admin (or every admin) to clarify a case.
+  /// QA asked this PO (or every PO) to clarify a case.
   QUESTION_ASKED
   /// An admin answered this person's question.
   QUESTION_ANSWERED
@@ -1241,7 +1247,7 @@ model PoQuestion {
 
   askerId      String
   asker        User    @relation("PoQuestionAsker", fields: [askerId], references: [id], onDelete: Cascade)
-  /// One admin, or null for every admin.
+  /// One PO, or null for every PO.
   questionToId String?
   questionTo   User?   @relation("PoQuestionTo", fields: [questionToId], references: [id], onDelete: SetNull)
 

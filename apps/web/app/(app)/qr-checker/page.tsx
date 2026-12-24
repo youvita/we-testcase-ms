@@ -11,7 +11,7 @@ export const metadata: Metadata = { title: "KHQR checker" };
 export default async function QrCheckerPage() {
   await requireUser();
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <div className="space-y-6">
       <Breadcrumbs items={[{ label: "KHQR checker" }]} />
       <PageHeader
         title="KHQR checker"

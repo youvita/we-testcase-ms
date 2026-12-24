@@ -1,4 +1,4 @@
-import { ROLES } from "@/lib/constants";
+import { EDITOR_ROLES } from "@/lib/permissions";
 import { ok, readJson, route } from "@/lib/api";
 import { projectAccessWhere } from "@/lib/project-access";
 import { projectCreateSchema } from "@/lib/validations";
@@ -21,7 +21,7 @@ export const GET = route({}, async (request, { user }) => {
 });
 
 export const POST = route(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (request, { user }) => {
     const body = projectCreateSchema.parse(await readJson(request));
     const project = await createProject(body, user.id);

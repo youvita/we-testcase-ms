@@ -1,4 +1,4 @@
-import { ROLES } from "@/lib/constants";
+import { ALL_ROLES } from "@/lib/permissions";
 import { badRequest, ok, readJson, route } from "@/lib/api";
 import { isMultipart } from "@/lib/document-upload";
 import { assertTestCaseAccess } from "@/lib/project-access";
@@ -25,7 +25,7 @@ export const GET = route<Ctx>({}, async (_request, { params, user }) => {
  * opinion rather than a test result, so it leaves the audit trail intact.
  */
 export const POST = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA, ROLES.DEVELOPER] },
+  { roles: ALL_ROLES },
   async (request, { params, user }) => {
     const { testCaseId } = await params;
     await assertTestCaseAccess(testCaseId, user);

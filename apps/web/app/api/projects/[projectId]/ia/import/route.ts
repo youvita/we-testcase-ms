@@ -1,4 +1,4 @@
-import { ROLES } from "@/lib/constants";
+import { EDITOR_ROLES } from "@/lib/permissions";
 import { badRequest, ok, route } from "@/lib/api";
 import { assertProjectAccess } from "@/lib/project-access";
 import { importIaWorkbook } from "@/services/ia-template.service";
@@ -10,7 +10,7 @@ export const runtime = "nodejs";
 const MAX_BYTES = 20 * 1024 * 1024;
 
 /** A filled-in IA template (multipart, under `file`), as a proposal to review. */
-export const POST = route<Ctx>({ roles: [ROLES.ADMIN, ROLES.QA] }, async (request, { params, user }) => {
+export const POST = route<Ctx>({ roles: EDITOR_ROLES }, async (request, { params, user }) => {
   const { projectId } = await params;
   await assertProjectAccess(projectId, user);
   const form = await request.formData().catch(() => {

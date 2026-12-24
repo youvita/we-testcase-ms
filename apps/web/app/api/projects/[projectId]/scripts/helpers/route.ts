@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { ROLES } from "@/lib/constants";
+import { EDITOR_ROLES } from "@/lib/permissions";
 import { ok, readJson, route } from "@/lib/api";
 import { assertProjectAccess } from "@/lib/project-access";
 import { getScriptHelpers, MAX_HELPERS_CHARS, saveScriptHelpers } from "@/services/script-helpers.service";
@@ -18,7 +18,7 @@ export const GET = route<Ctx>({}, async (_request, { params, user }) => {
 
 /** Replace them. Same roles as editing a script. */
 export const PUT = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (request, { params, user }) => {
     const { projectId } = await params;
     await assertProjectAccess(projectId, user);

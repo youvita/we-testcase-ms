@@ -1,4 +1,4 @@
-import { ROLES } from "@/lib/constants";
+import { EDITOR_ROLES } from "@/lib/permissions";
 import { ok, readJson, route } from "@/lib/api";
 import { assertProjectAccess } from "@/lib/project-access";
 import { iaLinkSaveSchema } from "@/lib/validations";
@@ -8,7 +8,7 @@ type Ctx = { params: Promise<{ projectId: string }> };
 
 /** "Link to IA": cases verifying no IA item, and the AI's matches to review. */
 export const GET = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (_request, { params, user }) => {
     const { projectId } = await params;
     await assertProjectAccess(projectId, user);
@@ -18,7 +18,7 @@ export const GET = route<Ctx>(
 
 /** Save the matches QA kept, as links to the IA's requirements. Only adds links. */
 export const POST = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (request, { params, user }) => {
     const { projectId } = await params;
     await assertProjectAccess(projectId, user);

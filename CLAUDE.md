@@ -22,7 +22,7 @@ npm install
 docker compose up -d                 # Postgres on host port 5434 (+ claude-bridge on 127.0.0.1:8788)
 npm run db:generate                  # Prisma client
 npm run db:migrate                   # prisma migrate dev; db:deploy applies only
-npm run db:seed                      # demo data: admin@/qa@/dev@example.com, Password123!
+npm run db:seed                      # demo data: admin@/po@/qa@/dev@example.com, Password123!
 npm run dev                          # http://localhost:3000
 
 npm run typecheck                    # dto + web + runner
@@ -45,7 +45,7 @@ Automation runner in dev: `docker compose --profile automation up -d runner` (ne
 ## Architecture rules
 
 - **Route handlers and pages never touch `prisma` directly.** They call a service in `apps/web/services/`, which owns the queries and the business rules. Every API route is wrapped in `route({ roles }, handler)` from `lib/api.ts`. It authenticates, checks roles and turns thrown `HttpError` / Zod / Prisma errors into the `{ ok, data | error, fieldErrors }` envelope (`ok()`, `fail()`, `notFound()`, `forbidden()`, `conflict()`…). Handlers also call `assert*Access` from `lib/project-access.ts` for project-scoped resources and parse bodies with DTO schemas.
-- **Permissions live in `lib/permissions.ts`.** Roles are Admin, QA and Developer (read-only, but may comment). Don't compare role strings inline. `User.role` is a `String` validated by `roleSchema`, and users are created only through Better Auth's sign-up API.
+- **Permissions live in `lib/permissions.ts`.** Roles are Admin, PO, QA and Developer (read-only, but may comment); routes use its `EDITOR_ROLES`, `PO_ROLES` and `ALL_ROLES`. Don't compare role strings inline. `User.role` is a `String` validated by `roleSchema`, and users are created only through Better Auth. A sign-up is `pendingApproval` and inactive until an Admin approves it.
 - **`middleware.ts` only checks that a session cookie exists.** Pages re-check with `requireUser`/`requireRole`, and API routes are checked by `route()`.
 - **`TestCase.status` is denormalized** and written only by `recordExecution` in `services/execution.service.ts`, in the same transaction as the history row. Execution history is append-only. `TestCase.projectId` is denormalized as well (TC IDs are unique per project).
 - **TC IDs use the `natural_sort` ICU collation** (TC-2 < TC-10). Postgres must be built with ICU, which `postgres:16-alpine` is.

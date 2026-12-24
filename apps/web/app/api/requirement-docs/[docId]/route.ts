@@ -1,4 +1,4 @@
-import { ROLES } from "@/lib/constants";
+import { EDITOR_ROLES } from "@/lib/permissions";
 import { badRequest, ok, readJson, route } from "@/lib/api";
 import { assertRequirementDocAccess } from "@/lib/project-access";
 import { requirementDocUpdateSchema } from "@/lib/validations";
@@ -30,7 +30,7 @@ export const GET = route<Ctx>({}, async (request, { params, user }) => {
 
 /** Move it to another feature folder, or out of any (`folder: null`). */
 export const PATCH = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (request, { params, user }) => {
     const { docId } = await params;
     await assertRequirementDocAccess(docId, user);
@@ -40,7 +40,7 @@ export const PATCH = route<Ctx>(
 );
 
 export const DELETE = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (_request, { params, user }) => {
     const { docId } = await params;
     await assertRequirementDocAccess(docId, user);

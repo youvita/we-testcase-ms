@@ -1,4 +1,4 @@
-import { ROLES } from "@/lib/constants";
+import { EDITOR_ROLES } from "@/lib/permissions";
 import { ok, readJson, route } from "@/lib/api";
 import { assertProjectAccess, projectAccessWhere } from "@/lib/project-access";
 import { projectCopySchema } from "@/lib/validations";
@@ -8,7 +8,7 @@ type Ctx = { params: Promise<{ projectId: string }> };
 
 /** The projects this viewer could copy into. */
 export const GET = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (_request, { params, user }) => {
     const { projectId } = await params;
     await assertProjectAccess(projectId, user);
@@ -21,7 +21,7 @@ export const GET = route<Ctx>(
  * reading here: a project the viewer cannot open is "not found" either way.
  */
 export const POST = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (request, { params, user }) => {
     const { projectId } = await params;
     const body = projectCopySchema.parse(await readJson(request));

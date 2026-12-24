@@ -1,4 +1,4 @@
-import { ROLES } from "@/lib/constants";
+import { EDITOR_ROLES } from "@/lib/permissions";
 import { ok, readJson, route } from "@/lib/api";
 import { assertProjectAccess } from "@/lib/project-access";
 import {
@@ -34,7 +34,7 @@ export const GET = route<Ctx>({}, async (request, { params, user }) => {
 });
 
 export const POST = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (request, { params, user }) => {
     const { projectId } = await params;
     await assertProjectAccess(projectId, user);
@@ -49,7 +49,7 @@ export const POST = route<Ctx>(
  * the path so the service can scope the delete to it.
  */
 export const DELETE = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (request, { params, user }) => {
     const { projectId } = await params;
     await assertProjectAccess(projectId, user);
@@ -60,7 +60,7 @@ export const DELETE = route<Ctx>(
 
 /** Bulk move into a sub-module (or out of any), ids in the body as above. */
 export const PATCH = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (request, { params, user }) => {
     const { projectId } = await params;
     await assertProjectAccess(projectId, user);

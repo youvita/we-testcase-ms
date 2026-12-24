@@ -1,6 +1,6 @@
 import { trashActionSchema } from "@wetestcase/dto";
 
-import { ROLES } from "@/lib/constants";
+import { EDITOR_ROLES } from "@/lib/permissions";
 import { ok, readJson, route } from "@/lib/api";
 import { assertProjectAccess } from "@/lib/project-access";
 import { listTrash, purgeTestCases } from "@/services/test-case.service";
@@ -16,7 +16,7 @@ export const GET = route<Ctx>({}, async (_request, { params, user }) => {
 
 /** Delete forever: the cases named in `ids`, or the whole Trash without them. */
 export const DELETE = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (request, { params, user }) => {
     const { projectId } = await params;
     await assertProjectAccess(projectId, user);

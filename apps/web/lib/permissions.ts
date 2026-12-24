@@ -1,4 +1,4 @@
-import { ROLES, type Role } from "@/lib/constants";
+import { ROLES, ROLE_VALUES, type Role } from "@/lib/constants";
 
 /**
  * Single source of truth for "who may do what".
@@ -8,8 +8,23 @@ import { ROLES, type Role } from "@/lib/constants";
  * guarantee is enforced in exactly one place.
  */
 
+/** Everyone signed in. */
+export const ALL_ROLES: readonly Role[] = ROLE_VALUES;
+/** Those who change projects, requirements and test cases, and record results. */
+export const EDITOR_ROLES: readonly Role[] = [ROLES.ADMIN, ROLES.PO, ROLES.QA];
+/** Those who decide what is right: verify, answer questions, accept drafts. */
+export const PO_ROLES: readonly Role[] = [ROLES.ADMIN, ROLES.PO];
+
+function isOneOf(roles: readonly Role[], role: string | undefined | null): boolean {
+  return roles.includes(role as Role);
+}
+
 export function isAdmin(role: Role | string | undefined | null): boolean {
   return role === ROLES.ADMIN;
+}
+
+export function isPO(role: Role | string | undefined | null): boolean {
+  return role === ROLES.PO;
 }
 
 export function isQA(role: Role | string | undefined | null): boolean {
@@ -22,17 +37,17 @@ export function isDeveloper(role: Role | string | undefined | null): boolean {
 
 /** Create/rename/delete projects and modules. */
 export function canManageProjects(role: Role | string | undefined | null) {
-  return isAdmin(role) || isQA(role);
+  return isOneOf(EDITOR_ROLES, role);
 }
 
 /** Import Excel, create/edit/delete test cases. */
 export function canManageTestCases(role: Role | string | undefined | null) {
-  return isAdmin(role) || isQA(role);
+  return isOneOf(EDITOR_ROLES, role);
 }
 
 /** Record an execution result, comment, or screenshot. */
 export function canExecuteTests(role: Role | string | undefined | null) {
-  return isAdmin(role) || isQA(role);
+  return isOneOf(EDITOR_ROLES, role);
 }
 
 /**
@@ -43,31 +58,36 @@ export function canExecuteTests(role: Role | string | undefined | null) {
  * to protect.
  */
 export function canComment(role: Role | string | undefined | null) {
-  return isAdmin(role) || isQA(role) || isDeveloper(role);
+  return isOneOf(ALL_ROLES, role);
 }
 
 /**
- * Ask the PO to clarify a requirement, draft or case — QA, and admins too:
- * admins are the POs, and one asks another (the project's PO, say). A
- * question is answered by an admin other than the one who asked it.
+ * Ask the PO to clarify a requirement, draft or case — QA, and POs and
+ * admins too: one PO asks another. A question is answered by a PO or an
+ * admin other than the one who asked it.
  */
 export function canAskPo(role: Role | string | undefined | null) {
-  return isQA(role) || isAdmin(role);
+  return isOneOf(EDITOR_ROLES, role);
 }
 
-/** Whether a reply answers a question: from an admin, not the one who asked. */
+/** Whether a reply answers a question: from a PO or an admin, not the one who asked. */
 export function answersQuestion(author: { id: string; role: Role | string }, askerId: string) {
-  return isAdmin(author.role) && author.id !== askerId;
+  return canAnswerPo(author.role) && author.id !== askerId;
 }
 
-/** Answer such a question. POs are admins. */
+/** Answer such a question. */
 export function canAnswerPo(role: Role | string | undefined | null) {
-  return isAdmin(role);
+  return isOneOf(PO_ROLES, role);
 }
 
 /** The PO confirms requirements before their drafts can become test cases. */
 export function canVerifyRequirements(role: Role | string | undefined | null) {
-  return isAdmin(role);
+  return isOneOf(PO_ROLES, role);
+}
+
+/** Accept AI drafts as test cases: the sign-off that they are ready to test. */
+export function canAcceptDrafts(role: Role | string | undefined | null) {
+  return isOneOf(PO_ROLES, role);
 }
 
 /**
@@ -79,23 +99,23 @@ export function canVerifyRequirements(role: Role | string | undefined | null) {
  * line they draw.
  */
 export function canSetFixStatus(role: Role | string | undefined | null) {
-  return isAdmin(role) || isDeveloper(role);
+  return isOneOf(PO_ROLES, role) || isDeveloper(role);
 }
 
 /**
  * Claim a case as being retested.
  *
- * QA's own step in the hand-off, and only theirs: a developer cannot know that
+ * A tester's own step in the hand-off, and only theirs: a developer cannot know that
  * someone has started re-running the case. It says nothing about the outcome —
  * recording the execution does that, and clears this back to none.
  */
 export function canMarkRetesting(role: Role | string | undefined | null) {
-  return isAdmin(role) || isQA(role);
+  return isOneOf(EDITOR_ROLES, role);
 }
 
 /** Download Excel/PDF reports. Developers may read reports too. */
 export function canExportReports(role: Role | string | undefined | null) {
-  return isAdmin(role) || isQA(role) || isDeveloper(role);
+  return isOneOf(ALL_ROLES, role);
 }
 
 /** Manage user accounts and role assignment. */
@@ -105,5 +125,5 @@ export function canManageUsers(role: Role | string | undefined | null) {
 
 /** Everyone signed in may read test data. */
 export function canViewTestData(role: Role | string | undefined | null) {
-  return isAdmin(role) || isQA(role) || isDeveloper(role);
+  return isOneOf(ALL_ROLES, role);
 }

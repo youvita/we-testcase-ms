@@ -16,8 +16,8 @@ import { ResolveQuestionButton } from "./resolve-question-button";
 
 /** What the Requirements page needs to ask and answer questions. */
 export type PoContext = {
-  /** Every active admin — the people who can answer. */
-  admins: { id: string; name: string }[];
+  /** The POs — the people who can answer. */
+  pos: { id: string; name: string }[];
   currentUserId: string;
   canAsk: boolean;
   canAnswer: boolean;
@@ -77,7 +77,7 @@ function PoQuestionThread({
   const collapsed = resolved && !showResolved;
   const canReply = (po.canAsk || po.canAnswer) && !resolved;
   const canSettle = po.canAnswer || question.asker.id === po.currentUserId;
-  // An admin answers — but not the admin who asked: they follow up.
+  // A PO answers — but not the one who asked: they follow up.
   const answering = po.canAnswer && question.asker.id !== po.currentUserId;
 
   async function reply() {

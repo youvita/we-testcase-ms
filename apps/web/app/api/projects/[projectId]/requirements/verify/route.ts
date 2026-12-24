@@ -1,4 +1,4 @@
-import { ROLES } from "@/lib/constants";
+import { PO_ROLES } from "@/lib/permissions";
 import { ok, readJson, route } from "@/lib/api";
 import { assertProjectAccess } from "@/lib/project-access";
 import { requirementVerifySchema } from "@/lib/validations";
@@ -8,9 +8,9 @@ type Ctx = { params: Promise<{ projectId: string }> };
 
 /**
  * The PO confirms requirements are right (`verified: true`, the default) or
- * takes that back. Admins only: they are the product owners here.
+ * takes that back. POs, and admins.
  */
-export const POST = route<Ctx>({ roles: [ROLES.ADMIN] }, async (request, { params, user }) => {
+export const POST = route<Ctx>({ roles: PO_ROLES }, async (request, { params, user }) => {
   const { projectId } = await params;
   await assertProjectAccess(projectId, user);
   const { ids, verified } = requirementVerifySchema.parse(await readJson(request));

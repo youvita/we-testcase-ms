@@ -16,8 +16,9 @@ export const TITLE = "WeTestCase";
 export const SUBTITLE = "User guide";
 
 export const ROLES = [
-  { role: "Admin", can: "Manages users and every project. Also the product owner (PO) and the PM: verifies requirements, answers questions about them, and accepts test cases. A project's PO must be an Admin." },
-  { role: "QA", can: "Creates projects, writes and imports test cases, runs them and records results, reviews AI drafts." },
+  { role: "Admin", can: "Runs the system: approves and manages users, opens every project, deletes projects. Can do everything a PO can." },
+  { role: "PO", can: "For the product owner, the PM and the QA Lead, on the projects they are in: verifies requirements, answers questions about them, and accepts test cases. Can also do what QA does." },
+  { role: "QA", can: "Creates projects, writes and imports test cases, runs them and records results." },
   { role: "Developer", can: "Reviews failures, joins the discussion on a case and marks fixes ready for retest." },
 ];
 
@@ -28,7 +29,7 @@ export const SECTIONS = [
     path: "/login",
     signedOut: true,
     intro:
-      "Sign in with your email address or your username, and your password. Your account is created by an Admin, who gives you a temporary password; you can also create an account yourself, which starts with the QA role.",
+      "Sign in with your email address or your username, and your password. Your account is created by an Admin, who gives you a temporary password; you can also sign up yourself, and sign in once an Admin has approved you and chosen your role.",
     tasks: [
       {
         title: "Sign in",
@@ -42,6 +43,7 @@ export const SECTIONS = [
     tips: [
       "Forgot your password? Ask an Admin: they can set a new one from **Users**. There is no email reset.",
       "If you see “That account has been disabled”, an Admin has switched your account off.",
+      "If you see “Your account is waiting for an administrator to approve it”, ask your Admin: they approve it on **Users**.",
     ],
   },
   {
@@ -53,7 +55,7 @@ export const SECTIONS = [
     callouts: [
       { target: "nav-dashboard", label: "Dashboard", text: "Progress across every project." },
       { target: "nav-projects", label: "Projects", text: "Where the work lives: each project's test cases, requirements, runs and reports." },
-      { target: "nav-admin-users", label: "Users", text: "Admins only: add people, set roles, reset passwords." },
+      { target: "nav-admin-users", label: "Users", text: "Admins only: add and approve people, set roles, reset passwords." },
       { target: "user-guide", label: "User guide", text: "This guide: read it in the app, or download the PDF." },
       { target: "notifications", label: "Notifications", text: "Answers to your questions, replies to your comments, and fixes ready to retest. A number shows how many are unread." },
       { target: "account", label: "Your account", text: "Profile, password, Claude subscription and the on-screen guide." },
@@ -91,7 +93,7 @@ export const SECTIONS = [
     id: "projects",
     title: "Projects",
     path: "/projects",
-    intro: "All the projects you can see. QA and Admins create projects; Developers see the projects they are in charge of.",
+    intro: "All the projects you can see. Admins, POs and QA create projects; everyone but Admins sees only the projects they are in.",
     callouts: [
       { target: "projects-new", label: "New project", text: "Create a project." },
       { target: "projects-find", label: "Find a project", text: "Search by name, description or version, and filter by status." },
@@ -305,8 +307,17 @@ export const SECTIONS = [
         steps: [
           "Choose **Add user**.",
           "Enter the full name, a username, the email and a temporary password (at least 8 characters).",
-          "Choose the role — Admin, QA or Developer — and create the account.",
+          "Choose the role — Admin, PO, QA or Developer — and create the account.",
           "Give them their username or email and the temporary password; they can change the password after signing in.",
+        ],
+      },
+      {
+        title: "Approve a sign-up",
+        steps: [
+          "A number on **Users** in the menu shows how many people are waiting.",
+          "Check the name and email at the top of the page, and choose their role.",
+          "Choose **Approve** to let them in, or **Decline**: they are told when they try to sign in. Delete a declined person from the list to let them sign up again.",
+          "Tell them they can sign in: the app does not send an email.",
         ],
       },
     ],

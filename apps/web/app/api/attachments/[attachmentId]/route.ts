@@ -1,4 +1,4 @@
-import { ROLES } from "@/lib/constants";
+import { EDITOR_ROLES } from "@/lib/permissions";
 import { badRequest, ok, route } from "@/lib/api";
 import { prisma } from "@/lib/prisma";
 import { assertAttachmentAccess } from "@/lib/project-access";
@@ -9,7 +9,7 @@ type Ctx = { params: Promise<{ attachmentId: string }> };
 export const runtime = "nodejs";
 
 export const DELETE = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (_request, { params, user }) => {
     const { attachmentId } = await params;
     await assertAttachmentAccess(attachmentId, user);

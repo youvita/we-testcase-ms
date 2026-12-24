@@ -142,7 +142,7 @@ export function RequirementsPanel({
   requirements: RequirementDto[];
   platforms: Platform[];
   canManage: boolean;
-  /** An admin — the PO — who confirms requirements are right. */
+  /** A PO or an admin, who confirms requirements are right. */
   canVerify?: boolean;
   generating: boolean;
   startAi: StartAi;
@@ -829,7 +829,7 @@ export function RequirementsPanel({
                                 ask={{ url: `/api/projects/${projectId}/po-questions`, extra: { requirementId: req.id } }}
                                 where="under this requirement"
                                 label={questionsFor(req.id).length ? "New question" : undefined}
-                                admins={po.admins.filter((admin) => admin.id !== po.currentUserId)}
+                                pos={po.pos}
                                 currentUserId={po.currentUserId}
                                 openQuestions={req.openQuestions}
                               />

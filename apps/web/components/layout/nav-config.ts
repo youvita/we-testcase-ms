@@ -16,6 +16,8 @@ export type NavItem = {
   roles?: readonly Role[];
   /** Match nested routes as active (e.g. /projects/abc under /projects). */
   matchNested?: boolean;
+  /** Shows how many sign-ups wait for approval. */
+  showsApprovals?: boolean;
 };
 
 export const NAV_ITEMS: NavItem[] = [
@@ -33,6 +35,7 @@ export const NAV_ITEMS: NavItem[] = [
     icon: Users,
     roles: [ROLES.ADMIN],
     matchNested: true,
+    showsApprovals: true,
   },
 ];
 

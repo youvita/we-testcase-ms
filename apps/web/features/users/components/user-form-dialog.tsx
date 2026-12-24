@@ -119,7 +119,7 @@ function RoleField({
       {value && !error && (
         <p className="text-xs text-muted-foreground">
           {ROLE_DESCRIPTIONS[value]}
-          {value === "ADMIN" && ". For the PO, the PM and the QA Lead: they verify requirements and answer questions about them."}
+          {value === ROLES.PO && ". For the PO, the PM and the QA Lead."}
         </p>
       )}
       <FieldError message={error} />

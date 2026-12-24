@@ -43,7 +43,7 @@ export function AppTour({ userId, name, role }: { userId: string; name: string; 
           {
             target: ["nav-admin-users", "nav-menu"],
             title: "Users",
-            body: "Add people, choose their role — Admin, QA or Developer — and reset a forgotten password.",
+            body: "Add people, approve sign-ups, choose their role — Admin, PO, QA or Developer — and reset a forgotten password.",
           },
         ]
       : []),

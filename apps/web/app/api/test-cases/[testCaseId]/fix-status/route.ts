@@ -1,4 +1,4 @@
-import { ROLES } from "@/lib/constants";
+import { ALL_ROLES } from "@/lib/permissions";
 import { ok, readJson, route } from "@/lib/api";
 import { assertTestCaseAccess } from "@/lib/project-access";
 import { fixStatusSchema } from "@/lib/validations";
@@ -14,7 +14,7 @@ type Ctx = { params: Promise<{ testCaseId: string }> };
  * service decides — see `canSetFixStatus` and `canMarkRetesting`.
  */
 export const PATCH = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA, ROLES.DEVELOPER] },
+  { roles: ALL_ROLES },
   async (request, { params, user }) => {
     const { testCaseId } = await params;
     await assertTestCaseAccess(testCaseId, user);

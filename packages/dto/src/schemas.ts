@@ -27,7 +27,7 @@ import {
 
 export const roleSchema = z.enum(
   ROLE_VALUES as [string, ...string[]],
-) as z.ZodEnum<["ADMIN", "QA", "DEVELOPER"]>;
+) as z.ZodEnum<["ADMIN", "PO", "QA", "DEVELOPER"]>;
 
 export const executionStatusSchema = z.enum(EXECUTION_STATUSES);
 export const testTypeSchema = z.enum(TEST_TYPES);
@@ -156,7 +156,7 @@ export const projectSchema = z
       .nullish()
       .transform((v) => (v === "" || v === "none" ? null : v)),
     status: projectStatusSchema.default("PLANNING"),
-    /** The product owner (an admin): required — new comments on cases go to them. */
+    /** The product owner (a PO or an admin): required — new comments on cases go to them. */
     productOwnerId: z
       .string({ required_error: "Choose the product owner", invalid_type_error: "Choose the product owner" })
       .trim()
@@ -463,7 +463,7 @@ export type CommentEditInput = z.infer<typeof commentEditSchema>;
 /** A post sent with files: then the text may be left empty. */
 export const commentWithFilesSchema = commentSchema.extend({ body: trimmed(4000) });
 
-/** Ask the PO about a case: one admin, or every admin when `toUserId` is empty. */
+/** Ask the PO about a case: one of them, or every PO when `toUserId` is empty. */
 export const questionSchema = z.object({
   body: trimmed(4000).min(1, "Write the question first"),
   toUserId: z

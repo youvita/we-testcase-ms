@@ -252,7 +252,7 @@ export type RequirementDto = {
   testCases: { id: string; tcId: string; status: ExecutionStatus; needsCheck: boolean }[];
   /** Pending AI drafts that would cover this requirement. */
   pendingDraftCount: number;
-  /** When the PO (an admin) confirmed its text, and who; null while not. */
+  /** When the PO confirmed its text, and who; null while not. */
   verifiedAt: string | null;
   verifiedBy: { id: string; name: string } | null;
 };
@@ -281,14 +281,14 @@ export type PoQuestionDto = {
   requirementId: string | null;
   draftId: string | null;
   asker: { id: string; name: string; image: string | null };
-  /** One admin, or null when every admin was asked. */
+  /** One PO, or null when every PO was asked. */
   questionTo: { id: string; name: string } | null;
   /** The PO's answers and QA's follow-ups, oldest first. */
   replies: {
     id: string;
     body: string;
     createdAt: string;
-    /** `isPo`: written by an admin — an answer rather than a follow-up. */
+    /** `isPo`: written by a PO or an admin — an answer rather than a follow-up. */
     author: { id: string; name: string; image: string | null; isPo: boolean };
   }[];
   /**

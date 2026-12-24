@@ -114,6 +114,7 @@ accounts — one per role:
 | Email                 | Password       | Role      |
 | --------------------- | -------------- | --------- |
 | `admin@example.com`   | `Password123!` | Admin     |
+| `po@example.com`      | `Password123!` | PO        |
 | `qa@example.com`      | `Password123!` | QA        |
 | `dev@example.com`     | `Password123!` | Developer |
 
@@ -169,21 +170,35 @@ Enforced centrally in [`lib/permissions.ts`](lib/permissions.ts) — API routes
 and pages both derive their decisions from it, so the read-only guarantee lives
 in one place.
 
-| Capability                  | Admin | QA  | Developer |
-| --------------------------- | :---: | :-: | :-------: |
-| View projects & test cases  |   ✓   |  ✓  |     ✓     |
-| View results, comments, screenshots | ✓ | ✓ |     ✓     |
-| Download Excel/PDF reports  |   ✓   |  ✓  |     ✓     |
-| Create/edit projects & modules |  ✓  |  ✓  |     —     |
-| Import Excel, edit test cases |  ✓  |  ✓  |     —     |
-| Check a KHQR image          |   ✓   |  ✓  |     ✓     |
-| Record execution results    |   ✓   |  ✓  |     —     |
-| Delete a project            |   ✓   |  —  |     —     |
-| Manage users and roles      |   ✓   |  —  |     —     |
+| Capability                          | Admin | PO  | QA  | Developer |
+| ----------------------------------- | :---: | :-: | :-: | :-------: |
+| Open projects                       | all   | own | own |    own    |
+| View cases, results, comments, screenshots | ✓ | ✓ |  ✓  |     ✓     |
+| Comment on test cases               |   ✓   |  ✓  |  ✓  |     ✓     |
+| Download Excel/PDF reports          |   ✓   |  ✓  |  ✓  |     ✓     |
+| Check a KHQR image                  |   ✓   |  ✓  |  ✓  |     ✓     |
+| Create/edit projects & modules      |   ✓   |  ✓  |  ✓  |     —     |
+| Import Excel, edit test cases       |   ✓   |  ✓  |  ✓  |     —     |
+| Requirements, AI drafts, automation |   ✓   |  ✓  |  ✓  |     —     |
+| Record execution results            |   ✓   |  ✓  |  ✓  |     —     |
+| Edit or delete someone else's result |  ✓   |  —  |  —  |     —     |
+| Mark a case as retesting            |   ✓   |  ✓  |  ✓  |     —     |
+| Set the other fix statuses          |   ✓   |  ✓  |  —  |     ✓     |
+| Ask the PO                          |   ✓   |  ✓  |  ✓  |     —     |
+| Answer as the PO, verify requirements, accept drafts | ✓ | ✓ | — | — |
+| Delete a project                    |   ✓   |  —  |  —  |     —     |
+| Manage users and roles, approve sign-ups | ✓ | —  |  —  |     —     |
 
-New sign-ups get the **QA** role. Roles are assigned by an Admin — `role` is
-declared `input: false` in the Better Auth config, so a client cannot choose its
-own role at sign-up.
+"Own" projects are those a person created, is the product owner of, or is in
+charge of. The PO role is for the PO, the PM and the QA Lead; a project can have
+several. Questions go to the POs on the project, or to the Admins while it has
+none. An unknown role is treated as Developer.
+
+Someone who signs up at `/register` cannot sign in until an Admin approves them
+on **Users** and chooses their role. A declined sign-up is kept as **Declined**, so
+the person is told when they sign in; approve it later, or delete it to let them
+sign up again. `role`, `isActive` and `pendingApproval` are
+declared `input: false` in the Better Auth config, so a client cannot set its own.
 
 ---
 
@@ -601,6 +616,8 @@ app, not a CDN.
   (lengths count characters, not bytes), required tags, CRC, currency, amount
   and expiry.
 - A QR that cannot be read is tried again at 2×, 3× and 4× (`utils/qr-decode.ts`).
+- The result shows the QR drawn again from the same bytes, a BOM included, to
+  scan with a real banking app.
 - It checks the format only, not that the account exists or a bank will accept
   the payment.
 
@@ -733,5 +750,5 @@ Mac mini: push to `main` deploys via GitHub Actions. Manual helpers remain
   or swap `services/attachment.service.ts` for object storage. The attachment
   row is the source of truth, so a missing file returns 404 rather than crashing.
 - **No email transport.** Email verification and password reset are disabled;
-  an Admin creates accounts and sets passwords.
+  an Admin creates or approves accounts and sets passwords.
 - **Import is capped** at 5,000 data rows and 10 MB per file.

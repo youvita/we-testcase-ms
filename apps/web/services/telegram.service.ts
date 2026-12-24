@@ -1,10 +1,11 @@
 import type { Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
-import { isAdmin } from "@/lib/permissions";
+import { canAnswerPo } from "@/lib/permissions";
 import { appUrl, escapeHtml, isTelegramConfigured, sendTelegramTo } from "@/lib/telegram";
 import { mentionedUsernames } from "@/utils/mentions";
 
+import { listProjectPos } from "./product-owner.service";
 import { dropTelegram } from "./telegram-link.service";
 
 /**
@@ -136,15 +137,14 @@ async function notified(where: Prisma.NotificationWhereInput): Promise<string[]>
   return rows.map((row) => row.recipientId);
 }
 
-/** A project's PO, or every active admin while it has none. */
+/** A project's product owner, or every PO on it while it has none. */
 async function productOwners(projectId: string): Promise<string[]> {
   const project = await prisma.project.findUnique({
     where: { id: projectId },
     select: { productOwner: { select: { id: true, isActive: true } } },
   });
   if (project?.productOwner?.isActive) return [project.productOwner.id];
-  const admins = await prisma.user.findMany({ where: { role: "ADMIN", isActive: true }, select: { id: true } });
-  return admins.map((admin) => admin.id);
+  return (await listProjectPos(projectId)).map((po) => po.id);
 }
 
 /** What a question on a requirement or draft is about, and where it opens. */
@@ -211,7 +211,7 @@ export function telegramQuestionReplied(questionId: string, replyId: string) {
       html: notice({
         project: question.project.name,
         about,
-        kind: isAdmin(reply.author.role) ? "answer" : "followUp",
+        kind: canAnswerPo(reply.author.role) ? "answer" : "followUp",
         who: reply.author.name,
         text: reply.body,
         path,

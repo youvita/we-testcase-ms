@@ -76,7 +76,7 @@ export function RequirementsWorkspace({
   jobs: AiJobDto[];
   platforms: Platform[];
   canManage: boolean;
-  /** An admin — the PO — who verifies requirements. */
+  /** A PO or an admin, who verifies requirements. */
   canVerify?: boolean;
   environments: RunEnvironmentDto[];
   signInCases: SignInCase[];

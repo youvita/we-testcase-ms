@@ -15,6 +15,8 @@ const publicSelect = {
   image: true,
   role: true,
   isActive: true,
+  pendingApproval: true,
+  declinedAt: true,
   createdAt: true,
 } as const;
 
@@ -27,6 +29,8 @@ type UserRow = {
   image: string | null;
   role: string;
   isActive: boolean;
+  pendingApproval: boolean;
+  declinedAt: Date | null;
   createdAt: Date;
 };
 
@@ -122,7 +126,9 @@ export async function createUser(input: UserCreateInput): Promise<PublicUser> {
     // Set here rather than accepted from a sign-up body: `role` is
     // `input: false` in the auth config so clients cannot choose their own.
     role: input.role,
+    // An Admin adding someone is the approval; only a sign-up waits for one.
     isActive: true,
+    pendingApproval: false,
   });
   if (!created?.id) throw badRequest("Could not create the account");
 
@@ -186,6 +192,8 @@ export async function updateUser(
       ...names,
       ...(input.role !== undefined ? { role: input.role } : {}),
       ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+      // Letting someone in is what approves a sign-up.
+      ...(input.isActive ? { pendingApproval: false, declinedAt: null } : {}),
     },
     select: publicSelect,
   });
@@ -266,6 +274,26 @@ export async function deleteUser(userId: string, actingUserId: string) {
   }
 
   await prisma.user.delete({ where: { id: userId } });
+}
+
+/**
+ * Decline a sign-up. The account is kept, switched off, so the person is told
+ * they were declined when they sign in; an Admin can still approve it, or
+ * delete it to let them sign up again. Only someone still waiting: another
+ * Admin may have approved them meanwhile.
+ */
+export async function declineSignUp(userId: string): Promise<PublicUser> {
+  const { count } = await prisma.user.updateMany({
+    where: { id: userId, pendingApproval: true },
+    data: { pendingApproval: false, isActive: false, declinedAt: new Date() },
+  });
+  if (count === 0) throw conflict("This person is no longer waiting for approval. Refresh the page.");
+  return getUser(userId);
+}
+
+/** How many sign-ups wait for an Admin to approve them. */
+export async function countPendingApprovals(): Promise<number> {
+  return prisma.user.count({ where: { pendingApproval: true } });
 }
 
 export async function getUserStats() {

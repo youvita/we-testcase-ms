@@ -1,4 +1,4 @@
-import { ROLES } from "@/lib/constants";
+import { EDITOR_ROLES } from "@/lib/permissions";
 import { ok, readJson, route } from "@/lib/api";
 import { assertModuleAccess } from "@/lib/project-access";
 import { moduleSchema } from "@/lib/validations";
@@ -7,7 +7,7 @@ import { deleteModule, updateModule } from "@/services/module.service";
 type Ctx = { params: Promise<{ moduleId: string }> };
 
 export const PATCH = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (request, { params, user }) => {
     const { moduleId } = await params;
     await assertModuleAccess(moduleId, user);
@@ -17,7 +17,7 @@ export const PATCH = route<Ctx>(
 );
 
 export const DELETE = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (request, { params, user }) => {
     const { moduleId } = await params;
     await assertModuleAccess(moduleId, user);

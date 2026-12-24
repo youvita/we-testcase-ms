@@ -94,7 +94,7 @@ export function DraftsPanel({
   projectId: string;
   /** The project's existing modules. */
   moduleNames?: string[];
-  /** An Admin — the QA Lead: accepting a draft signs the case off for PMs. */
+  /** A PO or an admin: accepting a draft signs the case off as ready to test. */
   canAccept?: boolean;
   drafts: TestCaseDraftDto[];
   platforms: Platform[];
@@ -412,7 +412,7 @@ export function DraftsPanel({
                 {waitingSelected > 0 && acceptableIds.length > 0 && ` (${acceptableIds.length})`}
               </Button>
             ) : (
-              <span className="text-xs text-muted-foreground">Only an Admin (the QA Lead) can accept</span>
+              <span className="text-xs text-muted-foreground">Only a PO or an Admin can accept</span>
             )}
           </div>
         </div>
@@ -659,7 +659,7 @@ function DraftQuestions({
       ask={{ url: `/api/projects/${projectId}/po-questions`, extra: { draftId: draft.id } }}
       where="under this draft, and moves to the test case's discussion when the draft is accepted"
       label={questions.length ? "New question" : undefined}
-      admins={po.admins.filter((admin) => admin.id !== po.currentUserId)}
+      pos={po.pos}
       currentUserId={po.currentUserId}
       openQuestions={draft.openQuestions}
     />

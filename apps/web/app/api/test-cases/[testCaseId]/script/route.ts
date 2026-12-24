@@ -1,4 +1,4 @@
-import { ROLES } from "@/lib/constants";
+import { EDITOR_ROLES } from "@/lib/permissions";
 import { ok, readJson, route } from "@/lib/api";
 import { assertTestCaseAccess } from "@/lib/project-access";
 import { automationScriptSchema } from "@/lib/validations";
@@ -17,7 +17,7 @@ export const GET = route<Ctx>({}, async (_request, { params, user }) => {
 });
 
 export const PUT = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (request, { params, user }) => {
     const { testCaseId } = await params;
     await assertTestCaseAccess(testCaseId, user);
@@ -27,7 +27,7 @@ export const PUT = route<Ctx>(
 );
 
 export const DELETE = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (_request, { params, user }) => {
     const { testCaseId } = await params;
     await assertTestCaseAccess(testCaseId, user);

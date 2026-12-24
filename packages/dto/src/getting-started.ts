@@ -6,21 +6,34 @@
  * `how` is the way to do it in the app, with **bold** for what is on screen.
  */
 
-export type GettingStartedRole = "ADMIN" | "QA" | "DEVELOPER";
+export type GettingStartedRole = "ADMIN" | "PO" | "QA" | "DEVELOPER";
 
 export type GettingStartedStep = { title: string; how: string };
 
 export const GETTING_STARTED: Record<GettingStartedRole, { who: string; steps: GettingStartedStep[] }> = {
   ADMIN: {
-    who: "Admin — the PO, the PM and the QA Lead",
+    who: "Admin — runs the system",
     steps: [
       {
         title: "Add your team",
-        how: "Go to **Users** and choose **Add user** for each person. Pick their role: **Admin** for the PO and the PM, **QA** for testers, **Developer** for developers. Add the PO before you create a project, because only an Admin can be chosen as a project's PO.",
+        how: "Go to **Users** and choose **Add user** for each person, or approve the people who signed up themselves. Pick their role: **PO** for the PO, the PM and the QA Lead, **QA** for testers, **Developer** for developers. Add the PO before you create a project, so you can choose them as its product owner.",
       },
       {
         title: "Create the project",
-        how: "**Projects** → **New project**: its name and version, the platforms it is tested on, the **product owner (PO)** — one of the Admins — and the people in charge.",
+        how: "**Projects** → **New project**: its name and version, the platforms it is tested on, the **product owner (PO)** and the people in charge. Everyone but Admins opens only the projects they are in.",
+      },
+      {
+        title: "Follow the testing",
+        how: "The **Dashboard** and the project's **Failed & blocked** page show where testing stands. The PO verifies the requirements and accepts the test cases; you can too.",
+      },
+    ],
+  },
+  PO: {
+    who: "PO — also the PM and the QA Lead",
+    steps: [
+      {
+        title: "Open your project",
+        how: "**Projects** lists the projects you are in. To start a new one, choose **New project**, pick its **product owner (PO)** and add the people in charge.",
       },
       {
         title: "Get the requirements",
@@ -28,7 +41,7 @@ export const GETTING_STARTED: Record<GettingStartedRole, { who: string; steps: G
       },
       {
         title: "Verify the requirements",
-        how: "Under **Requirements**, read each one and choose **Verify** when it is right. Answer the questions QA asked you; when you have a question yourself, **Ask the PO** — another Admin answers it.",
+        how: "Under **Requirements**, read each one and choose **Verify** when it is right. Answer the questions QA asked you; when you have a question yourself, **Ask the PO** — another PO answers it.",
       },
       {
         title: "Accept the test cases",
@@ -45,7 +58,7 @@ export const GETTING_STARTED: Record<GettingStartedRole, { who: string; steps: G
     steps: [
       {
         title: "Open your project",
-        how: "**Projects** lists the projects you are in. To start a new one, choose **New project** and pick its **product owner (PO)**. The PO must already have an Admin account.",
+        how: "**Projects** lists the projects you are in. To start a new one, choose **New project** and pick its **product owner (PO)**. The PO must already have an account with the PO role.",
       },
       {
         title: "Add an environment",

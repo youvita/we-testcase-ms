@@ -587,7 +587,7 @@ export function ProjectFormDialog({
                 )}
 
                 <p className="text-xs text-muted-foreground">
-                  Only these people and admins can open this project.
+                  Only these people, its product owner and admins can open this project.
                 </p>
               </div>
             )}

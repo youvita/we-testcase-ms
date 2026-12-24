@@ -57,7 +57,7 @@ export function RequirementQuestionItem({
   const resolved = question.status === "resolved";
   const canReply = (po.canAsk || po.canAnswer) && !resolved;
   const canSettle = po.canAnswer || question.asker.id === po.currentUserId;
-  // An admin answers — but not the admin who asked: they follow up.
+  // A PO answers — but not the one who asked: they follow up.
   const answering = po.canAnswer && question.asker.id !== po.currentUserId;
 
   async function reply() {
@@ -108,7 +108,7 @@ export function RequirementQuestionItem({
           <div className="min-w-0 flex-1 space-y-1">
             <p className="text-xs text-muted-foreground">
               <span className="text-sm font-medium text-foreground">{message.author.name}</span>
-              {message.author.isPo ? " · Admin · " : " · QA · "}
+              {message.author.isPo ? " · PO · " : " · QA · "}
               {formatDateTime(message.createdAt)}
               {message.author.isPo ? " · Answer" : " · Follow-up"}
             </p>

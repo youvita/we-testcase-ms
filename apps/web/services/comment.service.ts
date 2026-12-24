@@ -1,13 +1,14 @@
 import { prisma } from "@/lib/prisma";
 import { badRequest, forbidden, notFound } from "@/lib/api";
-import { answersQuestion, isAdmin } from "@/lib/permissions";
+import { answersQuestion, canAnswerPo, isAdmin } from "@/lib/permissions";
 import type { Role } from "@/lib/constants";
 import type { CommentWithAuthor } from "@/types";
 import type { CommentEditInput, CommentInput } from "@wetestcase/dto";
 
 import { deleteCommentAttachments, withFiles, type PreparedFile } from "./attachment.service";
-import { answerQuestion, listAdmins } from "./clarification.service";
+import { answerQuestion, NO_PO_TO_ASK } from "./clarification.service";
 import { notifyMentions } from "./mention.service";
+import { listProjectPos } from "./product-owner.service";
 import { telegramCommentPosted } from "./telegram.service";
 
 const authorSelect = {
@@ -51,11 +52,11 @@ const postInclude = {
 /**
  * Post to a case's discussion — kept to one box:
  *
- *  - A question for the PO (`question`), from QA or from an admin, goes to
- *    the project's PO — or, when the PO is asking, to the other admins. An
- *    admin's reply to it, other than the asker's, is its answer.
+ *  - A question for the PO (`question`), from QA or another PO, goes to
+ *    the project's PO — or, when the PO is asking, to its other POs. A PO's
+ *    reply to it, other than the asker's, is its answer.
  *  - A new comment goes to the project's product owner — or, for a project
- *    without one yet, to every active admin. One from an admin goes the
+ *    without one yet, to every PO on it. One from a PO or admin goes the
  *    other way, to the people working on the case (see `workingOn`).
  *  - A reply sits under the comment it answers — one level: replying to a
  *    reply puts it under the same comment — and everyone already in that
@@ -83,17 +84,17 @@ export async function postComment(
     return reply(testCaseId, testCase.projectId, author, input.replyToId, input.body, files);
   }
 
-  // A question is for the PO — from QA, or from another admin.
+  // A question is for the PO — from QA, or from another PO.
   const question = Boolean(input.question);
-  // The project's PO, unless that is who is writing: then the other admins.
+  // The project's PO, unless that is who is writing: then the other POs.
   const toPo = async () => {
     const po = testCase.project.productOwnerId;
     if (po && po !== author.id) return [po];
-    return (await listAdmins()).map((admin) => admin.id).filter((id) => id !== author.id);
+    return (await listProjectPos(testCase.projectId, author.id)).map((person) => person.id);
   };
-  const recipients = question || !isAdmin(author.role) ? await toPo() : workingOn(testCase);
-  if (question && isAdmin(author.role) && recipients.length === 0) {
-    throw badRequest("There is no other admin to ask. Add the PO as an admin user first.");
+  const recipients = question || !canAnswerPo(author.role) ? await toPo() : workingOn(testCase);
+  if (question && canAnswerPo(author.role) && recipients.length === 0) {
+    throw badRequest(NO_PO_TO_ASK);
   }
   const saved = await withFiles(testCase.projectId, files, (attachments) => prisma.$transaction(async (tx) => {
     const comment = await tx.comment.create({
@@ -125,7 +126,7 @@ export async function postComment(
 }
 
 /**
- * Who an admin's new comment is for: whoever last ran the case and everyone
+ * Who a PO's or admin's new comment is for: whoever last ran the case and everyone
  * who has posted on it — or, while nobody has, the project's people in charge.
  */
 function workingOn(testCase: {
@@ -168,7 +169,7 @@ async function reply(
   if (root.deletedAt) throw badRequest("That comment was deleted — post a new one instead.");
 
   // The PO replying to a question answers it, with the answer's own flow —
-  // an admin who asked it is following up instead.
+  // a PO who asked it is following up instead.
   if (root.kind === "QUESTION" && answersQuestion(author, root.authorId)) {
     const answer = await answerQuestion(root.id, author, body, files);
     await notifyMentions(answer.id);

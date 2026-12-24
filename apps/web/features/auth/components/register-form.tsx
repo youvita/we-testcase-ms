@@ -2,11 +2,9 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2 } from "lucide-react";
-import { toast } from "sonner";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -14,10 +12,32 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PasswordInput } from "@/components/ui/password-input";
 import { signUp } from "@/lib/auth-client";
+import { cn } from "@/lib/utils";
 import { registerSchema, type RegisterInput } from "@/lib/validations";
 
+/** A clock whose hands go round while someone waits; still for those who prefer less motion. */
+function WaitingClock() {
+  const hand = "motion-reduce:animate-none";
+  const centre = { transformOrigin: "12px 12px" };
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      className="mx-auto mb-4 size-14 text-muted-foreground"
+      aria-hidden
+    >
+      <circle cx="12" cy="12" r="10" />
+      <line x1="12" y1="12" x2="12" y2="6" style={centre} className={cn("animate-[spin_3s_linear_infinite]", hand)} />
+      <line x1="12" y1="12" x2="15.5" y2="13.75" style={centre} className={cn("animate-[spin_36s_linear_infinite]", hand)} />
+    </svg>
+  );
+}
+
 export function RegisterForm() {
-  const router = useRouter();
+  const [sent, setSent] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   const {
@@ -49,9 +69,25 @@ export function RegisterForm() {
       return;
     }
 
-    toast.success("Account created — you have QA access");
-    router.push("/dashboard");
-    router.refresh();
+    setSent(true);
+  }
+
+  if (sent) {
+    return (
+      <div className="space-y-6" role="status">
+        <div className="space-y-1.5 text-center">
+          <WaitingClock />
+          <h1 className="text-2xl font-semibold tracking-tight">Waiting for approval</h1>
+          <p className="text-sm text-muted-foreground">
+            An administrator needs to approve your account and choose your role. After that you can sign in with
+            the password you just set. If you already had an account with this email, sign in with that one.
+          </p>
+        </div>
+        <Button asChild className="w-full">
+          <Link href="/login">Back to sign in</Link>
+        </Button>
+      </div>
+    );
   }
 
   return (
@@ -61,7 +97,7 @@ export function RegisterForm() {
           Create an account
         </h1>
         <p className="text-sm text-muted-foreground">
-          New accounts get the QA role. An administrator can change it later.
+          An administrator approves new accounts and chooses your role.
         </p>
       </div>
 

@@ -40,7 +40,7 @@ import {
   STICKY_HEADER,
   TableRow,
 } from "@/components/ui/table";
-import { ROLE_VALUES, ROLES, type Role } from "@/lib/constants";
+import { ROLE_LABELS } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import type { PublicUser } from "@/types";
 import { api, errorMessage } from "@/utils/api-client";
@@ -58,7 +58,7 @@ const USER_COLUMNS: ColumnDef<UserColumn>[] = [
   { key: "createdAt", label: "Created", width: 140 },
 ];
 
-function StatusPill({ isActive }: { isActive: boolean }) {
+function StatusPill({ isActive, declined }: { isActive: boolean; declined: boolean }) {
   return (
     <span
       className={cn(
@@ -75,7 +75,7 @@ function StatusPill({ isActive }: { isActive: boolean }) {
         )}
         aria-hidden
       />
-      {isActive ? "Active" : "Disabled"}
+      {isActive ? "Active" : declined ? "Declined" : "Disabled"}
     </span>
   );
 }
@@ -116,7 +116,7 @@ export function UserTable({
         isActive: !user.isActive,
       });
       toast.success(
-        user.isActive ? `${user.name} was disabled` : `${user.name} was enabled`,
+        user.isActive ? `${user.name} was disabled` : user.declinedAt ? `${user.name} was approved` : `${user.name} was enabled`,
       );
       router.refresh();
     } catch (error) {
@@ -210,7 +210,7 @@ export function UserTable({
                         case "status":
                           return (
                             <TableCell key={column} {...layout.cell(column)}>
-                              <StatusPill isActive={user.isActive} />
+                              <StatusPill isActive={user.isActive} declined={user.declinedAt !== null} />
                             </TableCell>
                           );
                         case "createdAt":
@@ -279,7 +279,7 @@ export function UserTable({
                               ) : (
                                 <UserCheck className="size-4" aria-hidden />
                               )}
-                              {user.isActive ? "Disable" : "Enable"}
+                              {user.isActive ? "Disable" : user.declinedAt ? `Approve as ${ROLE_LABELS[user.role]}` : "Enable"}
                             </DropdownMenuItem>
                           )}
 

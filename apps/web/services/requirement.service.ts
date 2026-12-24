@@ -630,7 +630,7 @@ function flagLinkedCases(client: Pick<Tx, "testCaseRequirement">, requirementId:
 }
 
 /**
- * The PO (an admin) confirms requirements are right — or takes it back. Only
+ * The PO confirms requirements are right — or takes it back. Only
  * requirements still in force; a removed one has nothing to confirm.
  */
 export async function verifyRequirements(

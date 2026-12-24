@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { ROLES } from "@/lib/constants";
+import { EDITOR_ROLES } from "@/lib/permissions";
 import { ok, readJson, route } from "@/lib/api";
 import { prisma } from "@/lib/prisma";
 import { assertProjectAccess } from "@/lib/project-access";
@@ -15,7 +15,7 @@ const versionSchema = z.object({ version: z.string().trim().min(1).max(60) });
  * Target Version, once the person uploading it says so. Same roles as Edit project.
  */
 export const PATCH = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (request, { params, user }) => {
     const { projectId } = await params;
     await assertProjectAccess(projectId, user);

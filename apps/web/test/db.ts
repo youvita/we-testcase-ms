@@ -13,7 +13,7 @@ export async function resetDatabase() {
 
 let counter = 0;
 
-export async function createUser(role: "ADMIN" | "QA" | "DEVELOPER" = "QA") {
+export async function createUser(role: "ADMIN" | "PO" | "QA" | "DEVELOPER" = "QA") {
   counter += 1;
   return prisma.user.create({
     data: {

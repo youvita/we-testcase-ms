@@ -26,16 +26,16 @@ import { Textarea } from "@/components/ui/textarea";
 import { ImproveWritingButton } from "@/features/ai/components/improve-writing-button";
 import { api, errorMessage } from "@/utils/api-client";
 
-const EVERY_ADMIN = "__all";
+const EVERY_PO = "__all";
 
 /**
  * Ask the PO to clarify a test case, a requirement or a review draft. The
- * admins asked get a notification, and the asker another when it is answered.
+ * POs asked get a notification, and the asker another when it is answered.
  */
 export function AskPoDialog({
   ask,
   where,
-  admins,
+  pos,
   currentUserId,
   openQuestions,
   label = "Ask the PO",
@@ -45,8 +45,8 @@ export function AskPoDialog({
   ask: { url: string; extra?: Record<string, unknown> };
   /** Where the question will show, for the dialog's description. */
   where: string;
-  /** Every active admin — the people who can answer. */
-  admins: { id: string; name: string }[];
+  /** Who can answer: the POs, or the admins standing in for one. */
+  pos: { id: string; name: string }[];
   currentUserId: string;
   /** The case's open questions, to start the question from. */
   openQuestions: string | null;
@@ -55,15 +55,15 @@ export function AskPoDialog({
   size?: "sm" | "default";
 }) {
   const router = useRouter();
-  const others = admins.filter((admin) => admin.id !== currentUserId);
+  const others = pos.filter((person) => person.id !== currentUserId);
   const [open, setOpen] = useState(false);
-  const [to, setTo] = useState(EVERY_ADMIN);
+  const [to, setTo] = useState(EVERY_PO);
   const [body, setBody] = useState("");
   const [improving, setImproving] = useState(false);
   const [sending, setSending] = useState(false);
 
   function start() {
-    setTo(EVERY_ADMIN);
+    setTo(EVERY_PO);
     setBody(openQuestions ? `Could you clarify:\n${openQuestions}` : "");
     setOpen(true);
   }
@@ -74,10 +74,10 @@ export function AskPoDialog({
       await api.post(ask.url, {
         ...ask.extra,
         body: body.trim(),
-        toUserId: to === EVERY_ADMIN ? undefined : to,
+        toUserId: to === EVERY_PO ? undefined : to,
       });
-      const name = others.find((admin) => admin.id === to)?.name;
-      toast.success(name ? `Asked ${name}` : `Asked ${others.length === 1 ? others[0]!.name : "every admin"}`);
+      const name = others.find((person) => person.id === to)?.name;
+      toast.success(name ? `Asked ${name}` : `Asked ${others.length === 1 ? others[0]!.name : "every PO"}`);
       setOpen(false);
       router.refresh();
     } catch (error) {
@@ -94,7 +94,7 @@ export function AskPoDialog({
         size={size}
         onClick={start}
         disabled={others.length === 0}
-        title={others.length === 0 ? "There is no admin to ask. Add the PO as an admin user." : undefined}
+        title={others.length === 0 ? "There is no PO to ask. Add one to the project's people." : undefined}
       >
         <MessageCircleQuestion className="mr-2 size-4" />
         {label}
@@ -118,10 +118,10 @@ export function AskPoDialog({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value={EVERY_ADMIN}>Every admin ({others.length})</SelectItem>
-                  {others.map((admin) => (
-                    <SelectItem key={admin.id} value={admin.id}>
-                      {admin.name}
+                  <SelectItem value={EVERY_PO}>All of them ({others.length})</SelectItem>
+                  {others.map((person) => (
+                    <SelectItem key={person.id} value={person.id}>
+                      {person.name}
                     </SelectItem>
                   ))}
                 </SelectContent>

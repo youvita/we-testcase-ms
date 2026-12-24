@@ -1,4 +1,5 @@
-import { ALLOWED_IMPORT_EXTENSIONS, ROLES } from "@/lib/constants";
+import { ALLOWED_IMPORT_EXTENSIONS } from "@/lib/constants";
+import { EDITOR_ROLES } from "@/lib/permissions";
 import { badRequest, ok, route } from "@/lib/api";
 import { assertProjectAccess } from "@/lib/project-access";
 import { previewImport } from "@/services/import.service";
@@ -17,7 +18,7 @@ const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
  * fail here, before the user commits, rather than after.
  */
 export const POST = route<Ctx>(
-  { roles: [ROLES.ADMIN, ROLES.QA] },
+  { roles: EDITOR_ROLES },
   async (request, { params, user }) => {
     const { projectId } = await params;
     await assertProjectAccess(projectId, user);
