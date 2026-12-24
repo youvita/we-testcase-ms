@@ -147,6 +147,7 @@ export default async function RequirementsPage({
         showUnverified={coverageParam === "unverified"}
         people={people}
         moduleNames={modules.map((mod) => mod.name)}
+        hasTestCases={modules.some((mod) => mod._count.testCases > 0)}
       />
 
       <p className="flex items-center gap-1.5 text-xs text-muted-foreground">

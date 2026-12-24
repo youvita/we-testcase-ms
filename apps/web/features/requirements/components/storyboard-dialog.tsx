@@ -594,7 +594,7 @@ function Board({ projectId, board }: { projectId: string; board: StoryboardDto }
               className="absolute bottom-4 left-4 max-w-sm rounded-md border bg-background px-3 py-2 text-xs text-muted-foreground"
               data-no-pan
             >
-              Not on a screen (no Navigation Path):{" "}
+              Not on a screen (none named in Navigation Path or Next Screen):{" "}
               {board.unplaced.map((id) => items.get(id)?.name ?? id).join(", ")}
             </p>
           )}

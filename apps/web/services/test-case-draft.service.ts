@@ -40,7 +40,7 @@ export async function listPendingDrafts(
       { createdAt: "asc" },
     ],
     include: {
-      job: { select: { id: true, kind: true, createdAt: true, input: true } },
+      job: { select: { id: true, kind: true, createdAt: true, input: true, doc: { select: { title: true } } } },
       createdBy: { select: { name: true } },
     },
   });
@@ -70,7 +70,7 @@ export async function listPendingDrafts(
       runId: draft.job?.id ?? null,
       runAt: (draft.job?.createdAt ?? draft.createdAt).toISOString(),
       detail: fromRequirements
-        ? docs.join(", ") || "Requirements"
+        ? docs.join(", ") || draft.job?.doc?.title || "Requirements"
         : Array.isArray(paths) && paths.length
           ? paths.join(", ")
           : "Exploring the app",
@@ -147,9 +147,18 @@ export async function createAssistantDraft(
           projectId,
           OR: [{ id: { in: named } }, { code: { in: named }, status: "ACTIVE" }],
         },
-        select: { id: true },
+        select: { id: true, code: true },
       })
     : [];
+  // Two documents can each have an FR-01: which one a code means is not ours to guess.
+  const byId = new Set(named);
+  const byCode = requirements.filter((req) => !byId.has(req.id));
+  const unclear = byCode.find((req) => byCode.some((other) => other !== req && other.code === req.code));
+  if (unclear) {
+    throw badRequest(
+      `"${unclear.code}" is in more than one document. Ask again, and say which document's requirement it is for.`,
+    );
+  }
   return prisma.testCaseDraft.create({
     data: {
       projectId,

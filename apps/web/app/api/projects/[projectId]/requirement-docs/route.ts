@@ -11,6 +11,7 @@ import {
   createRequirementDoc,
   listRequirementDocs,
 } from "@/services/requirement.service";
+import { devRequestTitle, readDevRequest } from "@/utils/dev-request";
 import { detectDocKind } from "@/utils/document-kind";
 import { pastedDocumentText } from "@/utils/document-text";
 
@@ -48,12 +49,15 @@ export const POST = route<Ctx>(
         fileName: null,
         content,
       });
-      return ok({ ...doc, kind }, 201);
+      return ok({ ...doc, kind, devRequest: readDevRequest(content) !== null }, 201);
     }
 
     const { form, fileName, content } = await readDocumentUpload(request);
+    const devRequest = readDevRequest(content);
     const title =
       String(form.get("title") ?? "").trim() ||
+      // Its bundle calls every one "dev-request.md".
+      (devRequest && devRequestTitle(devRequest)) ||
       fileName.replace(/\.[^.]+$/, "");
     // No kind given (or one not known): detected from the document.
     const given = requirementDocKindSchema.safeParse(form.get("kind"));
@@ -67,6 +71,6 @@ export const POST = route<Ctx>(
       fileName,
       content,
     });
-    return ok({ ...doc, kind }, 201);
+    return ok({ ...doc, kind, devRequest: devRequest !== null }, 201);
   },
 );

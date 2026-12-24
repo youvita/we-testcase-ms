@@ -87,7 +87,7 @@ export function IaHistoryDialog({
             </div>
             {opened.sources.length > 0 && (
               <p className="text-sm text-muted-foreground">
-                From {opened.sources.map((source) => `${source.title} v${source.version}`).join(", ")}
+                From {opened.sources.map((source) => `${source.title} v${source.version}${source.undone ? " (undone since)" : ""}`).join(", ")}
               </p>
             )}
             <ChangeList items={opened.items} changes={opened.changes} />
@@ -109,7 +109,7 @@ export function IaHistoryDialog({
                     {ORIGIN_LABELS[version.origin]} · applied by {version.appliedBy?.name ?? "someone"}{" "}
                     {formatDateTime(version.appliedAt)} · {version.itemCount} items
                     {version.sources.length > 0 &&
-                      ` · from ${version.sources.map((source) => `${source.title} v${source.version}`).join(", ")}`}
+                      ` · from ${version.sources.map((source) => `${source.title} v${source.version}${source.undone ? " (undone since)" : ""}`).join(", ")}`}
                   </p>
                 </div>
                 <span className="text-xs text-muted-foreground">

@@ -8,6 +8,7 @@ import {
 import { prisma, type Tx } from "@/lib/prisma";
 import { badRequest, conflict, notFound } from "@/lib/api";
 import type {
+  IaSourceDto,
   RequirementDocDto,
   RequirementDocVersionDto,
   RequirementDto,
@@ -15,6 +16,7 @@ import type {
   RequirementReviewInput,
   RequirementSnapshot,
 } from "@wetestcase/dto";
+import { DEV_REQUEST_HEAD_CHARS, englishDevRequest, readDevRequest } from "@/utils/dev-request";
 import { API_SPEC_MARKER } from "@/utils/openapi-markdown";
 import { findMatch, sameRequirementText } from "@/utils/requirement-match";
 
@@ -71,8 +73,9 @@ export async function iaSourceVersions(projectId: string): Promise<Map<string, S
   });
   const used = new Map<string, Set<number>>();
   for (const { sources } of versions) {
-    for (const source of (sources ?? []) as { docId?: string; version?: number }[]) {
-      if (!source.docId || typeof source.version !== "number") continue;
+    for (const source of (sources ?? []) as { docId?: string; version?: number; undone?: boolean }[]) {
+      // An undone version's number goes to the next upload, which the IA has not seen.
+      if (!source.docId || typeof source.version !== "number" || source.undone) continue;
       if (!used.has(source.docId)) used.set(source.docId, new Set());
       used.get(source.docId)!.add(source.version);
     }
@@ -107,6 +110,22 @@ export async function removeIaSourceRequirements(docId: string): Promise<{ remov
   return { removed: count };
 }
 
+/** The project's development requests (utils/dev-request.ts), by document, without loading their text. */
+async function devRequestDocs(projectId: string): Promise<Map<string, { id: string; docTitle: string }>> {
+  const rows = await prisma.$queryRaw<{ id: string; title: string; head: string }[]>`
+    SELECT "id", "title", left("content", ${DEV_REQUEST_HEAD_CHARS}::int) AS "head"
+    FROM "RequirementDoc"
+    WHERE "projectId" = ${projectId} AND ("content" LIKE '---%' OR "content" LIKE '#%')
+    ORDER BY "createdAt"
+  `;
+  return new Map(
+    rows.flatMap((row) => {
+      const request = readDevRequest(row.head);
+      return request ? [[row.id, { id: request.id, docTitle: row.title }] as const] : [];
+    }),
+  );
+}
+
 export async function createRequirementDoc(
   projectId: string,
   userId: string,
@@ -119,15 +138,26 @@ export async function createRequirementDoc(
   },
 ) {
   await assertProjectExists(projectId);
+  const content = englishDevRequest(input.content);
   // The same file again adds nothing, and regenerating the IA from it would only reword it.
   const same = await prisma.requirementDoc.findFirst({
-    where: { projectId, iaManaged: false, charCount: input.content.length, content: input.content },
+    where: { projectId, iaManaged: false, charCount: content.length, content },
     select: { title: true, version: true },
   });
   if (same) {
     throw badRequest(
       `This is the same text as "${same.title}" (v${same.version}), already added. To update a document, use Upload new version on it.`,
     );
+  }
+  // Sent again, or uploaded from its bundle too: one document per request.
+  const request = readDevRequest(content);
+  if (request) {
+    const [sameId] = [...(await devRequestDocs(projectId))].filter(([, one]) => one.id === request.id);
+    if (sameId) {
+      throw badRequest(
+        `${request.id} is already added as "${sameId[1].docTitle}". If it was corrected and sent again, use Upload new version on it.`,
+      );
+    }
   }
   return prisma.requirementDoc.create({
     data: {
@@ -137,20 +167,36 @@ export async function createRequirementDoc(
       kind: input.kind,
       folder: input.folder?.trim() || null,
       fileName: input.fileName,
-      content: input.content,
-      charCount: input.content.length,
+      content,
+      charCount: content.length,
     },
     select: { id: true },
   });
 }
 
+/** Suggestions still to review of each document's latest finished impact check (ai-impact.service.ts). */
+async function openImpactByDoc(projectId: string): Promise<Map<string, number>> {
+  const jobs = await prisma.aiJob.findMany({
+    where: { projectId, kind: "CHECK_IMPACT", status: "SUCCEEDED", docId: { not: null } },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    distinct: ["docId"],
+    select: { docId: true, result: true },
+  });
+  return new Map(
+    jobs.map((job) => {
+      const items = (job.result as { items?: { decision: unknown }[] } | null)?.items ?? [];
+      return [job.docId!, items.filter((item) => !item.decision).length];
+    }),
+  );
+}
+
 export async function listRequirementDocs(
   projectId: string,
 ): Promise<RequirementDocDto[]> {
-  const [docs, specs, storyboards, iaSources] = await Promise.all([
+  const [docs, specs, storyboards, iaSources, devRequests, impact] = await Promise.all([
     prisma.requirementDoc.findMany({
       where: { projectId },
-      orderBy: { createdAt: "asc" },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       select: {
         id: true,
         title: true,
@@ -185,6 +231,8 @@ export async function listRequirementDocs(
       select: { id: true },
     }),
     iaSourceDocIds(projectId),
+    devRequestDocs(projectId),
+    openImpactByDoc(projectId),
   ]);
   const specIds = new Set(specs.map((spec) => spec.id));
   const storyboardIds = new Set(storyboards.map((doc) => doc.id));
@@ -193,6 +241,8 @@ export async function listRequirementDocs(
     isApiSpec: specIds.has(doc.id),
     hasStoryboard: storyboardIds.has(doc.id),
     iaSource: iaSources.has(doc.id),
+    devRequestId: devRequests.get(doc.id)?.id ?? null,
+    impactOpen: impact.get(doc.id) ?? null,
     createdAt: createdAt.toISOString(),
     versionAt: (latest?.replacedAt ?? createdAt).toISOString(),
     versionBy: latest?.replacedBy ?? doc.createdBy,
@@ -335,8 +385,18 @@ export async function addRequirementDocVersion(
     select: { id: true, version: true, fileName: true, content: true, charCount: true },
   });
   if (!doc) throw notFound("Document");
-  if (doc.content === input.content) {
+  const content = englishDevRequest(input.content);
+  if (doc.content === content) {
     throw badRequest("This text is the same as the current version");
+  }
+  // Another request as a version of this one would replace its text and
+  // compare its requirements with a change they have nothing to do with.
+  const held = readDevRequest(doc.content);
+  const given = readDevRequest(content);
+  if (held && given && held.id !== given.id) {
+    throw conflict(
+      `This file is ${given.id}, but this document holds ${held.id}. Add it as a new document instead.`,
+    );
   }
 
   const [, updated] = await prisma.$transaction([
@@ -354,8 +414,8 @@ export async function addRequirementDocVersion(
       where: { id: docId },
       data: {
         version: { increment: 1 },
-        content: input.content,
-        charCount: input.content.length,
+        content,
+        charCount: content.length,
         fileName: input.fileName,
       },
       select: { id: true, version: true },
@@ -375,11 +435,14 @@ export async function addRequirementDocVersion(
  * - not found by it and since confirmed removed: back in force.
  *
  * What the reading before it found is not kept, so no badges show afterwards.
+ *
+ * IA versions generated from it are marked so (IaSourceDto.undone): its number
+ * goes to the next upload. The IA itself stays; see undoDocVersion.
  */
 export async function undoLatestDocVersion(docId: string) {
   const doc = await prisma.requirementDoc.findUnique({
     where: { id: docId },
-    select: { version: true },
+    select: { version: true, projectId: true },
   });
   if (!doc) throw notFound("Document");
   const earlier = await prisma.requirementDocVersion.findUnique({
@@ -391,6 +454,11 @@ export async function undoLatestDocVersion(docId: string) {
     select: { id: true },
   });
   if (reading) throw badRequest("This document is being read. Try again once it finishes.");
+  const drafting = await prisma.aiJob.findFirst({
+    where: { projectId: doc.projectId, kind: "DRAFT_IA", status: { in: ["QUEUED", "RUNNING"] } },
+    select: { id: true },
+  });
+  if (drafting) throw badRequest("The IA is being drafted, perhaps from this version. Try again once it finishes.");
 
   const uploadedAt = earlier.replacedAt;
   const touched = await prisma.requirement.findMany({
@@ -449,6 +517,22 @@ export async function undoLatestDocVersion(docId: string) {
       },
     });
     await tx.requirementDocVersion.delete({ where: { id: earlier.id } });
+
+    const ias = await tx.iaVersion.findMany({
+      where: { projectId: doc.projectId, status: { in: ["APPLIED", "PROPOSED"] } },
+      select: { id: true, sources: true },
+    });
+    for (const ia of ias) {
+      const sources = (ia.sources ?? []) as unknown as IaSourceDto[];
+      const gone = (source: IaSourceDto) => source.docId === docId && source.version === doc.version;
+      if (!sources.some(gone)) continue;
+      await tx.iaVersion.update({
+        where: { id: ia.id },
+        data: {
+          sources: sources.map((source) => (gone(source) ? { ...source, undone: true } : source)) as unknown as Prisma.InputJsonArray,
+        },
+      });
+    }
   });
 
   return { version: earlier.version };

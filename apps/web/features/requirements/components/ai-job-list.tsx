@@ -43,6 +43,7 @@ export function AiJobList({
   jobs,
   onRetry,
   onCancel,
+  onReviewImpact,
 }: {
   projectId: string;
   jobs: AiJobDto[];
@@ -50,6 +51,8 @@ export function AiJobList({
   onRetry?: (job: AiJobDto) => Promise<void>;
   /** Stop a queued or running job; absent for viewers. */
   onCancel?: (job: AiJobDto) => Promise<void>;
+  /** Open the suggestions of a finished impact check, by its document; absent for viewers. */
+  onReviewImpact?: (docId: string) => void;
 }) {
   const [retrying, setRetrying] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState<string | null>(null);
@@ -110,6 +113,11 @@ export function AiJobList({
             onRetry={() => void retry(job)}
             cancelling={cancelling === job.id}
             onCancel={onCancel && isActive(job) ? () => void cancel(job) : undefined}
+            onReview={
+              onReviewImpact && job.kind === "CHECK_IMPACT" && job.status === "SUCCEEDED" && job.docId
+                ? () => onReviewImpact(job.docId!)
+                : undefined
+            }
             onDismiss={isActive(job) ? undefined : () => setDismissed(new Set(dismissed).add(job.id))}
           />
         ))}
@@ -127,6 +135,7 @@ function JobRow({
   onRetry,
   cancelling,
   onCancel,
+  onReview,
   onDismiss,
 }: {
   job: AiJobDto;
@@ -138,6 +147,8 @@ function JobRow({
   cancelling: boolean;
   /** Stop it; only while it is queued or running. */
   onCancel?: () => void;
+  /** Open what it suggested. */
+  onReview?: () => void;
   onDismiss?: () => void;
 }) {
   const stopped = isCancelled(job);
@@ -199,6 +210,11 @@ function JobRow({
         >
           {cancelling ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : <Square className="mr-1.5 size-3.5" />}
           Cancel
+        </Button>
+      )}
+      {onReview && (
+        <Button size="sm" variant="outline" className="-my-1 h-7 shrink-0" onClick={onReview}>
+          Review
         </Button>
       )}
       {onDismiss && (

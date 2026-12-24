@@ -4,6 +4,7 @@ import "./ai-case-update.service";
 import "./ai-explore.service";
 import "./ai-ia-links.service";
 import "./ai-ia.service";
+import "./ai-impact.service";
 import "./ai-requirements.service";
 import "./ai-scripts.service";
 

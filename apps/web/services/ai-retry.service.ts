@@ -2,12 +2,13 @@ import { prisma } from "@/lib/prisma";
 import { badRequest, notFound } from "@/lib/api";
 import type { SessionUser } from "@/lib/session";
 import { exploreAppSchema, generateTestCasesSchema } from "@/lib/validations";
-import { iaDraftSchema, iaLinkFindSchema } from "@wetestcase/dto";
+import { iaDraftSchema, iaLinkFindSchema, impactCheckSchema } from "@wetestcase/dto";
 import type { AiJobDto } from "@wetestcase/dto";
 
 import { startExploration } from "./ai-explore.service";
 import { startIaDraft } from "./ai-ia.service";
 import { startIaLinking } from "./ai-ia-links.service";
+import { startImpactCheck } from "./ai-impact.service";
 import { startExtraction, startGeneration } from "./ai-requirements.service";
 
 /**
@@ -38,6 +39,9 @@ export async function retryJob(jobId: string, user: SessionUser): Promise<AiJobD
       return startIaDraft(job.projectId, user, iaDraftSchema.parse(job.input));
     case "LINK_CASES_TO_IA":
       return startIaLinking(job.projectId, user, iaLinkFindSchema.parse(job.input ?? {}));
+    case "CHECK_IMPACT":
+      if (!job.docId) throw badRequest("The document this job read no longer exists.");
+      return startImpactCheck(job.docId, user, impactCheckSchema.parse(job.input ?? {}));
     default:
       throw badRequest("Start this one again from where it was started.");
   }

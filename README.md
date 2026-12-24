@@ -273,6 +273,13 @@ The page has three steps.
    - **FRD** — the [IA](#the-ia) is generated from it straight away (with the
      PRDs as background) and waits for review. An FRD that should not go into
      the IA can be read directly instead (its ⋯ menu).
+   - **Development request** (`DR-….md` or `dev-request.md` from WE-ADP
+     Builder) — an FRD for one change. Without an IA it is read directly into
+     requirements; with one it updates the IA like any FRD. Either way its
+     [impact on the test cases](#impact-of-a-change) is checked straight away.
+     The same DR number twice is refused: a corrected one goes up as a new
+     version, which must carry the same DR number. The Builder's own Korean labels are saved in English (a fixed word
+     list, `utils/dev-request.ts`), and what Claude writes from it is in English.
    - **PRD** — product background for the AI; it is not read into requirements.
    - **API spec, other specs** — read straight into requirements, one per
      endpoint or section.
@@ -317,6 +324,27 @@ flagged **Requirement changed** or **removed** — on the list, with a filter,
 and on the case with what changed. Editing the case, *Still correct* or
 *Move to Trash* clears it.
 
+### Impact of a change
+
+A change that arrives as a document of its own flags no test case, because the
+cases it outdates are linked to other documents. **Check impact** (a button on a
+development request, in the ⋯ menu of any other FRD or spec) has Claude read the
+document against every test case in the project and suggest, for review:
+
+- **Update** — cases whose text is now wrong, with a before/after diff.
+  Accepting saves it (QA can edit it first) and links the case to the document's
+  requirements.
+- **No longer needed** — cases whose behaviour is gone. Accepting moves them to
+  the Trash.
+- **New** — scenarios nothing covers. Accepting adds them to Test case drafts,
+  accepted there like any other draft.
+
+Nothing changes until a suggestion is accepted, and each records who decided it.
+What the document leaves open for a case is added to the open questions the PO
+answers. A suggestion for a case edited since the check cannot be accepted, nor
+one from an older version of the document: check again. The review lists every
+case that was read, since the AI can miss one.
+
 ### The IA
 
 The IA (information architecture) is the product as the IA Excel template has
@@ -331,6 +359,10 @@ priority and open questions. It has its own page, **Requirements › IA**
   change to leave it out, edit any cell, then **Apply**. Each applied version is
   kept under *History*; *Download IA Excel* exports it in the template's layout.
   A filled-in template uploaded under Documents is imported as a proposal too.
+- **Undoing a document version** the IA was generated from proposes the IA from
+  before it; the IA and its requirements follow when you apply that. If the IA
+  was edited since, or other documents went in at the same time, it stays as it
+  is and the page says that the version was undone.
 - **Reorder by dragging.** Drag a row's grip (or use *Move up* / *Move down* in
   its menu) to put a module, feature or sub-feature elsewhere among its
   siblings; the items under it go along. Order is Item ID order, so the

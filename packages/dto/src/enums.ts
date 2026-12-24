@@ -169,6 +169,7 @@ export const AI_JOB_KINDS = [
   "SUGGEST_CASE_UPDATE",
   "DRAFT_IA",
   "LINK_CASES_TO_IA",
+  "CHECK_IMPACT",
 ] as const;
 export type AiJobKind = (typeof AI_JOB_KINDS)[number];
 

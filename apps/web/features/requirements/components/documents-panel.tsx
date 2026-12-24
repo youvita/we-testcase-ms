@@ -15,6 +15,7 @@ import {
   FileText,
   Folder,
   FolderInput,
+  GitCompare,
   History,
   Workflow,
   Info,
@@ -60,6 +61,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { IaGoBackButton, IaOutdatedText } from "@/features/ia/components/ia-outdated";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { EmptyState } from "@/components/shared/empty-state";
 import { PaginationControls } from "@/components/shared/pagination-controls";
@@ -67,6 +69,7 @@ import {
   REQUIREMENT_DOC_KINDS,
   type AiJobDto,
   type IaDto,
+  type IaUndoEffectDto,
   type RequirementDocDto,
   type RequirementDocKind,
   type RequirementDocVersionDto,
@@ -78,6 +81,7 @@ import { iaTargetVersion, versionDiffers } from "@/utils/ia-sheet";
 import { useClientPagination } from "@/hooks/use-client-pagination";
 import { api, downloadFile, errorMessage } from "@/utils/api-client";
 import { formatRelative } from "@/utils/format";
+import { isDevRequestName } from "@/utils/dev-request";
 import { kindNamedIn } from "@/utils/document-kind";
 
 import type { StartAi } from "./requirements-workspace";
@@ -130,6 +134,9 @@ export function DocumentsPanel({
   docs,
   canManage,
   activeDocIds,
+  checkingDocIds,
+  hasTestCases,
+  onOpenImpact,
   startAi,
   onIaImported,
   hasIa,
@@ -138,6 +145,7 @@ export function DocumentsPanel({
   generateRequest,
   onGenerateRequestHandled,
   outdatedSources,
+  iaGoBackTo,
   iaProposalWaiting = false,
   iaChangesWaiting = 0,
 }: {
@@ -145,7 +153,13 @@ export function DocumentsPanel({
   projectVersion: string | null;
   docs: RequirementDocDto[];
   canManage: boolean;
+  /** Being read into requirements now. */
   activeDocIds: Set<string>;
+  /** Being checked against the test cases now. */
+  checkingDocIds: Set<string>;
+  hasTestCases: boolean;
+  /** Open what a document changes about the test cases. */
+  onOpenImpact: (docId: string) => void;
   startAi: StartAi;
   /** An IA template was uploaded here and imported on the IA page instead. */
   onIaImported: () => void;
@@ -158,8 +172,10 @@ export function DocumentsPanel({
   generateRequest?: object | null;
   /** The dialog it opened was closed: the request is spent. */
   onGenerateRequestHandled?: () => void;
-  /** Documents the IA was generated from that have a newer version since. */
+  /** Documents the IA was generated from that are at another version since. */
   outdatedSources: IaDto["outdatedSources"];
+  /** The IA version from before an undone document version, when it can go back. */
+  iaGoBackTo: number | null;
   /** An IA proposal waits for review: another draft cannot start until it is dealt with. */
   iaProposalWaiting?: boolean;
   /** How many changes that proposal makes. */
@@ -268,22 +284,34 @@ export function DocumentsPanel({
     }
   }
 
-  /** After an upload: read it, unless the IA is where an FRD's requirements come from. */
-  /** After an upload: read what is read directly; point PRDs and FRDs to the IA. */
+  /** Read one just uploaded or changed, then check a development request against the test cases. */
+  async function readAndCheck(docId: string, read: boolean, check: boolean) {
+    // Not both when the first could not start: they fail for the same reason.
+    if (read && !(await extract(docId))) return;
+    if (check) await startAi(() => api.post<AiJobDto>(`/api/requirement-docs/${docId}/impact`, {}));
+  }
+
   /**
-   * After an upload. An FRD starts the IA generating at once from what the
+   * After an upload. A development request is one change, not a product to
+   * build an IA from: without an IA it is read directly, and either way it is
+   * checked against the test cases there are. Any other FRD starts the IA generating at once from what the
    * IA has not taken in — it waits as a proposal, applied only once reviewed.
    * Other specs and API specs are read into requirements directly.
    */
-  function afterUpload(uploaded: { id: string; kind: RequirementDocKind }[]) {
+  function afterUpload(uploaded: Uploaded[]) {
     router.refresh();
     const known = (id: string) => docs.find((doc) => doc.id === id);
     // A new version of an FRD read directly is read again and compared, as before.
     const readDirectly = (id: string) => !known(id)?.iaSource && (known(id)?.requirementCount ?? 0) > 0;
-    for (const doc of uploaded) if (doc.kind === "FRD" && readDirectly(doc.id)) void extract(doc.id);
-    for (const doc of uploaded) if (doc.kind === "OTHER") void extract(doc.id);
+    const isRequest = (doc: Uploaded) => doc.kind !== "PRD" && (doc.devRequest || Boolean(known(doc.id)?.devRequestId));
+    const readsNow = (doc: Uploaded) =>
+      doc.kind === "OTHER" || (doc.kind === "FRD" && (readDirectly(doc.id) || (isRequest(doc) && !hasIa)));
+    // One after another: each waits its turn on the server, in this order.
+    void (async () => {
+      for (const doc of uploaded) await readAndCheck(doc.id, readsNow(doc), isRequest(doc) && hasTestCases);
+    })();
 
-    const forIa = uploaded.filter((doc) => (doc.kind === "FRD" || doc.kind === "PRD") && !readDirectly(doc.id));
+    const forIa = uploaded.filter((doc) => (doc.kind === "FRD" || doc.kind === "PRD") && !readsNow(doc));
     if (!forIa.length) return;
     // A PRD alone is only background: the FRDs say what the IA holds.
     if (!forIa.some((doc) => doc.kind === "FRD")) {
@@ -336,6 +364,10 @@ export function DocumentsPanel({
 
   function renderDoc(doc: RequirementDocDto) {
     const reading = activeDocIds.has(doc.id);
+    const checking = checkingDocIds.has(doc.id);
+    /** Its own button for a development request or a check with suggestions left; the ⋯ menu has it for the rest. */
+    const canCheck = canManage && doc.kind !== "PRD" && !doc.iaManaged && (hasTestCases || doc.impactOpen !== null);
+    const showImpact = canCheck && (doc.devRequestId !== null || checking || (doc.impactOpen ?? 0) > 0);
     return (
       <div key={doc.id} className="flex items-center gap-3 px-4 py-3">
         <FileText className="size-5 shrink-0 text-muted-foreground" />
@@ -391,6 +423,24 @@ export function DocumentsPanel({
           </Button>
         )}
 
+        {showImpact && (
+          <Button
+            size="sm"
+            variant={(doc.impactOpen ?? 0) > 0 ? "default" : "outline"}
+            title="Which test cases this document changes, makes obsolete or still needs"
+            onClick={() => onOpenImpact(doc.id)}
+          >
+            {checking ? <Loader2 className="mr-2 size-4 animate-spin" /> : <GitCompare className="mr-2 size-4" />}
+            {checking
+              ? "Checking impact…"
+              : (doc.impactOpen ?? 0) > 0
+                ? `Review impact (${doc.impactOpen})`
+                : doc.impactOpen === 0
+                  ? "Impact reviewed"
+                  : "Check impact"}
+          </Button>
+        )}
+
         {/* An FRD goes into the IA (Generate IA); reading it directly is in its ⋯ menu. One read directly before keeps Read again. */}
         {canManage && readsDirectly(doc) && (doc.kind !== "FRD" || doc.requirementCount > 0) && (
           <Button
@@ -427,6 +477,12 @@ export function DocumentsPanel({
               <DropdownMenuItem disabled={reading} onSelect={() => void extract(doc.id)}>
                 <Sparkles className="mr-2 size-4" />
                 Read requirements directly (not into the IA)
+              </DropdownMenuItem>
+            )}
+            {canCheck && !showImpact && (
+              <DropdownMenuItem onSelect={() => onOpenImpact(doc.id)}>
+                <GitCompare className="mr-2 size-4" />
+                Check impact on test cases
               </DropdownMenuItem>
             )}
             <DropdownMenuItem onSelect={() => void download(doc.id)}>
@@ -561,21 +617,19 @@ export function DocumentsPanel({
       )}
 
       {outdatedSources.length > 0 && (
-        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-sm">
-          <span>
-            <span className="font-medium">
-              {outdatedSources.map((source) => `${source.title} is now v${source.currentVersion}`).join("; ")}
-            </span>
-            <span className="text-muted-foreground">
-              ; the IA was generated from {outdatedSources.map((source) => `v${source.usedVersion}`).join(", ")}.
-            </span>
-          </span>
-          {canManage && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-sm">
+          <p className="min-w-0 flex-1 space-y-1">
+            <IaOutdatedText sources={outdatedSources} goBackTo={iaGoBackTo} />
+          </p>
+          {canManage && iaGoBackTo !== null && !iaProposalWaiting && (
+            <IaGoBackButton projectId={projectId} goBackTo={iaGoBackTo} disabled={drafting} onProposed={onOpenIa} />
+          )}
+          {canManage && outdatedSources.some((source) => !source.undone) && (
             <Button size="sm" variant="link" className="h-auto p-0" disabled={drafting} onClick={() => setGenerateOpen(true)}>
               Regenerate IA
             </Button>
           )}
-        </p>
+        </div>
       )}
 
       {docs.length === 0 ? (
@@ -705,6 +759,7 @@ export function DocumentsPanel({
         doc={history}
         canManage={canManage}
         onClose={() => setHistory(null)}
+        onOpenIa={onOpenIa}
         onView={(doc, version) => setViewing({ doc, version })}
       />
 
@@ -777,6 +832,9 @@ function StepHeading({
   );
 }
 
+/** A document just added, or given a new version. */
+type Uploaded = { id: string; kind: RequirementDocKind; devRequest: boolean };
+
 function UploadDialog({
   projectId,
   projectVersion,
@@ -795,7 +853,7 @@ function UploadDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** What was added (several at once from a multi-file pick), to read or point to the IA. */
-  onUploaded: (uploaded: { id: string; kind: RequirementDocKind }[]) => void;
+  onUploaded: (uploaded: Uploaded[]) => void;
   /** The file was an IA template: imported on the IA page as a proposal, not added as a document. */
   onIaImported?: () => void;
 }) {
@@ -913,7 +971,7 @@ function UploadDialog({
   /** Several files: each added in turn; one that fails stays listed, the ones before it are kept. */
   async function saveMany() {
     const url = `/api/projects/${projectId}/requirement-docs`;
-    const added: { id: string; kind: RequirementDocKind }[] = [];
+    const added: Uploaded[] = [];
     try {
       for (const one of files) {
         const chosen = fixedKind(one.name) ? "OTHER" : kinds[one.name];
@@ -923,8 +981,12 @@ function UploadDialog({
         if (chosen && chosen !== "AUTO") form.append("kind", chosen);
         form.append("folder", folder);
         try {
-          const created = await api.post<{ id: string; kind?: RequirementDocKind }>(url, form);
-          added.push({ id: created.id, kind: created.kind ?? (chosen && chosen !== "AUTO" ? chosen : "OTHER") });
+          const created = await api.post<{ id: string; kind?: RequirementDocKind; devRequest?: boolean }>(url, form);
+          added.push({
+            id: created.id,
+            kind: created.kind ?? (chosen && chosen !== "AUTO" ? chosen : "OTHER"),
+            devRequest: created.devRequest ?? false,
+          });
           setFiles((current) => current.filter((other) => other !== one));
         } catch (error) {
           throw new Error(`${one.name}: ${errorMessage(error)}`);
@@ -966,6 +1028,7 @@ function UploadDialog({
       let created: {
         id: string;
         kind?: RequirementDocKind;
+        devRequest?: boolean;
       };
       const chosen = fixed ? "OTHER" : kind === "AUTO" ? undefined : kind;
       if (mode === "file") {
@@ -1000,7 +1063,7 @@ function UploadDialog({
       await updateProjectVersion();
       reset();
       onOpenChange(false);
-      onUploaded([{ id: created.id, kind: savedKind }]);
+      onUploaded([{ id: created.id, kind: savedKind, devRequest: created.devRequest ?? false }]);
     } catch (error) {
       toast.error(errorMessage(error));
     } finally {
@@ -1011,10 +1074,13 @@ function UploadDialog({
   // What happens to it, as far as can be told before its text is read.
   const fixed = mode === "file" && file ? fixedKind(file.name) : null;
   const named = kindNamedIn({ title, fileName: mode === "file" ? file?.name : null });
+  const devRequest = mode === "file" && isDevRequestName(file?.name);
   const effective = kind === "AUTO" ? named : kind;
   const auto = kind === "AUTO";
   const kindHint =
-    effective === "PRD"
+    devRequest && effective !== "PRD"
+      ? "A development request from WE-ADP Builder: it goes up as an FRD for one change, and is checked against the test cases it may outdate."
+      : effective === "PRD"
       ? `${auto ? "Looks like a PRD. " : ""}Background for the IA: no requirements are listed from it.`
       : effective === "FRD"
         ? `${auto ? "Looks like an FRD. " : ""}The IA is generated from it straight away, for you to review before it is applied.`
@@ -1663,28 +1729,81 @@ function RenameFolderDialog({
   );
 }
 
+/** What undoing the version means for the IA, which keeps its own versions. */
+function IaUndoNote({ effect }: { effect: IaUndoEffectDto }) {
+  const draft =
+    effect.waiting === "SAME" ? "The IA proposal waiting for review was drafted from this version: discard it." : null;
+  if (!effect.usesIt) return draft && <p>{draft}</p>;
+  const byHand = "so it stays as it is: remove the items that no longer apply on the IA page.";
+  return (
+    <>
+      <p>
+        <span className="font-medium text-foreground">The IA was generated from this version too.</span>{" "}
+        {effect.goBackTo !== null
+          ? effect.waiting
+            ? `An IA proposal is waiting: apply or discard it, then choose Go back to IA v${effect.goBackTo} on the IA page.`
+            : `Going back to IA v${effect.goBackTo} will be proposed. The IA and its requirements change only when you apply it.`
+          : effect.reason === "EDITED"
+            ? `It has been edited since, ${byHand}`
+            : effect.reason === "OTHER_DOCS"
+              ? `Other documents went into it at the same time, ${byHand}`
+              : `There is no IA before it to go back to, ${byHand}`}
+      </p>
+      {draft && <p>{draft}</p>}
+    </>
+  );
+}
+
 /** Every version of a document, newest first, to view or download. */
 function VersionHistoryDialog({
   doc,
   canManage,
   onClose,
+  onOpenIa,
   onView,
 }: {
   doc: RequirementDocDto | null;
   canManage: boolean;
   onClose: () => void;
+  onOpenIa: () => void;
   onView: (doc: RequirementDocDto, version: number) => void;
 }) {
   const router = useRouter();
   const [versions, setVersions] = useState<RequirementDocVersionDto[] | null>(null);
   const [undoing, setUndoing] = useState(false);
+  const [iaEffect, setIaEffect] = useState<IaUndoEffectDto | null>(null);
+  const [checking, setChecking] = useState(false);
   const docId = doc?.id;
+
+  /** Asked as the dialog opens: the IA may have changed since the page loaded. */
+  async function confirmUndo() {
+    if (!docId) return;
+    setChecking(true);
+    try {
+      setIaEffect(await api.get<IaUndoEffectDto>(`/api/requirement-docs/${docId}/versions/latest`));
+      setUndoing(true);
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setChecking(false);
+    }
+  }
 
   async function undoLatest() {
     if (!docId) return;
     try {
-      const { version } = await api.delete<{ version: number }>(`/api/requirement-docs/${docId}/versions/latest`);
-      toast.success(`Back to version ${version}`);
+      const { version, iaGoesBackTo } = await api.delete<{ version: number; iaGoesBackTo: number | null }>(
+        `/api/requirement-docs/${docId}/versions/latest`,
+      );
+      toast.success(
+        `Back to version ${version}`,
+        iaGoesBackTo === null
+          ? undefined
+          : {
+              description: `Going back to IA v${iaGoesBackTo} is proposed. Review it, then apply it.`,
+              action: { label: "Open IA", onClick: onOpenIa },
+            },
+      );
       router.refresh();
       onClose();
     } catch (error) {
@@ -1746,7 +1865,8 @@ function VersionHistoryDialog({
                     variant="ghost"
                     aria-label={`Undo version ${v.version}`}
                     title={`Undo version ${v.version}`}
-                    onClick={() => setUndoing(true)}
+                    disabled={checking}
+                    onClick={() => void confirmUndo()}
                   >
                     <Undo2 className="size-4" />
                   </Button>
@@ -1776,7 +1896,14 @@ function VersionHistoryDialog({
         open={undoing}
         onOpenChange={setUndoing}
         title={`Undo version ${doc?.version ?? ""}?`}
-        description={`The document goes back to version ${(doc?.version ?? 2) - 1}. Requirements this version added are deleted (their test cases stay, unlinked); ones it changed get their earlier text back and need the PO to verify them again.`}
+        description={
+          <div className="space-y-2">
+            <p>
+              {`The document goes back to version ${(doc?.version ?? 2) - 1}. Requirements this version added are deleted (their test cases stay, unlinked); ones it changed get their earlier text back and need the PO to verify them again.`}
+            </p>
+            {iaEffect && <IaUndoNote effect={iaEffect} />}
+          </div>
+        }
         confirmLabel="Undo version"
         onConfirm={undoLatest}
       />

@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { badRequest, notFound } from "@/lib/api";
 import { AiError, askClaude, parseJsonReply } from "@/lib/claude";
 import { apiSpecIdentifier, isConvertedApiSpec } from "@/utils/openapi-markdown";
+import { readDevRequest } from "@/utils/dev-request";
 import { iaPlacement } from "@/utils/ia-placement";
 import { splitOpenQuestions } from "@/utils/open-questions";
 import type { SessionUser } from "@/lib/session";
@@ -187,6 +188,18 @@ ${listing}
 `;
 }
 
+/**
+ * A development request lists what to change in the code (class and field
+ * names), and what a tester can check apart from it, as completion conditions.
+ */
+const DEV_REQUEST_RULES = `- This is a development request for one change, from WE-ADP Builder. Its requirements often name code (classes, parameters, fields) no tester sees. List the behaviour they lead to instead, and leave out a requirement that is only about code.
+- Its completion conditions ("Completion conditions" / "완료 조건", or listed under "Constraints and notes" / "제약 및 참고") are the acceptance criteria: put each under the requirement it checks, with its values. One no listed requirement fits is a requirement of its own.
+- code: the number of the requirement the behaviour comes from — "FR-01" as written, and "FR-01" also for row 1 of a numbered table. For a completion condition of its own: "AC-01", "AC-02"….
+- Skip how the request is sent, received and returned (delivery details, what to return after development, file structures).
+- Write in English, whatever language the document is in, the section included. Keep on-screen text (labels, messages) as the product shows it.
+- openQuestions: also say what the change leaves open for a case it does not mention, only when the text itself raises it.
+`;
+
 function extractPrompt(options: {
   title: string;
   kind: string;
@@ -194,6 +207,8 @@ function extractPrompt(options: {
   parts: number;
   takenCodes: string[];
   previous: RequirementSnapshot[];
+  /** A development request from WE-ADP Builder. */
+  devRequest: boolean;
   text: string;
 }) {
   const taken = options.takenCodes.length
@@ -212,8 +227,7 @@ Rules:
 - openQuestions: what a tester would need answered — missing error messages, unclear limits, undefined roles, contradictions. One per line starting "- ". Leave empty when there are none.
 - section: the heading the requirement sits under.
 - Skip what is not testable: background, goals, glossary, revision history, roadmap.
-- Write in the same language as the document.
-- An API reference, with one "###" section per operation and an "Identifier:" line in each: one requirement per operation. Its code is the Identifier exactly as written (e.g. "GET /pets/{petId}"); its title says what the operation does; its description names the endpoint, the authentication and the request fields that matter; its acceptanceCriteria list each documented response — status code and the fields or rule it checks — and the request constraints (required fields, enums, limits) a tester should violate on purpose; its section is the "##" group. Do not merge operations or split one.
+${options.devRequest ? DEV_REQUEST_RULES : "- Write in the same language as the document.\n"}- An API reference, with one "###" section per operation and an "Identifier:" line in each: one requirement per operation. Its code is the Identifier exactly as written (e.g. "GET /pets/{petId}"); its title says what the operation does; its description names the endpoint, the authentication and the request fields that matter; its acceptanceCriteria list each documented response — status code and the fields or rule it checks — and the request constraints (required fields, enums, limits) a tester should violate on purpose; its section is the "##" group. Do not merge operations or split one.
 
 Answer with JSON only, in exactly this shape:
 {"requirements":[{"code":"","title":"","description":"","acceptanceCriteria":"","openQuestions":"","section":""}]}
@@ -244,7 +258,7 @@ export async function startExtraction(
   await assertNotIaSource(doc.projectId, doc.id);
 
   const busy = await prisma.aiJob.findFirst({
-    where: { docId, status: { in: ["QUEUED", "RUNNING"] } },
+    where: { docId, kind: "EXTRACT_REQUIREMENTS", status: { in: ["QUEUED", "RUNNING"] } },
     select: { id: true },
   });
   if (busy) throw badRequest("This document is already being read.");
@@ -269,6 +283,7 @@ defineJob("EXTRACT_REQUIREMENTS", async (job) => {
   if (!doc) throw notFound("Document");
   return async ({ token, progress, throwIfCancelled, signal }) => {
     const parts = splitDocument(doc.content, EXTRACT_PART_CHARS);
+    const devRequest = readDevRequest(doc.content) !== null;
     await progress(0, parts.length);
 
     const reading = await startRequirementReading(docId);
@@ -290,6 +305,7 @@ defineJob("EXTRACT_REQUIREMENTS", async (job) => {
           parts: parts.length,
           takenCodes: taken,
           previous: reading.previous,
+          devRequest,
           text,
         }),
       });
@@ -603,6 +619,35 @@ export async function sourceBackground(docIds: string[]): Promise<string | undef
   return newestFirst(texts, BACKGROUND_CHARS, "document text");
 }
 
+/**
+ * The requirements to draft for, in batches with no code twice. A code is
+ * unique in its document only — every development request has its own FR-01 —
+ * and the AI answers by code, so two in one batch could link a case to the
+ * wrong document's requirement.
+ */
+async function batchByCode(requirementIds: string[], size: number): Promise<string[][]> {
+  const rows = await prisma.requirement.findMany({
+    where: { id: { in: requirementIds } },
+    select: { id: true, code: true },
+  });
+  const codeOf = new Map(rows.map((row) => [row.id, row.code]));
+  const batches: string[][] = [];
+  let codes = new Set<string>();
+  for (const id of requirementIds) {
+    // One deleted meanwhile keeps its place, and is skipped when its batch is read.
+    const code = codeOf.get(id) ?? id;
+    const batch = batches.at(-1);
+    if (!batch || batch.length >= size || codes.has(code)) {
+      batches.push([id]);
+      codes = new Set([code]);
+    } else {
+      batch.push(id);
+      codes.add(code);
+    }
+  }
+  return batches;
+}
+
 export async function startGeneration(
   projectId: string,
   user: SessionUser,
@@ -663,10 +708,7 @@ defineJob("GENERATE_TEST_CASES", async (job) => {
     const batchSize = BATCH_SIZE[input.depth];
     // Read once: the PRD does not change while the job runs.
     const background = await productBackground(projectId);
-    const batches: string[][] = [];
-    for (let i = 0; i < requirementIds.length; i += batchSize) {
-      batches.push(requirementIds.slice(i, i + batchSize));
-    }
+    const batches = await batchByCode(requirementIds, batchSize);
     // Started over after a restart, it carries on after the last batch it
     // saved rather than drafting those requirements twice.
     const done = Math.min(job.progressDone, batches.length);

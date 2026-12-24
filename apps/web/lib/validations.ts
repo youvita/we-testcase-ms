@@ -29,6 +29,8 @@ export {
   moduleFolderAssignSchema,
   moduleFolderMoveSchema,
   iaLinkFindSchema,
+  impactCheckSchema,
+  impactDecisionSchema,
   iaLinkSaveSchema,
   iaRenameSchema,
   subModuleRenameSchema,

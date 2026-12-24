@@ -1,5 +1,6 @@
 import type { RequirementDocKind } from "@wetestcase/dto";
 
+import { readDevRequest } from "./dev-request";
 import { isStoryboardText } from "./storyboard";
 
 /**
@@ -54,6 +55,9 @@ export function detectDocKind(doc: {
   // The IA template, whatever it is called, and although its instructions
   // mention both a PRD and an FRD: its rows are requirements.
   if (isIaTemplate(doc.content)) return "FRD";
+
+  // A development request from WE-ADP Builder: an FRD for one change.
+  if (readDevRequest(doc.content)) return "FRD";
 
   // What the uploader called it outweighs what the text says.
   return kindNamedIn(doc) ?? named(doc.content.slice(0, OPENING_CHARS)) ?? "OTHER";

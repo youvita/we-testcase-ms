@@ -68,6 +68,7 @@ import { TestCaseQuickView, type QuickViewItem } from "@/features/test-cases/com
 
 import { IaCell } from "./ia-cell";
 import { FieldDiff, IaChangeBadge } from "./ia-changes";
+import { IaGoBackButton, IaOutdatedText } from "./ia-outdated";
 import { IaHistoryDialog } from "./ia-history-dialog";
 import { IaItemDialog } from "./ia-item-dialog";
 
@@ -481,13 +482,17 @@ export function IaPanel({
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0 space-y-1">
                 <p className="font-medium">
-                  Proposed IA, {ORIGIN_LABELS[proposal.origin]} by {proposal.createdBy.name}{" "}
+                  {proposal.origin === "MANUAL" && proposal.summary
+                    ? `${proposal.summary}, proposed`
+                    : `Proposed IA, ${ORIGIN_LABELS[proposal.origin]}`} by {proposal.createdBy.name}{" "}
                   {formatRelative(proposal.createdAt)}
                 </p>
                 <p className="text-sm text-muted-foreground">
                   {changeCount === 0
                     ? "No changes yet: edit, add or remove items below."
                     : `${counts!.added} new, ${counts!.changed} changed, ${counts!.removed} removed. Untick a change to leave it out.`}
+                  {proposal.sources.some((source) => source.undone) &&
+                    " A document version it was drafted from was undone: discard it unless it still applies."}
                   {proposal.sources.length > 0 &&
                     ` From ${proposal.sources.map((source) => `${source.title} v${source.version}`).join(", ")}.`}
                 </p>
@@ -576,20 +581,13 @@ export function IaPanel({
       {!reviewing && ia.outdatedSources.length > 0 && (
         <Card className="border-primary/40 bg-primary/5">
           <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
-            <p className="min-w-0">
-              <span className="font-medium">
-                {ia.outdatedSources
-                  .map((source) => `${source.title} is now v${source.currentVersion}`)
-                  .join("; ")}
-                .
-              </span>{" "}
-              <span className="text-muted-foreground">
-                This IA was generated from{" "}
-                {ia.outdatedSources.map((source) => `v${source.usedVersion}`).join(", ")}. Regenerate it to take in
-                what changed; you review the changes before they apply.
-              </span>
+            <p className="min-w-0 flex-1 space-y-1">
+              <IaOutdatedText sources={ia.outdatedSources} goBackTo={ia.goBackTo} />
             </p>
-            {canManage && (
+            {canManage && ia.goBackTo !== null && (
+              <IaGoBackButton projectId={projectId} goBackTo={ia.goBackTo} disabled={drafting} />
+            )}
+            {canManage && ia.outdatedSources.some((source) => !source.undone) && (
               <Button size="sm" variant="outline" disabled={drafting} onClick={onGenerate}>
                 {drafting ? <Loader2 className="mr-1.5 size-4 animate-spin" /> : <Sparkles className="mr-1.5 size-4" />}
                 {drafting ? "Generating…" : "Regenerate IA"}
