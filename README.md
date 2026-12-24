@@ -359,6 +359,10 @@ priority and open questions. It has its own page, **Requirements › IA**
   change to leave it out, edit any cell, then **Apply**. Each applied version is
   kept under *History*; *Download IA Excel* exports it in the template's layout.
   A filled-in template uploaded under Documents is imported as a proposal too.
+- **Undoing a document version** the IA was generated from proposes the IA from
+  before it; the IA and its requirements follow when you apply that. If the IA
+  was edited since, or other documents went in at the same time, it stays as it
+  is and the page says that the version was undone.
 - **Reorder by dragging.** Drag a row's grip (or use *Move up* / *Move down* in
   its menu) to put a module, feature or sub-feature elsewhere among its
   siblings; the items under it go along. Order is Item ID order, so the

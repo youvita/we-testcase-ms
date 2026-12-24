@@ -61,6 +61,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { IaGoBackButton, IaOutdatedText } from "@/features/ia/components/ia-outdated";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { EmptyState } from "@/components/shared/empty-state";
 import { PaginationControls } from "@/components/shared/pagination-controls";
@@ -68,6 +69,7 @@ import {
   REQUIREMENT_DOC_KINDS,
   type AiJobDto,
   type IaDto,
+  type IaUndoEffectDto,
   type RequirementDocDto,
   type RequirementDocKind,
   type RequirementDocVersionDto,
@@ -143,6 +145,7 @@ export function DocumentsPanel({
   generateRequest,
   onGenerateRequestHandled,
   outdatedSources,
+  iaGoBackTo,
   iaProposalWaiting = false,
   iaChangesWaiting = 0,
 }: {
@@ -169,8 +172,10 @@ export function DocumentsPanel({
   generateRequest?: object | null;
   /** The dialog it opened was closed: the request is spent. */
   onGenerateRequestHandled?: () => void;
-  /** Documents the IA was generated from that have a newer version since. */
+  /** Documents the IA was generated from that are at another version since. */
   outdatedSources: IaDto["outdatedSources"];
+  /** The IA version from before an undone document version, when it can go back. */
+  iaGoBackTo: number | null;
   /** An IA proposal waits for review: another draft cannot start until it is dealt with. */
   iaProposalWaiting?: boolean;
   /** How many changes that proposal makes. */
@@ -612,21 +617,19 @@ export function DocumentsPanel({
       )}
 
       {outdatedSources.length > 0 && (
-        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-sm">
-          <span>
-            <span className="font-medium">
-              {outdatedSources.map((source) => `${source.title} is now v${source.currentVersion}`).join("; ")}
-            </span>
-            <span className="text-muted-foreground">
-              ; the IA was generated from {outdatedSources.map((source) => `v${source.usedVersion}`).join(", ")}.
-            </span>
-          </span>
-          {canManage && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-sm">
+          <p className="min-w-0 flex-1 space-y-1">
+            <IaOutdatedText sources={outdatedSources} goBackTo={iaGoBackTo} />
+          </p>
+          {canManage && iaGoBackTo !== null && !iaProposalWaiting && (
+            <IaGoBackButton projectId={projectId} goBackTo={iaGoBackTo} disabled={drafting} onProposed={onOpenIa} />
+          )}
+          {canManage && outdatedSources.some((source) => !source.undone) && (
             <Button size="sm" variant="link" className="h-auto p-0" disabled={drafting} onClick={() => setGenerateOpen(true)}>
               Regenerate IA
             </Button>
           )}
-        </p>
+        </div>
       )}
 
       {docs.length === 0 ? (
@@ -756,6 +759,7 @@ export function DocumentsPanel({
         doc={history}
         canManage={canManage}
         onClose={() => setHistory(null)}
+        onOpenIa={onOpenIa}
         onView={(doc, version) => setViewing({ doc, version })}
       />
 
@@ -1725,28 +1729,81 @@ function RenameFolderDialog({
   );
 }
 
+/** What undoing the version means for the IA, which keeps its own versions. */
+function IaUndoNote({ effect }: { effect: IaUndoEffectDto }) {
+  const draft =
+    effect.waiting === "SAME" ? "The IA proposal waiting for review was drafted from this version: discard it." : null;
+  if (!effect.usesIt) return draft && <p>{draft}</p>;
+  const byHand = "so it stays as it is: remove the items that no longer apply on the IA page.";
+  return (
+    <>
+      <p>
+        <span className="font-medium text-foreground">The IA was generated from this version too.</span>{" "}
+        {effect.goBackTo !== null
+          ? effect.waiting
+            ? `An IA proposal is waiting: apply or discard it, then choose Go back to IA v${effect.goBackTo} on the IA page.`
+            : `Going back to IA v${effect.goBackTo} will be proposed. The IA and its requirements change only when you apply it.`
+          : effect.reason === "EDITED"
+            ? `It has been edited since, ${byHand}`
+            : effect.reason === "OTHER_DOCS"
+              ? `Other documents went into it at the same time, ${byHand}`
+              : `There is no IA before it to go back to, ${byHand}`}
+      </p>
+      {draft && <p>{draft}</p>}
+    </>
+  );
+}
+
 /** Every version of a document, newest first, to view or download. */
 function VersionHistoryDialog({
   doc,
   canManage,
   onClose,
+  onOpenIa,
   onView,
 }: {
   doc: RequirementDocDto | null;
   canManage: boolean;
   onClose: () => void;
+  onOpenIa: () => void;
   onView: (doc: RequirementDocDto, version: number) => void;
 }) {
   const router = useRouter();
   const [versions, setVersions] = useState<RequirementDocVersionDto[] | null>(null);
   const [undoing, setUndoing] = useState(false);
+  const [iaEffect, setIaEffect] = useState<IaUndoEffectDto | null>(null);
+  const [checking, setChecking] = useState(false);
   const docId = doc?.id;
+
+  /** Asked as the dialog opens: the IA may have changed since the page loaded. */
+  async function confirmUndo() {
+    if (!docId) return;
+    setChecking(true);
+    try {
+      setIaEffect(await api.get<IaUndoEffectDto>(`/api/requirement-docs/${docId}/versions/latest`));
+      setUndoing(true);
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setChecking(false);
+    }
+  }
 
   async function undoLatest() {
     if (!docId) return;
     try {
-      const { version } = await api.delete<{ version: number }>(`/api/requirement-docs/${docId}/versions/latest`);
-      toast.success(`Back to version ${version}`);
+      const { version, iaGoesBackTo } = await api.delete<{ version: number; iaGoesBackTo: number | null }>(
+        `/api/requirement-docs/${docId}/versions/latest`,
+      );
+      toast.success(
+        `Back to version ${version}`,
+        iaGoesBackTo === null
+          ? undefined
+          : {
+              description: `Going back to IA v${iaGoesBackTo} is proposed. Review it, then apply it.`,
+              action: { label: "Open IA", onClick: onOpenIa },
+            },
+      );
       router.refresh();
       onClose();
     } catch (error) {
@@ -1808,7 +1865,8 @@ function VersionHistoryDialog({
                     variant="ghost"
                     aria-label={`Undo version ${v.version}`}
                     title={`Undo version ${v.version}`}
-                    onClick={() => setUndoing(true)}
+                    disabled={checking}
+                    onClick={() => void confirmUndo()}
                   >
                     <Undo2 className="size-4" />
                   </Button>
@@ -1838,7 +1896,14 @@ function VersionHistoryDialog({
         open={undoing}
         onOpenChange={setUndoing}
         title={`Undo version ${doc?.version ?? ""}?`}
-        description={`The document goes back to version ${(doc?.version ?? 2) - 1}. Requirements this version added are deleted (their test cases stay, unlinked); ones it changed get their earlier text back and need the PO to verify them again.`}
+        description={
+          <div className="space-y-2">
+            <p>
+              {`The document goes back to version ${(doc?.version ?? 2) - 1}. Requirements this version added are deleted (their test cases stay, unlinked); ones it changed get their earlier text back and need the PO to verify them again.`}
+            </p>
+            {iaEffect && <IaUndoNote effect={iaEffect} />}
+          </div>
+        }
         confirmLabel="Undo version"
         onConfirm={undoLatest}
       />

@@ -422,7 +422,7 @@ describe("an FRD the IA was generated from", () => {
 
     await addRequirementDocVersion(frd.id, owner.id, { fileName: null, content: "Refunds up to the payment amount." });
     expect((await getIa(project.id)).outdatedSources).toEqual([
-      { docId: frd.id, title: "Payment FRD", usedVersion: 1, currentVersion: 2 },
+      { docId: frd.id, title: "Payment FRD", usedVersion: 1, currentVersion: 2, undone: false },
     ]);
   });
   it("keeps the full v1 for drafting when v2 gives only a release's changes, newest first", async () => {

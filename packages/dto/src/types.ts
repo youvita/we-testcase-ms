@@ -855,7 +855,25 @@ export type IaChangeDto = {
 };
 
 /** A document an IA version was drafted from. */
-export type IaSourceDto = { docId: string; title: string; version: number };
+export type IaSourceDto = {
+  docId: string;
+  title: string;
+  version: number;
+  /** That version was undone since: the document no longer says this. */
+  undone?: boolean;
+};
+
+/** What undoing a document's latest version means for the IA. */
+export type IaUndoEffectDto = {
+  /** The IA as it stands was generated from that version. */
+  usesIt: boolean;
+  /** The IA version a proposal can go back to; null when there is none, or going back would lose other work. */
+  goBackTo: number | null;
+  /** Why it cannot: edited since, other documents went in too, or no IA before it. */
+  reason: "EDITED" | "OTHER_DOCS" | "FIRST" | null;
+  /** A proposal is waiting for review; "SAME" when it was drafted from that version. */
+  waiting: "SAME" | "OTHER" | null;
+};
 
 export type IaVersionDto = {
   id: string;
@@ -909,8 +927,10 @@ export type IaDto = {
   coverage: IaCoverageDto[];
   /** Test cases on requirements the proposal changes or drops: flagged when it is applied. */
   affectedCases: number;
-  /** Documents the IA was generated from that have a newer version since. */
-  outdatedSources: { docId: string; title: string; usedVersion: number; currentVersion: number }[];
+  /** Documents the IA was generated from whose version is another one since: a newer one, or the used one was undone. */
+  outdatedSources: { docId: string; title: string; usedVersion: number; currentVersion: number; undone: boolean }[];
+  /** The IA version from before an undone document version, when the IA can go back to it. */
+  goBackTo: number | null;
 };
 
 

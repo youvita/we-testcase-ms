@@ -8,6 +8,7 @@ import {
 import { prisma, type Tx } from "@/lib/prisma";
 import { badRequest, conflict, notFound } from "@/lib/api";
 import type {
+  IaSourceDto,
   RequirementDocDto,
   RequirementDocVersionDto,
   RequirementDto,
@@ -72,8 +73,9 @@ export async function iaSourceVersions(projectId: string): Promise<Map<string, S
   });
   const used = new Map<string, Set<number>>();
   for (const { sources } of versions) {
-    for (const source of (sources ?? []) as { docId?: string; version?: number }[]) {
-      if (!source.docId || typeof source.version !== "number") continue;
+    for (const source of (sources ?? []) as { docId?: string; version?: number; undone?: boolean }[]) {
+      // An undone version's number goes to the next upload, which the IA has not seen.
+      if (!source.docId || typeof source.version !== "number" || source.undone) continue;
       if (!used.has(source.docId)) used.set(source.docId, new Set());
       used.get(source.docId)!.add(source.version);
     }
@@ -433,11 +435,14 @@ export async function addRequirementDocVersion(
  * - not found by it and since confirmed removed: back in force.
  *
  * What the reading before it found is not kept, so no badges show afterwards.
+ *
+ * IA versions generated from it are marked so (IaSourceDto.undone): its number
+ * goes to the next upload. The IA itself stays; see undoDocVersion.
  */
 export async function undoLatestDocVersion(docId: string) {
   const doc = await prisma.requirementDoc.findUnique({
     where: { id: docId },
-    select: { version: true },
+    select: { version: true, projectId: true },
   });
   if (!doc) throw notFound("Document");
   const earlier = await prisma.requirementDocVersion.findUnique({
@@ -449,6 +454,11 @@ export async function undoLatestDocVersion(docId: string) {
     select: { id: true },
   });
   if (reading) throw badRequest("This document is being read. Try again once it finishes.");
+  const drafting = await prisma.aiJob.findFirst({
+    where: { projectId: doc.projectId, kind: "DRAFT_IA", status: { in: ["QUEUED", "RUNNING"] } },
+    select: { id: true },
+  });
+  if (drafting) throw badRequest("The IA is being drafted, perhaps from this version. Try again once it finishes.");
 
   const uploadedAt = earlier.replacedAt;
   const touched = await prisma.requirement.findMany({
@@ -507,6 +517,22 @@ export async function undoLatestDocVersion(docId: string) {
       },
     });
     await tx.requirementDocVersion.delete({ where: { id: earlier.id } });
+
+    const ias = await tx.iaVersion.findMany({
+      where: { projectId: doc.projectId, status: { in: ["APPLIED", "PROPOSED"] } },
+      select: { id: true, sources: true },
+    });
+    for (const ia of ias) {
+      const sources = (ia.sources ?? []) as unknown as IaSourceDto[];
+      const gone = (source: IaSourceDto) => source.docId === docId && source.version === doc.version;
+      if (!sources.some(gone)) continue;
+      await tx.iaVersion.update({
+        where: { id: ia.id },
+        data: {
+          sources: sources.map((source) => (gone(source) ? { ...source, undone: true } : source)) as unknown as Prisma.InputJsonArray,
+        },
+      });
+    }
   });
 
   return { version: earlier.version };

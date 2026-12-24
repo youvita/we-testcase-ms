@@ -9,6 +9,7 @@ import type {
   IaDto,
   IaItemDto,
   IaSourceDto,
+  IaUndoEffectDto,
   IaUpdateItemInput,
   IaVersionDto,
   IaVersionSummaryDto,
@@ -33,7 +34,12 @@ import {
   type RawIaItem,
 } from "@/utils/ia-tree";
 
-import { addRequirementDocVersion, startRequirementReading, type ReadingTally } from "./requirement.service";
+import {
+  addRequirementDocVersion,
+  startRequirementReading,
+  undoLatestDocVersion,
+  type ReadingTally,
+} from "./requirement.service";
 import { telegramRequirementsToVerify } from "./telegram.service";
 
 /**
@@ -132,7 +138,13 @@ export async function reservedIaCodes(projectId: string): Promise<string[]> {
 }
 
 export async function getIa(projectId: string): Promise<IaDto> {
-  const [current, proposal, doc] = await Promise.all([currentRow(projectId), proposalRow(projectId), iaDoc(projectId)]);
+  const [current, proposal, doc, applied] = await Promise.all([
+    currentRow(projectId),
+    proposalRow(projectId),
+    iaDoc(projectId),
+    appliedSources(projectId),
+  ]);
+  const outdatedSources = await staleSources(projectId, applied);
   const currentItems = itemsOf(current);
 
   const requirements = doc
@@ -190,33 +202,143 @@ export async function getIa(projectId: string): Promise<IaDto> {
       })),
     })),
     affectedCases: affected.size,
-    outdatedSources: await outdatedSources(projectId),
+    outdatedSources,
+    goBackTo: goBackPlan(applied, undoneIn(outdatedSources)).goBackTo,
   };
 }
 
-/**
- * The documents the IA was last generated from (the latest applied version
- * that names any) with a newer version uploaded since: regenerating takes in
- * what changed.
- */
-async function outdatedSources(projectId: string): Promise<IaDto["outdatedSources"]> {
-  const versions = await prisma.iaVersion.findMany({
+type AppliedSources = { version: number | null; sources: IaSourceDto[] | null };
+
+/** Applied versions, newest first, with what each was generated from; null for one edited by hand or imported. */
+async function appliedSources(projectId: string): Promise<AppliedSources[]> {
+  const rows = await prisma.iaVersion.findMany({
     where: { projectId, status: "APPLIED" },
     orderBy: { version: "desc" },
-    select: { sources: true },
+    select: { version: true, sources: true },
   });
-  const latest = versions.map((row) => (row.sources ?? []) as unknown as IaSourceDto[]).find((list) => list.length);
-  if (!latest) return [];
+  return rows.map((row) => ({ version: row.version, sources: row.sources as unknown as IaSourceDto[] | null }));
+}
+
+/** What an IA was last generated from: its own sources, or those of the version it was edited from. */
+const basisOf = (applied: AppliedSources[]) => applied.find((row) => row.sources !== null);
+
+/**
+ * The documents the IA was last generated from whose version is another one
+ * now: a newer one, which regenerating takes in, or an earlier one because
+ * the version it was generated from was undone.
+ */
+async function staleSources(projectId: string, applied: AppliedSources[]): Promise<IaDto["outdatedSources"]> {
+  const latest = basisOf(applied)?.sources ?? [];
+  if (!latest.length) return [];
   const docs = await prisma.requirementDoc.findMany({
     where: { id: { in: latest.map((source) => source.docId) }, projectId },
     select: { id: true, title: true, version: true },
   });
   return latest.flatMap((source) => {
     const doc = docs.find((row) => row.id === source.docId);
-    return doc && doc.version > source.version
-      ? [{ docId: doc.id, title: doc.title, usedVersion: source.version, currentVersion: doc.version }]
+    if (!doc) return [];
+    // Undone before that was marked on the source: the document is behind it.
+    const undone = Boolean(source.undone) || doc.version < source.version;
+    return undone || doc.version > source.version
+      ? [{ docId: doc.id, title: doc.title, usedVersion: source.version, currentVersion: doc.version, undone }]
       : [];
   });
+}
+
+/**
+ * The IA version from before a document version that is `gone`. Only when
+ * nothing else would be lost with it: no edits since, and no other document
+ * that went in at the same time.
+ */
+function goBackPlan(
+  applied: AppliedSources[],
+  gone: (source: IaSourceDto) => boolean,
+): Pick<IaUndoEffectDto, "usesIt" | "goBackTo" | "reason"> {
+  const basis = basisOf(applied);
+  if (!basis?.sources?.some(gone)) return { usesIt: false, goBackTo: null, reason: null };
+  const stays = (reason: IaUndoEffectDto["reason"]) => ({ usesIt: true, goBackTo: null, reason });
+  if (basis !== applied[0]) return stays("EDITED");
+
+  const index = applied.findIndex((row) => !row.sources?.some(gone));
+  if (index === -1) return stays("FIRST");
+  const before = applied.slice(index);
+  // Edited by hand from a version that had it too.
+  if (basisOf(before)?.sources?.some(gone)) return stays("EDITED");
+
+  const had = new Set(before.flatMap((row) => (row.sources ?? []).map((one) => `${one.docId}:${one.version}`)));
+  const others = applied.slice(0, index).flatMap((row) => (row.sources ?? []).filter((source) => !gone(source)));
+  if (others.some((source) => !had.has(`${source.docId}:${source.version}`))) return stays("OTHER_DOCS");
+  return { usesIt: true, goBackTo: before[0]!.version, reason: null };
+}
+
+/** Sources whose version was undone, as staleSources finds them. */
+const undoneIn = (stale: IaDto["outdatedSources"]) => (source: IaSourceDto) =>
+  stale.some((one) => one.undone && one.docId === source.docId && one.usedVersion === source.version);
+
+/** What undoing this document's latest version would mean for the IA. */
+export async function iaUndoEffect(docId: string): Promise<IaUndoEffectDto> {
+  const doc = await prisma.requirementDoc.findUnique({
+    where: { id: docId },
+    select: { projectId: true, version: true },
+  });
+  if (!doc) throw notFound("Document");
+  const gone = (source: IaSourceDto) => !source.undone && source.docId === docId && source.version === doc.version;
+  const [applied, proposal] = await Promise.all([appliedSources(doc.projectId), proposalRow(doc.projectId)]);
+  const drafted = ((proposal?.sources ?? []) as unknown as IaSourceDto[]).some(gone);
+  return { ...goBackPlan(applied, gone), waiting: proposal ? (drafted ? "SAME" : "OTHER") : null };
+}
+
+/**
+ * Undo a document's latest version, and propose the IA from before it when
+ * the IA was generated from it. QA applies that like any proposal, and the
+ * IA's requirements follow. When it cannot be proposed the IA page says the
+ * version was undone.
+ */
+export async function undoDocVersion(
+  docId: string,
+  userId: string,
+): Promise<{ version: number; iaGoesBackTo: number | null }> {
+  const effect = await iaUndoEffect(docId);
+  const { projectId } = await prisma.requirementDoc.findUniqueOrThrow({
+    where: { id: docId },
+    select: { projectId: true },
+  });
+  const { version } = await undoLatestDocVersion(docId);
+  if (effect.goBackTo === null || effect.waiting) return { version, iaGoesBackTo: null };
+  try {
+    await proposeIaGoBack(projectId, userId);
+    return { version, iaGoesBackTo: effect.goBackTo };
+  } catch (error) {
+    // The document is undone either way, and the IA page still offers this.
+    console.error("[ia] proposing the earlier IA failed", error);
+    return { version, iaGoesBackTo: null };
+  }
+}
+
+/**
+ * Propose the IA as it was before the undone document version. Its items keep
+ * their Item IDs, so one that comes back gets its requirement and test cases.
+ */
+export async function proposeIaGoBack(projectId: string, userId: string): Promise<IaVersionDto> {
+  if (await proposalRow(projectId)) throw conflict(PROPOSAL_WAITING);
+  const applied = await appliedSources(projectId);
+  const { goBackTo } = goBackPlan(applied, undoneIn(await staleSources(projectId, applied)));
+  if (goBackTo === null) throw badRequest("There is no earlier IA to go back to.");
+  const [current, earlier] = await Promise.all([currentIaItems(projectId), getIaVersion(projectId, goBackTo)]);
+  const basis = basisOf(applied.filter((row) => row.version! <= goBackTo));
+  const row = await prisma.iaVersion.create({
+    data: {
+      projectId,
+      createdById: userId,
+      origin: "MANUAL",
+      items: earlier.items as unknown as Prisma.InputJsonArray,
+      // Empty rather than null: null would count as an edit of the version it leaves behind.
+      sources: (basis?.sources ?? []) as unknown as Prisma.InputJsonArray,
+      summary: `Back to IA version ${goBackTo}`,
+    },
+    select: versionSelect,
+  });
+  return toDto(row, diffIa(current, earlier.items));
 }
 
 /** One requirement per code: the one in force when there is one (ACTIVE sorts before REMOVED). */

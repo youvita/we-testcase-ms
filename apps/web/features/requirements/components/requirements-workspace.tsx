@@ -312,6 +312,7 @@ export function RequirementsWorkspace({
             generateRequest={generateRequest}
             onGenerateRequestHandled={() => setGenerateRequest(null)}
             outdatedSources={ia.outdatedSources}
+            iaGoBackTo={ia.goBackTo}
             iaProposalWaiting={ia.proposal !== null}
             iaChangesWaiting={ia.proposal?.changes.length ?? 0}
           />
