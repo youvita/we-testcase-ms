@@ -15,7 +15,8 @@ vi.mock("@/lib/claude", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/claude")>()),
   askClaude: async ({ prompt }: { prompt: string }) => {
     prompts.push(prompt);
-    return JSON.stringify(replies.shift() ?? {});
+    const reply = replies.shift() ?? {};
+    return typeof reply === "string" ? reply : JSON.stringify(reply);
   },
 }));
 
@@ -131,6 +132,18 @@ describe("a document's test coverage", () => {
     expect(report!.points[1]!.testCases).toMatchObject([{ tcId: "TC-2", full: false, edited: true }]);
     expect(report!.added).toBe(1);
     expect((await listRequirementDocs(project.id))[0]!.coverage).toEqual({ covered: 0, total: 3 });
+  });
+
+  it("asks again for an answer that cannot be read or is incomplete, and only for that one", async () => {
+    const { docId, user } = await setup();
+    replies.push('{"points":[{"text":"It shows "Locked""}]}', POINTS, MATCHES, { points: [] }, TOGETHER);
+    const job = await run(docId, user);
+    expect(job.error).toBeNull();
+    expect(prompts).toHaveLength(5);
+    expect(prompts[1]).toContain("could not be read");
+    expect(prompts[1]).toContain('write \\" for a quote mark');
+    expect(prompts[2]).not.toContain("could not be read");
+    expect(await statuses(docId)).toEqual([["COVERED", ""], ["COVERED", ""], ["MISSING", ""]]);
   });
 
   it("fails rather than call a point missing when an answer cannot be read, keeping the last report", async () => {

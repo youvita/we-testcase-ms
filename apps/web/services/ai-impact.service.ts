@@ -295,13 +295,49 @@ const newCaseExtras = z.object({
  * The reply's list. One entry that cannot be read fails the check: leaving it
  * out would tell QA a case was fine when the AI said it was not.
  */
-export function readList<T>(reply: string, key: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>): T[] {
+function readList<T>(reply: string, key: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>): T[] {
   const list = (parseJsonReply(reply) as Record<string, unknown>)[key];
   const parsed = z.array(schema).safeParse(list);
   if (!parsed.success) {
     throw new AiError("Part of the AI's answer could not be read, so the check is incomplete. Try again.");
   }
   return parsed.data;
+}
+
+/** Times one answer is asked for before the check gives up. */
+const ANSWER_ATTEMPTS = 3;
+
+/**
+ * Ask for a list, and again when the answer cannot be read. A check of
+ * hundreds of cases is dozens of answers, and one with a stray quote mark in
+ * it should not throw the others away. A request that itself fails is not
+ * repeated: the bridge or the subscription is the problem then.
+ */
+export async function askForList<T>(
+  ask: (prompt: string) => Promise<string>,
+  prompt: string,
+  key: string,
+  schema: z.ZodType<T, z.ZodTypeDef, unknown>,
+  /** False when the list, though readable, leaves something out. */
+  complete: (list: T[]) => boolean = () => true,
+): Promise<T[]> {
+  for (let attempt = 1; ; attempt += 1) {
+    const reply = await ask(
+      attempt === 1
+        ? prompt
+        : `${prompt}
+
+An earlier answer to this could not be read. Give the whole answer as one valid JSON object of exactly that shape, with nothing left out: inside strings write \\" for a quote mark and \\n for a line break.`,
+    );
+    try {
+      const list = readList(reply, key, schema);
+      if (!complete(list)) throw new AiError("The AI's answer left something out, so the check is incomplete. Try again.");
+      return list;
+    } catch (error) {
+      if (!(error instanceof AiError) || attempt >= ANSWER_ATTEMPTS) throw error;
+      console.warn(`[ai-check] unreadable "${key}" answer, attempt ${attempt}: ${error.message}`);
+    }
+  }
 }
 
 export function batchCases(cases: CaseRow[]): CaseRow[][] {
@@ -366,9 +402,8 @@ defineJob(KIND, async (job) => {
     const result: StoredResult = { docVersion: doc.version, checked: [], items: [] };
 
     for (const [index, batch] of batches.entries()) {
-      const reply = await ask(affectedPrompt(doc, batch));
       const byTcId = new Map(batch.map((row) => [row.tcId.toLowerCase(), row]));
-      for (const found of readList(reply, "affected", affectedSchema)) {
+      for (const found of await askForList(ask, affectedPrompt(doc, batch), "affected", affectedSchema)) {
         const row = byTcId.get(found.tcId.toLowerCase());
         // Not a case it was shown, or one it already answered for.
         if (!row) continue;
@@ -420,16 +455,14 @@ defineJob(KIND, async (job) => {
     ]
       .join("\n")
       .slice(0, TITLES_CHARS);
-    const reply = await ask(
-      newCasesPrompt({
-        doc,
-        project: doc.project.name,
-        modules,
-        platforms: doc.project.platforms as Platform[],
-        titles,
-        updated: result.items.filter((item) => item.action === "UPDATE"),
-      }),
-    );
+    const prompt = newCasesPrompt({
+      doc,
+      project: doc.project.name,
+      modules,
+      platforms: doc.project.platforms as Platform[],
+      titles,
+      updated: result.items.filter((item) => item.action === "UPDATE"),
+    });
     const newCaseSchema = z.unknown().transform((value, ctx) => {
       const text = draftReplySchema.safeParse(value);
       const extras = newCaseExtras.safeParse(value);
@@ -439,7 +472,7 @@ defineJob(KIND, async (job) => {
       }
       return { ...text.data, ...extras.data };
     });
-    for (const found of readList(reply, "newCases", newCaseSchema)) {
+    for (const found of await askForList(ask, prompt, "newCases", newCaseSchema)) {
       const platforms = doc.project.platforms as Platform[];
       result.items.push({
         id: `i${result.items.length + 1}`,

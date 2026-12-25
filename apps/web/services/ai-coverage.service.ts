@@ -4,7 +4,7 @@ import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 
 import { badRequest, conflict, notFound } from "@/lib/api";
-import { AiError, askClaude } from "@/lib/claude";
+import { askClaude } from "@/lib/claude";
 import { prisma } from "@/lib/prisma";
 import type { SessionUser } from "@/lib/session";
 import { readDevRequest } from "@/utils/dev-request";
@@ -18,7 +18,7 @@ import {
   type Platform,
 } from "@wetestcase/dto";
 
-import { batchCases, caseSelect, casesListing, readList, textOf, type CaseRow } from "./ai-impact.service";
+import { askForList, batchCases, caseSelect, casesListing, textOf, type CaseRow } from "./ai-impact.service";
 import { defineJob, enqueueJob, listJobs } from "./ai-job.service";
 
 /**
@@ -94,7 +94,7 @@ Rules:
 - ${VISIBLE_ONLY}: put the visible effect in the point and leave the name out. "Bars use the fade-pulse animation and the muted colour token" is the point "The bars pulse while loading". Where nothing visible is left, or only that something matches what the code already has, there is no point to list. An API's own paths, fields and codes are visible to whoever tests the API, so they stay.
 - Leave out background, goals, what is out of scope and open questions.
 - text: the point in one short sentence with its exact visible values, in ${options.english ? "English" : "the document's language"}.
-- quote: the document's own words for it, copied exactly from one place, at most 300 characters.
+- quote: the document's own words for it, copied exactly from one place, at most 300 characters. Escape its quote marks and line breaks for JSON.
 - section: the document's own number or heading it is under; "" when there is none.
 An empty list is right when nothing here can be tested.
 
@@ -232,10 +232,8 @@ defineJob(KIND, async (job) => {
     const source = plain(doc.content);
     const points: StoredPoint[] = [];
     for (const part of parts) {
-      const reply = await ask(
-        pointsPrompt({ title: doc.title, part, english, earlier: points.map((point) => point.text) }),
-      );
-      for (const found of readList(reply, "points", pointSchema)) {
+      const prompt = pointsPrompt({ title: doc.title, part, english, earlier: points.map((point) => point.text) });
+      for (const found of await askForList(ask, prompt, "points", pointSchema)) {
         const quoted = plain(found.quote);
         points.push({
           id: `P${points.length + 1}`,
@@ -254,8 +252,7 @@ defineJob(KIND, async (job) => {
       const byId = new Map(points.map((point) => [point.id, point]));
       for (const batch of batches) {
         const byTcId = new Map(batch.map((row) => [row.tcId.toLowerCase(), row]));
-        const reply = await ask(matchPrompt(doc.title, points, batch));
-        for (const found of readList(reply, "matches", matchSchema)) {
+        for (const found of await askForList(ask, matchPrompt(doc.title, points, batch), "matches", matchSchema)) {
           const point = byId.get(found.point);
           const row = byTcId.get(found.tcId);
           // A point or case it was not shown, or a pair it already answered for.
@@ -271,11 +268,13 @@ defineJob(KIND, async (job) => {
       const partial = points.filter((point) => point.matches.length > 1 && !point.matches.some((match) => match.full));
       for (const batch of batchPoints(partial, (id) => casesListing([rows.get(id)!]).length)) {
         const ids = new Set(batch.flatMap((point) => point.matches.map((match) => match.testCaseId)));
-        const reply = await ask(togetherPrompt(doc.title, batch, [...ids].map((id) => rows.get(id)!), tcIds));
-        const judged = new Map(readList(reply, "points", togetherSchema).map((found) => [found.point, found]));
+        const prompt = togetherPrompt(doc.title, batch, [...ids].map((id) => rows.get(id)!), tcIds);
+        const list = await askForList(ask, prompt, "points", togetherSchema, (answers) =>
+          batch.every((point) => answers.some((answer) => answer.point === point.id)),
+        );
+        const judged = new Map(list.map((found) => [found.point, found]));
         for (const point of batch) {
-          const found = judged.get(point.id);
-          if (!found) throw new AiError("The AI's answer left out a point, so the check is incomplete. Try again.");
+          const found = judged.get(point.id)!;
           point.together = { full: found.full, missing: found.full ? "" : found.missing };
         }
         throwIfCancelled();
