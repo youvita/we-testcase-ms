@@ -52,7 +52,7 @@ const CASE_SHEET_HEADER = [
 import { clientTestedOn } from "@/utils/client-results";
 import { formatDate, formatDateTime } from "@/utils/format";
 
-import { TEST_CASE_SOURCE_LABELS, testCaseQuerySchema, type ModuleProgress } from "@wetestcase/dto";
+import { CASE_POLARITY_LABELS, TEST_CASE_SOURCE_LABELS, testCaseQuerySchema, type ModuleProgress } from "@wetestcase/dto";
 
 import { getProject } from "./project.service";
 import { listRunEnvironments } from "./run-environment.service";
@@ -174,6 +174,8 @@ const listFilterSchema = testCaseQuerySchema.pick({
   subModule: true,
   testType: true,
   priority: true,
+  polarity: true,
+  key: true,
   status: true,
   fixStatus: true,
   platform: true,
@@ -212,6 +214,9 @@ export async function listFilterFromQuery(projectId: string, params: URLSearchPa
     query.automated && (query.automated === "yes" ? "Automated" : "Not automated"),
     query.testType && `Test type: ${TEST_TYPE_LABELS[query.testType]}`,
     query.priority && `Priority: ${PRIORITY_LABELS[query.priority]}`,
+    query.polarity &&
+      (query.polarity === "NONE" ? "Not labelled positive or negative" : CASE_POLARITY_LABELS[query.polarity]),
+    query.key && "Key cases",
     query.fixStatus &&
       `Dev update: ${query.fixStatus === "NONE" ? "none" : FIX_STATUS_SHORT_LABELS[query.fixStatus]}`,
     query.source && `Source: ${TEST_CASE_SOURCE_LABELS[query.source]}`,

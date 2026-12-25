@@ -11,6 +11,7 @@ import type { Platform, SubModuleOption } from "@/types";
 import { ClientResultsDialog } from "./client-results-dialog";
 import { CopyToProjectDialog } from "./copy-to-project-dialog";
 import { ImportDialog } from "./import-dialog";
+import { KeyCasesDialog } from "./key-cases-dialog";
 import {
   TestCaseFormDialog,
   type ModuleOption,
@@ -68,6 +69,8 @@ export function TestCaseToolbar({
           </Link>
         </Button>
       )}
+
+      <KeyCasesDialog projectId={projectId} />
 
       <Button variant="outline" onClick={() => setCopyOpen(true)} data-tour="cases-copy">
         <Copy className="mr-2 size-4" />

@@ -68,6 +68,8 @@ async function loadSourceCases(
       expectedResult: true,
       testType: true,
       priority: true,
+      polarity: true,
+      isKey: true,
       platform: true,
       site: true,
       subModule: true,
@@ -315,6 +317,8 @@ export async function copyToProject(
         expectedResult: source.expectedResult,
         testType: source.testType,
         priority: source.priority,
+        polarity: source.polarity,
+        isKey: source.isKey,
         platform: source.platform,
         site: source.site,
       });

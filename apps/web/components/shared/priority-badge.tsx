@@ -10,6 +10,7 @@ import {
   type Role,
 } from "@/lib/constants";
 import { cn } from "@/lib/utils";
+import { CASE_POLARITY_LABELS, type CasePolarity } from "@wetestcase/dto";
 
 /**
  * Test types are categories, not a severity scale, so these hues only need to
@@ -47,6 +48,26 @@ export function TestTypeBadge({
       )}
     >
       {TEST_TYPE_LABELS[testType]}
+    </span>
+  );
+}
+
+const POLARITY_STYLES: Record<CasePolarity, string> = {
+  POSITIVE: "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+  NEGATIVE: "border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400",
+};
+
+/** Whether a case checks that something works, or that something is refused. */
+export function PolarityBadge({ polarity, className }: { polarity: CasePolarity; className?: string }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-medium",
+        POLARITY_STYLES[polarity],
+        className,
+      )}
+    >
+      {CASE_POLARITY_LABELS[polarity]}
     </span>
   );
 }

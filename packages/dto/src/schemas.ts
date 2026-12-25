@@ -11,6 +11,7 @@ import {
   IA_LEVELS,
   PLATFORMS,
   WEB_SITES,
+  CASE_POLARITIES,
   PRIORITIES,
   PROJECT_STATUSES,
   REQUIREMENT_DOC_KINDS,
@@ -234,6 +235,8 @@ export const testCaseSchema = z.object({
   platform: platformSchema.optional(),
   /** Web cases: the Web or Admin site. Omitted keeps it (Web when new). */
   site: webSiteSchema.optional(),
+  /** Positive or negative; null for not labelled. Omitted keeps it. */
+  polarity: z.enum(CASE_POLARITIES).nullable().optional(),
 });
 
 export type TestCaseInput = z.input<typeof testCaseSchema>;
@@ -390,6 +393,32 @@ export const iaLinkSaveSchema = z.object({
     .max(5000),
 });
 export type IaLinkSaveInput = z.input<typeof iaLinkSaveSchema>;
+
+/** Label cases positive or negative (null clears it), or make them key or not. */
+export const caseLabelsSchema = z
+  .object({
+    ids: z.array(z.string().min(1)).min(1).max(5000),
+    polarity: z.enum(CASE_POLARITIES).nullable().optional(),
+    isKey: z.boolean().optional(),
+  })
+  .refine((value) => value.polarity !== undefined || value.isKey !== undefined, "Nothing to change");
+export type CaseLabelsInput = z.input<typeof caseLabelsSchema>;
+
+/** Start the AI suggesting key cases. */
+export const keyCaseSuggestSchema = z.object({
+  /** Blank means the server's default model. */
+  model: z.enum(AI_MODELS).optional(),
+});
+export type KeyCaseSuggestInput = z.input<typeof keyCaseSuggestSchema>;
+
+/** Save the suggestions QA kept, as reviewed; the rest of that job's are dropped. */
+export const keyCaseSaveSchema = z.object({
+  jobId: z.string().min(1),
+  keyIds: z.array(z.string().min(1)).max(5000),
+  positiveIds: z.array(z.string().min(1)).max(5000),
+  negativeIds: z.array(z.string().min(1)).max(5000),
+});
+export type KeyCaseSaveInput = z.input<typeof keyCaseSaveSchema>;
 
 /** Rename these cases to their IA codes; all of them when none are named. */
 export const iaRenameSchema = z.object({
@@ -1067,6 +1096,10 @@ export const testCaseQuerySchema = z.object({
   subModule: z.string().trim().optional(),
   testType: testTypeSchema.optional(),
   priority: prioritySchema.optional(),
+  /** "NONE": not labelled yet. */
+  polarity: z.enum([...CASE_POLARITIES, "NONE"]).optional(),
+  /** "yes": only the project's key cases. */
+  key: z.enum(["yes"]).optional(),
   status: executionStatusSchema.optional(),
   fixStatus: z.enum(["NONE", ...FIX_STATUSES]).optional(),
   platform: platformSchema.optional(),

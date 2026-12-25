@@ -1,6 +1,7 @@
 "use client";
 
-import { BadgeCheck, SlidersHorizontal, X } from "lucide-react";
+import type { ReactNode } from "react";
+import { BadgeCheck, SlidersHorizontal, Star, X, type LucideIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -31,7 +32,7 @@ import { useQueryParams } from "@/hooks/use-query-params";
 import { cn } from "@/lib/utils";
 import type { Platform, SubModuleOption } from "@/types";
 import { LIST_QUERY_COOKIE } from "@/features/test-cases/list-query";
-import { TEST_CASE_SOURCE_LABELS, TEST_CASE_SOURCES } from "@wetestcase/dto";
+import { CASE_POLARITIES, CASE_POLARITY_LABELS, TEST_CASE_SOURCE_LABELS, TEST_CASE_SOURCES } from "@wetestcase/dto";
 
 export type ModuleOption = { id: string; name: string };
 
@@ -81,6 +82,8 @@ export function TestCaseFilters({
       : optionValue({ moduleId, name: subModule });
   const testType = get("testType", "ALL");
   const priority = get("priority", "ALL");
+  const polarity = get("polarity", "ALL");
+  const keyOnly = get("key") === "yes";
   const status = get("status", "ALL");
   const fixStatus = get("fixStatus", "ALL");
   const platform = get("platform", "ALL");
@@ -92,7 +95,7 @@ export function TestCaseFilters({
   // Quick filter: signed off and still Not Run — what PMs test with.
   const readyToTest = get("readyToTest") === "yes";
 
-  const moreActive = [platform, automated, source, createdById, requirementChanged, clientFeedback, testType, priority, fixStatus].filter(
+  const moreActive = [platform, automated, source, createdById, requirementChanged, clientFeedback, polarity, testType, priority, fixStatus].filter(
     (value) => value !== "ALL",
   ).length;
   const hasFilters =
@@ -101,10 +104,11 @@ export function TestCaseFilters({
     subModule !== "ALL" ||
     status !== "ALL" ||
     readyToTest ||
+    keyOnly ||
     moreActive > 0;
 
   return (
-    <div data-tour="cases-filters" className="flex flex-col gap-3 lg:flex-row lg:items-center">
+    <div data-tour="cases-filters" className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center">
       <SearchInput
         value={search}
         onChange={(value) => setParams({ search: value })}
@@ -113,10 +117,10 @@ export function TestCaseFilters({
         tooltip="Matches the TC ID, the title, the sub-module and the steps. Case-insensitive, and any part of the text counts."
         // A fixed width, not `max-w-*`: with width auto the flex item shrinks
         // to the input's intrinsic size and clips the placeholder.
-        className="w-full lg:w-[22rem]"
+        className="w-full lg:w-[18rem]"
       />
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:flex lg:flex-wrap lg:items-center">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:flex lg:shrink-0 lg:items-center">
         <Select
           value={moduleId}
           // Sub-modules belong to a module; a new module starts without one.
@@ -325,6 +329,27 @@ export function TestCaseFilters({
             </div>
 
             <div className="space-y-1.5">
+              <Label htmlFor="filter-polarity">Positive or negative</Label>
+              <Select
+                value={polarity}
+                onValueChange={(value) => setParams({ polarity: value })}
+              >
+                <SelectTrigger id="filter-polarity">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ALL">Both</SelectItem>
+                  {CASE_POLARITIES.map((option) => (
+                    <SelectItem key={option} value={option}>
+                      {CASE_POLARITY_LABELS[option]}
+                    </SelectItem>
+                  ))}
+                  <SelectItem value="NONE">Not labelled</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
               <Label htmlFor="filter-test-type">Test type</Label>
               <Select
                 value={testType}
@@ -403,6 +428,8 @@ export function TestCaseFilters({
               subModule: null,
               testType: null,
               priority: null,
+              polarity: null,
+              key: null,
               status: null,
               fixStatus: null,
               platform: null,
@@ -420,39 +447,85 @@ export function TestCaseFilters({
         </Button>
       )}
 
-      <button
-        type="button"
-        role="switch"
-        aria-checked={readyToTest}
-        disabled={isPending}
-        title="Only cases the QA Lead approved that are not run yet: ready for PMs to test"
-        // Signed-off cases are Not Run by definition, so it replaces the status filter.
-        onClick={() => setParams({ readyToTest: readyToTest ? null : "yes", status: null })}
+      <div className="flex shrink-0 flex-wrap gap-2 self-start lg:ml-auto lg:flex-nowrap lg:self-auto">
+        <QuickSwitch
+          on={keyOnly}
+          disabled={isPending}
+          icon={Star}
+          onClassName="border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400"
+          onTrackClassName="bg-amber-500"
+          title="Only the starred cases: the most important positive and negative ones"
+          onClick={() => setParams({ key: keyOnly ? null : "yes" })}
+        >
+          Key cases
+        </QuickSwitch>
+        <QuickSwitch
+          on={readyToTest}
+          disabled={isPending}
+          icon={BadgeCheck}
+          onClassName="border-status-passed/40 bg-status-passed/10 text-status-passed"
+          onTrackClassName="bg-status-passed"
+          title="Only cases the QA Lead approved that are not run yet: ready for PMs to test"
+          // Signed-off cases are Not Run by definition, so it replaces the status filter.
+          onClick={() => setParams({ readyToTest: readyToTest ? null : "yes", status: null })}
+        >
+          Ready to test
+        </QuickSwitch>
+      </div>
+    </div>
+  );
+}
+
+/** A filter in view as an on/off switch. */
+function QuickSwitch({
+  on,
+  disabled,
+  icon: Icon,
+  onClassName,
+  onTrackClassName,
+  title,
+  onClick,
+  children,
+}: {
+  on: boolean;
+  disabled: boolean;
+  icon: LucideIcon;
+  onClassName: string;
+  onTrackClassName: string;
+  title: string;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      disabled={disabled}
+      title={title}
+      onClick={onClick}
+      className={cn(
+        "inline-flex h-9 items-center gap-2 whitespace-nowrap rounded-md border px-3 text-sm font-medium transition-colors disabled:opacity-60",
+        on ? onClassName : "bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
+      )}
+    >
+      <Icon className="size-4" aria-hidden />
+      {children}
+      <span
+        aria-hidden
         className={cn(
-          "inline-flex h-9 items-center gap-2 self-start rounded-md border px-3 text-sm font-medium transition-colors disabled:opacity-60 lg:ml-auto lg:self-auto",
-          readyToTest
-            ? "border-status-passed/40 bg-status-passed/10 text-status-passed"
-            : "bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
+          "relative inline-flex h-4 w-7 shrink-0 rounded-full transition-colors",
+          on ? onTrackClassName : "bg-muted-foreground/30",
         )}
       >
-        <BadgeCheck className="size-4" aria-hidden />
-        Ready to test
         <span
-          aria-hidden
           className={cn(
-            "relative inline-flex h-4 w-7 shrink-0 rounded-full transition-colors",
-            readyToTest ? "bg-status-passed" : "bg-muted-foreground/30",
+            "absolute top-0.5 size-3 rounded-full bg-white shadow transition-transform",
+            on ? "translate-x-3.5" : "translate-x-0.5",
           )}
-        >
-          <span
-            className={cn(
-              "absolute top-0.5 size-3 rounded-full bg-white shadow transition-transform",
-              readyToTest ? "translate-x-3.5" : "translate-x-0.5",
-            )}
-          />
-        </span>
-      </button>
-    </div>
+        />
+      </span>
+    </button>
   );
 }
 

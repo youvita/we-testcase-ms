@@ -2,7 +2,7 @@ import { PLATFORM_LABELS } from "@/lib/constants";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ChevronLeft, ChevronRight, CircleHelp } from "lucide-react";
+import { ChevronLeft, ChevronRight, CircleHelp, Star } from "lucide-react";
 
 import { PageTour } from "@/components/coach-marks/tours";
 import { pickable } from "@/features/assistant/pickable";
@@ -12,6 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader } from "@/components/shared/page-header";
 import {
   PlatformBadge,
+  PolarityBadge,
   PriorityBadge,
   TestTypeBadge,
 } from "@/components/shared/priority-badge";
@@ -283,6 +284,13 @@ export default async function TestCaseDetailPage({
             >
               <div className="flex flex-wrap items-center gap-2">
                 <StatusBadge status={testCase.status} />
+                {testCase.isKey && (
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 dark:text-amber-400">
+                    <Star className="size-3.5 fill-amber-400 text-amber-500" aria-hidden />
+                    Key case
+                  </span>
+                )}
+                {testCase.polarity && <PolarityBadge polarity={testCase.polarity} />}
                 <TestTypeBadge testType={testCase.testType} />
                 <PriorityBadge priority={testCase.priority} />
                 <PlatformBadge platform={testCase.platform} site={testCase.site} />

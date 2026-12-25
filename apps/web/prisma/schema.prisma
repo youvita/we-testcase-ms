@@ -153,6 +153,16 @@ enum AiJobKind {
   /// Which test cases a document changes, makes obsolete or lacks, for QA to
   /// review one by one.
   CHECK_IMPACT
+  /// Label cases positive or negative and suggest the few key ones, for QA to
+  /// review before any is saved.
+  SUGGEST_KEY_CASES
+}
+
+/// Whether a case checks that something works or that something is refused.
+/// Apart from TestType: a security or UI case is one or the other too.
+enum CasePolarity {
+  POSITIVE
+  NEGATIVE
 }
 
 enum AiJobStatus {
@@ -483,6 +493,10 @@ model TestCase {
   /// Web cases only: the site its pages are on — the environment's Web or
   /// Admin base URL. Ignored for other platforms.
   site           WebSite  @default(WEB)
+  /// Null: not labelled yet.
+  polarity       CasePolarity?
+  /// One of the project's few most important cases: the everyday test set.
+  isKey          Boolean  @default(false)
 
   /// Signed off as ready for PMs to test with. A case from AI drafts is
   /// signed off by the PO or Admin who accepted it; one written by
@@ -564,6 +578,7 @@ model TestCase {
   @@index([projectId, status])
   @@index([projectId, testType])
   @@index([projectId, priority])
+  @@index([projectId, isKey])
   @@index([projectId, fixStatus])
   @@index([projectId, deletedAt])
 }

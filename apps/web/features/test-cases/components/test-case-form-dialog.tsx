@@ -43,6 +43,7 @@ import {
 import { testCaseSchema, type TestCaseInput } from "@/lib/validations";
 import { ApiError, api, errorMessage } from "@/utils/api-client";
 import type { Platform, SubModuleOption, TestCaseWithDetails } from "@/types";
+import { CASE_POLARITIES, CASE_POLARITY_LABELS, type CasePolarity } from "@wetestcase/dto";
 
 
 export type ModuleOption = { id: string; name: string };
@@ -132,6 +133,7 @@ export function TestCaseFormDialog({
       expectedResult: "",
       testType: "FUNCTIONAL",
       priority: "MEDIUM",
+      polarity: null,
       platform: platforms[0] ?? "WEB",
       site: "WEB",
     },
@@ -155,6 +157,7 @@ export function TestCaseFormDialog({
         expectedResult: "",
         testType: "FUNCTIONAL",
         priority: "MEDIUM",
+        polarity: null,
         platform: platformsRef.current[0] ?? "WEB",
         site: "WEB",
       });
@@ -185,6 +188,7 @@ export function TestCaseFormDialog({
           expectedResult: testCase.expectedResult ?? "",
           testType: testCase.testType,
           priority: testCase.priority,
+          polarity: testCase.polarity,
           platform: testCase.platform,
           site: testCase.site,
         });
@@ -316,6 +320,7 @@ export function TestCaseFormDialog({
   };
   const testType = watch("testType");
   const priority = watch("priority");
+  const polarity = watch("polarity");
   const platform = watch("platform");
   const site = watch("site");
   // A case being edited keeps its own platform as an option even if the
@@ -576,6 +581,30 @@ export function TestCaseFormDialog({
                     {PRIORITIES.map((option) => (
                       <SelectItem key={option} value={option}>
                         {PRIORITY_LABELS[option]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-2">
+                <Label className="block h-5 leading-5" htmlFor="polarity">Positive or negative</Label>
+                <Select
+                  value={polarity ?? "NONE"}
+                  onValueChange={(value) =>
+                    setValue("polarity", value === "NONE" ? null : (value as CasePolarity), {
+                      shouldDirty: true,
+                    })
+                  }
+                >
+                  <SelectTrigger id="polarity">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="NONE">Not labelled</SelectItem>
+                    {CASE_POLARITIES.map((option) => (
+                      <SelectItem key={option} value={option}>
+                        {CASE_POLARITY_LABELS[option]}
                       </SelectItem>
                     ))}
                   </SelectContent>

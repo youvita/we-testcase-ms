@@ -19,6 +19,8 @@ import {
   Play,
   Settings2,
   Sparkles,
+  Star,
+  Tag,
   Trash2,
   TriangleAlert,
   UserCheck,
@@ -53,6 +55,7 @@ import { PaginationControls } from "@/components/shared/pagination-controls";
 import { useFillViewport } from "@/hooks/use-fill-viewport";
 import {
   PlatformBadge,
+  PolarityBadge,
   PriorityBadge,
   TestTypeBadge,
 } from "@/components/shared/priority-badge";
@@ -75,7 +78,7 @@ import {
   downloadCaseScript,
   downloadProjectScripts,
 } from "@/features/automation/download-scripts";
-import type { RunEnvironmentDto } from "@wetestcase/dto";
+import type { CaseLabelsInput, RunEnvironmentDto } from "@wetestcase/dto";
 
 import {
   TestCaseFormDialog,
@@ -102,6 +105,7 @@ type DataColumn =
   | "tcId"
   | "module"
   | "title"
+  | "polarity"
   | "testType"
   | "priority"
   | "platform"
@@ -115,6 +119,7 @@ const DATA_COLUMNS: (ColumnDef<DataColumn> & { sort?: SortKey })[] = [
   { key: "tcId", label: "TC ID", sort: "tcId", width: 130, minWidth: 80, pinned: true },
   { key: "module", label: "Module", sort: "module", width: 140 },
   { key: "title", label: "Test Case", fill: true },
+  { key: "polarity", label: "Pos / Neg", width: 105 },
   { key: "testType", label: "Test Type", sort: "testType", width: 110 },
   { key: "priority", label: "Priority", sort: "priority", width: 100 },
   { key: "platform", label: "Platform", width: 100 },
@@ -323,12 +328,27 @@ export function TestCaseTable({
         break;
       case "title":
         content = (
-          <>
-            <Link href={`/projects/${projectId}/test-cases/${testCase.id}`} className="font-medium">
-              {testCase.title}
-            </Link>
-            <CaseMarkers testCase={testCase} />
-          </>
+          <div className="flex items-start gap-1.5">
+            <KeyStar
+              testCase={testCase}
+              onToggle={canManage ? () => void setLabels([testCase], { isKey: !testCase.isKey }) : undefined}
+            />
+            <div className="min-w-0">
+              <Link href={`/projects/${projectId}/test-cases/${testCase.id}`} className="font-medium">
+                {testCase.title}
+              </Link>
+              <CaseMarkers testCase={testCase} />
+            </div>
+          </div>
+        );
+        break;
+      case "polarity":
+        content = testCase.polarity ? (
+          <PolarityBadge polarity={testCase.polarity} />
+        ) : (
+          <span className="text-muted-foreground" title="Not labelled positive or negative yet">
+            —
+          </span>
         );
         break;
       case "testType":
@@ -362,6 +382,21 @@ export function TestCaseTable({
         {content}
       </TableCell>
     );
+  }
+
+  /** Star or label cases, one row or the selection. */
+  async function setLabels(cases: TestCaseListItem[], labels: Omit<CaseLabelsInput, "ids">) {
+    try {
+      const { updated } = await api.post<{ updated: number }>(`/api/projects/${projectId}/test-cases/labels`, {
+        ids: cases.map((item) => item.id),
+        ...labels,
+      } satisfies CaseLabelsInput);
+      // One row shows its own change; a selection may reach further than the eye.
+      if (cases.length > 1) toast.success(`Updated ${updated} test cases`);
+      router.refresh();
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
   }
 
   /** Undo a delete: bring the cases straight back from the Trash. */
@@ -472,6 +507,30 @@ export function TestCaseTable({
             <FolderTree className="mr-2 size-4" />
             Move to…
           </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" size="sm">
+                <Tag className="mr-2 size-4" />
+                Label
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => void setLabels(selectedCases, { isKey: true })}>Key case</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void setLabels(selectedCases, { isKey: false })}>
+                Not a key case
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => void setLabels(selectedCases, { polarity: "POSITIVE" })}>
+                Positive
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void setLabels(selectedCases, { polarity: "NEGATIVE" })}>
+                Negative
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void setLabels(selectedCases, { polarity: null })}>
+                No label
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button
             variant="outline"
             size="sm"
@@ -847,6 +906,39 @@ export function TestCaseTable({
 /** Its latest result failed or was blocked: worth a bug report. */
 function hasBugToReport(testCase: TestCaseListItem): boolean {
   return testCase.status === "FAILED" || testCase.status === "BLOCKED";
+}
+
+/** Before the title: a key case's star, which QA can click to set or clear. */
+function KeyStar({ testCase, onToggle }: { testCase: TestCaseListItem; onToggle?: () => void }) {
+  const star = (
+    <Star
+      className={cn("size-4", testCase.isKey ? "fill-amber-400 text-amber-500" : "text-muted-foreground/40")}
+      aria-hidden
+    />
+  );
+  if (!onToggle) {
+    return testCase.isKey ? (
+      <span className="mt-0.5 shrink-0" role="img" aria-label="Key case" title="Key case">
+        {star}
+      </span>
+    ) : null;
+  }
+  return (
+    <button
+      type="button"
+      className="mt-0.5 shrink-0 rounded-sm hover:opacity-70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      aria-pressed={testCase.isKey}
+      aria-label={`Key case: ${testCase.tcId}`}
+      title={testCase.isKey ? "Key case. Click to remove" : "Make this a key case"}
+      // The row itself opens the case.
+      onClick={(event) => {
+        event.stopPropagation();
+        onToggle();
+      }}
+    >
+      {star}
+    </button>
+  );
 }
 
 /** Under the title: a requirement it verifies changed since it was written. */

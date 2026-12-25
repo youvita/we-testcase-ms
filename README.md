@@ -347,6 +347,22 @@ answers. A suggestion for a case edited since the check cannot be accepted, nor
 one from an older version of the document: check again. The review lists every
 case that was read, since the AI can miss one.
 
+### Key cases
+
+A project can hold hundreds of cases; the **key cases** are the few to run every
+day. On Test Cases each case can be **starred** as key and labelled **Positive**
+(it checks that something works) or **Negative** (that something wrong or not
+allowed is refused). That label is apart from the test type: a Security case is
+one or the other too. Star a row, use **Label** on a selection, or set the label
+in the case's form. The **Key cases** switch shows only the starred ones,
+**Filters** has *Positive or negative*, and an export follows both.
+
+**Suggest key cases** has Claude label the cases that have no label and pick the
+most important in each folder: the main positive path and the costliest negative
+one of its important features, at most about one case in eight. QA unticks or
+switches any of them, and only then are they saved. It never changes a star or
+label a person gave. Cases added later have no label until it is run again.
+
 ### The IA
 
 The IA (information architecture) is the product as the IA Excel template has
