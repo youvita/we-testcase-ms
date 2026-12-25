@@ -659,11 +659,14 @@ export const requirementCreateSchema = requirementSchema.extend({
   docId: z.string().min(1, "Select a document"),
 });
 
+/** How many requirements one drafting run takes. */
+export const MAX_DRAFT_REQUIREMENTS = 200;
+
 export const generateTestCasesSchema = z.object({
   requirementIds: z
     .array(z.string().min(1))
     .min(1, "Select at least one requirement")
-    .max(200, "Generate for at most 200 requirements at a time"),
+    .max(MAX_DRAFT_REQUIREMENTS, `Generate for at most ${MAX_DRAFT_REQUIREMENTS} requirements at a time`),
   // Omitted means the project's first platform — not Web, which the
   // project may not have.
   platform: platformSchema.optional(),

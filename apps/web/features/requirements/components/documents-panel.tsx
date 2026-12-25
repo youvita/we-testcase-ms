@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowRight,
+  ArrowUpDown,
   Check,
   ChevronDown,
   Braces,
@@ -128,6 +129,23 @@ function fixedKind(name: string): { label: string; hint: string } | null {
   return null;
 }
 
+/** Codes and numbers in a title by value: DR-9 before DR-10. */
+const byTitle = (a: RequirementDocDto, b: RequirementDocDto) =>
+  a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: "base" });
+
+/** The orders the list can be in; the first is the default. Applied within each folder. */
+const DOC_SORTS = {
+  oldest: { label: "Oldest first", compare: (a, b) => a.createdAt.localeCompare(b.createdAt) },
+  newest: { label: "Newest first", compare: (a, b) => b.createdAt.localeCompare(a.createdAt) },
+  updated: { label: "Recently updated", compare: (a, b) => b.versionAt.localeCompare(a.versionAt) },
+  title: { label: "Title A → Z", compare: byTitle },
+  "title-desc": { label: "Title Z → A", compare: (a, b) => byTitle(b, a) },
+} satisfies Record<string, { label: string; compare: (a: RequirementDocDto, b: RequirementDocDto) => number }>;
+
+type DocSort = keyof typeof DOC_SORTS;
+
+const isDocSort = (value: string | null): value is DocSort => value !== null && Object.hasOwn(DOC_SORTS, value);
+
 export function DocumentsPanel({
   projectId,
   projectVersion,
@@ -205,6 +223,17 @@ export function DocumentsPanel({
   const [kindFilter, setKindFilter] = useState<RequirementDocKind | "all">("all");
   const [readFilter, setReadFilter] = useState<"all" | "read" | "unread">("all");
 
+  // In the URL, so it survives a reload and switching tabs. Next keeps
+  // useSearchParams in step with replaceState, without asking the server again.
+  const sortParam = useSearchParams().get("docSort");
+  const sort: DocSort = isDocSort(sortParam) ? sortParam : "oldest";
+  function setSort(next: string) {
+    const url = new URL(window.location.href);
+    if (next === "oldest") url.searchParams.delete("docSort");
+    else url.searchParams.set("docSort", next);
+    window.history.replaceState(null, "", url);
+  }
+
   const visible = useMemo(() => {
     const term = search.trim().toLowerCase();
     return docs.filter((doc) => {
@@ -231,11 +260,13 @@ export function DocumentsPanel({
   const grouped = folders.length > 0;
   // Paged in folder order, so a folder's documents stay together; "No folder" last.
   const ordered = useMemo(() => {
-    if (!grouped) return visible;
+    const sorted = [...visible].sort(DOC_SORTS[sort].compare);
+    if (!grouped) return sorted;
     const rank = (doc: RequirementDocDto) => (doc.folder ? `0${doc.folder.toLowerCase()}` : "1");
-    return [...visible].sort((a, b) => rank(a).localeCompare(rank(b)));
-  }, [visible, grouped]);
-  const paging = useClientPagination(ordered, `${search}|${kindFilter}|${readFilter}`);
+    // Stable: within a folder, documents keep the chosen order.
+    return sorted.sort((a, b) => rank(a).localeCompare(rank(b)));
+  }, [visible, grouped, sort]);
+  const paging = useClientPagination(ordered, `${search}|${kindFilter}|${readFilter}|${sort}`);
   // A folder's count and last update cover all its documents, not just this page's.
   const folderStats = useMemo(() => {
     const stats = new Map<string, { count: number; updatedAt: string }>();
@@ -558,6 +589,21 @@ export function DocumentsPanel({
                 <SelectItem value="all">Used and not used</SelectItem>
                 <SelectItem value="read">In requirements or the IA</SelectItem>
                 <SelectItem value="unread">Not used yet</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select value={sort} onValueChange={setSort}>
+              <SelectTrigger className="w-48" aria-label="Sort documents">
+                <ArrowUpDown className="mr-2 size-4 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="flex-1 truncate text-left">
+                  <SelectValue />
+                </span>
+              </SelectTrigger>
+              <SelectContent>
+                {Object.entries(DOC_SORTS).map(([value, { label }]) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>

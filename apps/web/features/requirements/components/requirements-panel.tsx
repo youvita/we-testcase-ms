@@ -68,6 +68,7 @@ import { useClientPagination } from "@/hooks/use-client-pagination";
 import {
   AI_MODELS,
   AI_MODEL_LABELS,
+  MAX_DRAFT_REQUIREMENTS,
   type AiJobDto,
   type AiModel,
   type GenerationDepth,
@@ -351,6 +352,10 @@ export function RequirementsPanel({
   // Every requirement on this page, in a collapsed folder or section too — as
   // a section's own checkbox does. The buttons count what is selected.
   const onPage = paging.pageItems;
+  const allVisibleSelected = visible.every((req) => selected.has(req.id));
+  // Selected on another page or behind a filter: said, so no action takes them unnoticed.
+  const pageIds = new Set(onPage.map((req) => req.id));
+  const selectedElsewhere = selectedIds.filter((id) => !pageIds.has(id)).length;
   const checkedFor = (items: RequirementDto[]) =>
     items.length > 0 && items.every((req) => selected.has(req.id))
       ? true
@@ -541,7 +546,7 @@ export function RequirementsPanel({
               Add
             </Button>
             <Button
-              disabled={selectedIds.length === 0 || generating}
+              disabled={selectedIds.length === 0 || selectedIds.length > MAX_DRAFT_REQUIREMENTS || generating}
               onClick={() => setGenerateOpen(true)}
             >
               {generating ? (
@@ -558,6 +563,37 @@ export function RequirementsPanel({
 
       {coverage !== "changes" && (
         <ChangesBanner requirements={requirements} onReview={() => setCoverage("changes")} />
+      )}
+
+      {canManage && (visible.length > 0 || selectedIds.length > 0) && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+          <span className="text-muted-foreground" aria-live="polite">
+            {selectedIds.length === 0 ? (
+              "None selected"
+            ) : (
+              <>
+                <strong className="font-medium text-foreground">{selectedIds.length} selected</strong>
+                {selectedElsewhere > 0 && ` (${selectedElsewhere} not on this page)`}
+              </>
+            )}
+          </span>
+          {!allVisibleSelected && (
+            <Button variant="link" className="h-auto p-0" onClick={() => selectAll(visible, true)}>
+              Select all {visible.length}
+              {visible.length < requirements.filter((req) => req.status === "ACTIVE").length && " matching"}
+            </Button>
+          )}
+          {selectedIds.length > 0 && (
+            <Button variant="link" className="h-auto p-0" onClick={() => setSelected(new Set())}>
+              Clear
+            </Button>
+          )}
+          {selectedIds.length > MAX_DRAFT_REQUIREMENTS && (
+            <span className="text-status-blocked">
+              Test cases can be drafted for at most {MAX_DRAFT_REQUIREMENTS} at a time.
+            </span>
+          )}
+        </div>
       )}
 
       <Card className="overflow-hidden">
