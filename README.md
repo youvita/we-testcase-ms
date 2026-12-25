@@ -292,7 +292,9 @@ The page has three steps.
 2. **Requirements** — one list to work from: the IA's features and
    sub-features (grouped by module) and the requirements read directly. Each has
    a code, title, description, acceptance criteria and the *open questions* a
-   tester would need answered. The PO verifies them; select some, pick platform
+   tester would need answered. The PO verifies them; select some (*Select all*
+   takes every page of the current filter, and what is selected on other pages
+   is counted above the list), pick platform
    and depth, and Claude drafts black-box cases (preconditions, steps with test
    data, expected result, type, priority, module). Drafting again never
    replaces anything: Claude is told the requirement's test cases and the
@@ -447,7 +449,9 @@ folder…*); the pencil on a folder's heading renames it — every document in
 it moves, and naming it after another folder joins the two. Once any document has one, the Documents tab and the Requirements
 tab both list by folder; each folder heading on Requirements sums up its
 requirements, coverage, changes in a new version and what the PO has not
-verified yet, and *Collapse all* leaves just the folders.
+verified yet, and *Collapse all* leaves just the folders. The Documents tab can
+be sorted by when a document was added or last updated, or by title (DR numbers
+in order); within folders, the order applies inside each one.
 
 Coverage (which requirements have tests, and their latest results) is on the
 requirements page; each test case lists the requirements it verifies. On the test
