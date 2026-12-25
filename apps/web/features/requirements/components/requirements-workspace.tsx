@@ -21,6 +21,7 @@ import type {
 import { ApiError, api, errorMessage } from "@/utils/api-client";
 
 import { AiJobList, REQUIREMENT_JOBS_QUERY, isSubscriptionError } from "./ai-job-list";
+import { CoverageDialog } from "./coverage-dialog";
 import { DocumentsPanel } from "./documents-panel";
 import { DraftsPanel } from "./drafts-panel";
 import { ExploreAppDialog, type SignInCase } from "./explore-app-dialog";
@@ -131,6 +132,8 @@ export function RequirementsWorkspace({
   const [connectOpen, setConnectOpen] = useState(false);
   /** The document whose impact on the test cases is open. */
   const [impactOf, setImpactOf] = useState<string | null>(null);
+  /** The document whose test coverage is open. */
+  const [coverageOf, setCoverageOf] = useState<string | null>(null);
   const retryRef = useRef<(() => void) | null>(null);
 
   // Server data changed (router.refresh) — take its job list as the new truth.
@@ -169,7 +172,9 @@ export function RequirementsWorkspace({
               ? { label: "Open IA", onClick: openIa }
               : job.kind === "CHECK_IMPACT" && job.docId
                 ? { label: "Review", onClick: () => setImpactOf(job.docId) }
-                : undefined;
+                : job.kind === "CHECK_COVERAGE" && job.docId
+                  ? { label: "Open", onClick: () => setCoverageOf(job.docId) }
+                  : undefined;
           toast.success(job.summary ?? "Done", action ? { action } : undefined);
           if (job.kind === "GENERATE_TEST_CASES" || job.kind === "EXPLORE_APP") setTab("drafts");
           if (job.kind === "EXTRACT_REQUIREMENTS") setTab("requirements");
@@ -243,6 +248,9 @@ export function RequirementsWorkspace({
   const checkingDocIds = new Set(
     jobs.filter((job) => isActive(job) && job.kind === "CHECK_IMPACT" && job.docId).map((job) => job.docId!),
   );
+  const coveringDocIds = new Set(
+    jobs.filter((job) => isActive(job) && job.kind === "CHECK_COVERAGE" && job.docId).map((job) => job.docId!),
+  );
   const generating = jobs.some(
     (job) => isActive(job) && job.kind === "GENERATE_TEST_CASES",
   );
@@ -260,6 +268,7 @@ export function RequirementsWorkspace({
         onRetry={canManage ? retryJob : undefined}
         onCancel={canManage ? cancelJob : undefined}
         onReviewImpact={canManage ? setImpactOf : undefined}
+        onOpenCoverage={canManage ? setCoverageOf : undefined}
       />
 
       <Tabs value={tab} onValueChange={setTab}>
@@ -304,6 +313,8 @@ export function RequirementsWorkspace({
             checkingDocIds={checkingDocIds}
             hasTestCases={hasTestCases}
             onOpenImpact={setImpactOf}
+            coveringDocIds={coveringDocIds}
+            onOpenCoverage={setCoverageOf}
             startAi={startAi}
             onIaImported={openIa}
             hasIa={ia.current !== null || ia.proposal !== null}
@@ -354,6 +365,17 @@ export function RequirementsWorkspace({
       </Tabs>
 
       <ImpactDialog projectId={projectId} docId={impactOf} onClose={() => setImpactOf(null)} startAi={startAi} />
+
+      <CoverageDialog
+        projectId={projectId}
+        docId={coverageOf}
+        onClose={() => setCoverageOf(null)}
+        onOpenImpact={(docId) => {
+          setCoverageOf(null);
+          setImpactOf(docId);
+        }}
+        startAi={startAi}
+      />
 
       <ExploreAppDialog
         projectId={projectId}

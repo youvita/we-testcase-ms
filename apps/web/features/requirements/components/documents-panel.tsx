@@ -20,6 +20,7 @@ import {
   History,
   Workflow,
   Info,
+  ListChecks,
   Loader2,
   MoreHorizontal,
   Pencil,
@@ -155,6 +156,8 @@ export function DocumentsPanel({
   checkingDocIds,
   hasTestCases,
   onOpenImpact,
+  coveringDocIds,
+  onOpenCoverage,
   startAi,
   onIaImported,
   hasIa,
@@ -178,6 +181,10 @@ export function DocumentsPanel({
   hasTestCases: boolean;
   /** Open what a document changes about the test cases. */
   onOpenImpact: (docId: string) => void;
+  /** Documents whose test coverage is being checked. */
+  coveringDocIds: Set<string>;
+  /** Open which test cases check each point of a document. */
+  onOpenCoverage: (docId: string) => void;
   startAi: StartAi;
   /** An IA template was uploaded here and imported on the IA page instead. */
   onIaImported: () => void;
@@ -399,6 +406,9 @@ export function DocumentsPanel({
     /** Its own button for a development request or a check with suggestions left; the ⋯ menu has it for the rest. */
     const canCheck = canManage && doc.kind !== "PRD" && !doc.iaManaged && (hasTestCases || doc.impactOpen !== null);
     const showImpact = canCheck && (doc.devRequestId !== null || checking || (doc.impactOpen ?? 0) > 0);
+    const covering = coveringDocIds.has(doc.id);
+    const canCover = canManage && doc.kind !== "PRD" && !doc.iaManaged && (hasTestCases || doc.coverage !== null);
+    const showCoverage = canCover && (doc.devRequestId !== null || covering || doc.coverage !== null);
     return (
       <div key={doc.id} className="flex items-center gap-3 px-4 py-3">
         <FileText className="size-5 shrink-0 text-muted-foreground" />
@@ -451,6 +461,22 @@ export function DocumentsPanel({
             onClick={() => setDedupe(doc)}
           >
             Remove {doc.requirementCount} duplicate requirement{doc.requirementCount === 1 ? "" : "s"}
+          </Button>
+        )}
+
+        {showCoverage && (
+          <Button
+            size="sm"
+            variant="outline"
+            title="Each point of this document and the test cases that check it"
+            onClick={() => onOpenCoverage(doc.id)}
+          >
+            {covering ? <Loader2 className="mr-2 size-4 animate-spin" /> : <ListChecks className="mr-2 size-4" />}
+            {covering
+              ? "Checking coverage…"
+              : doc.coverage
+                ? `Coverage ${doc.coverage.covered}/${doc.coverage.total}`
+                : "Coverage"}
           </Button>
         )}
 
@@ -508,6 +534,12 @@ export function DocumentsPanel({
               <DropdownMenuItem disabled={reading} onSelect={() => void extract(doc.id)}>
                 <Sparkles className="mr-2 size-4" />
                 Read requirements directly (not into the IA)
+              </DropdownMenuItem>
+            )}
+            {canCover && !showCoverage && (
+              <DropdownMenuItem onSelect={() => onOpenCoverage(doc.id)}>
+                <ListChecks className="mr-2 size-4" />
+                Test coverage
               </DropdownMenuItem>
             )}
             {canCheck && !showImpact && (

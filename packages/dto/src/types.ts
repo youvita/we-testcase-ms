@@ -2,6 +2,7 @@ import type {
   CasePolarity,
   AiJobKind,
   AiJobStatus,
+  CoverageStatus,
   DraftStatus,
   ExecutionStatus,
   IaLevel,
@@ -202,6 +203,8 @@ export type RequirementDocDto = {
   devRequestId: string | null;
   /** Suggestions of its latest impact check still to review; null when never checked. */
   impactOpen: number | null;
+  /** Of the points its latest coverage check found, how many test cases fully cover; null when never checked. */
+  coverage: { covered: number; total: number } | null;
   /** The feature folder it is kept in; null for none. */
   folder: string | null;
   createdAt: string;
@@ -617,6 +620,52 @@ export type ImpactDecisionResult = {
   skipped: number;
   /** Left alone: decided already, or the case changed since the check. */
   left: number;
+};
+
+/** One thing a document says that can be tested, and the cases that check it. */
+export type CoveragePointDto = {
+  id: string;
+  /** The document's own heading or number for it; null when it has none. */
+  section: string | null;
+  text: string;
+  /** The document's exact words; null when the AI's quote is not in the document. */
+  quote: string | null;
+  status: CoverageStatus;
+  /** PARTLY: what no case checks yet. */
+  missing: string;
+  testCases: {
+    id: string;
+    tcId: string;
+    title: string;
+    status: ExecutionStatus;
+    platform: Platform;
+    /** It checks the whole point; otherwise only a part of it. */
+    full: boolean;
+    /** Its text was edited since the check, so the match may no longer hold. */
+    edited: boolean;
+  }[];
+};
+
+/** Where matching a document's points with the test cases stands. */
+export type DocCoverageDto = {
+  docTitle: string;
+  docVersion: number;
+  /** Test cases in the project now. */
+  caseCount: number;
+  /** Drafts still to review: not counted as covering anything. */
+  pendingDrafts: number;
+  /** The latest check, running or not. */
+  job: AiJobDto | null;
+  /** The latest finished check. */
+  report: {
+    docVersion: number;
+    finishedAt: string;
+    /** How many cases it read. */
+    checked: number;
+    /** Cases added since, which it did not read. */
+    added: number;
+    points: CoveragePointDto[];
+  } | null;
 };
 
 /** What a WRITE_SCRIPT job leaves in `AiJobDto.result`. */

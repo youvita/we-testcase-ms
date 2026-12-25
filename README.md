@@ -347,6 +347,20 @@ answers. A suggestion for a case edited since the check cannot be accepted, nor
 one from an older version of the document: check again. The review lists every
 case that was read, since the AI can miss one.
 
+### Test coverage of a document
+
+**Coverage** (a button on a development request, in the ⋯ menu of any other FRD
+or spec) answers whether everything a document asks for is tested. Claude lists
+each point a tester can check, with the document's own words, then reads every
+test case in the project against them, whatever each is linked to. Each point is
+**Covered**, **Partly covered** (with what no case checks) or **Missing**, beside
+its test cases; clicking one opens its Quick view, and ← → steps through the
+point's cases. The button then reads *Coverage 8/10*.
+
+It is a report: it changes no case, link or requirement. Drafts count once they
+are accepted, and a case added or edited since is said so: *Check again*. To fill
+the gaps, **Check impact** suggests the missing cases.
+
 ### Key cases
 
 A project can hold hundreds of cases; the **key cases** are the few to run every

@@ -132,8 +132,8 @@ function toDto(job: JobRow): AiJobDto {
     error: job.error,
     docId: job.docId,
     targets: jobTargets(job),
-    // An impact check's is every suggestion's full text: its review loads it.
-    result: job.kind === "CHECK_IMPACT" ? null : job.result,
+    // A document check's is long, and its own dialog loads it.
+    result: job.kind === "CHECK_IMPACT" || job.kind === "CHECK_COVERAGE" ? null : job.result,
     createdAt: job.createdAt.toISOString(),
     finishedAt: job.finishedAt?.toISOString() ?? null,
     createdBy: job.createdBy,

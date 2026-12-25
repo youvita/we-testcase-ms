@@ -176,8 +176,18 @@ export const AI_JOB_KINDS = [
   "LINK_CASES_TO_IA",
   "CHECK_IMPACT",
   "SUGGEST_KEY_CASES",
+  "CHECK_COVERAGE",
 ] as const;
 export type AiJobKind = (typeof AI_JOB_KINDS)[number];
+
+/** How far the test cases cover one point of a document, worst first. */
+export const COVERAGE_STATUSES = ["MISSING", "PARTLY", "COVERED"] as const;
+export type CoverageStatus = (typeof COVERAGE_STATUSES)[number];
+export const COVERAGE_STATUS_LABELS: Record<CoverageStatus, string> = {
+  MISSING: "Missing",
+  PARTLY: "Partly covered",
+  COVERED: "Covered",
+};
 
 /** How an AI job ended, as its history filters it: cancelled is a failure a person caused. */
 export const AI_JOB_OUTCOMES = ["ACTIVE", "SUCCEEDED", "FAILED", "CANCELLED"] as const;

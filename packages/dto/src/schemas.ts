@@ -285,6 +285,13 @@ export const impactCheckSchema = z.object({
 });
 export type ImpactCheckInput = z.input<typeof impactCheckSchema>;
 
+/** Match a document's points with the test cases that check them. */
+export const coverageCheckSchema = z.object({
+  /** Blank means the server's default model. */
+  model: z.enum(AI_MODELS).optional(),
+});
+export type CoverageCheckInput = z.input<typeof coverageCheckSchema>;
+
 /** Accept or skip an impact check's suggestions; `text` is QA's own wording of one update. */
 export const impactDecisionSchema = z
   .object({
