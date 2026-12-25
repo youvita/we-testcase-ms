@@ -198,9 +198,11 @@ describe("checking a document's impact on the test cases", () => {
     await expect(decideImpact(docId, user, { jobId, itemIds: [idOf("ADD")], action: "accept" })).rejects.toThrow(/checked again/);
   });
 
-  it("fails rather than drop an answer it cannot read", async () => {
+  it("fails rather than drop an answer it still cannot read when asked again", async () => {
     const { docId, user } = await setup();
-    replies.push({ affected: [{ tcId: "TC-1", action: "CHANGE IT", reason: "?" }] });
+    // Asked three times in all before giving up.
+    const unreadable = { affected: [{ tcId: "TC-1", action: "CHANGE IT", reason: "?" }] };
+    replies.push(unreadable, unreadable, unreadable);
     const job = await finished((await startImpactCheck(docId, user, {})).id);
     expect(job).toMatchObject({ status: "FAILED", error: expect.stringContaining("could not be read") });
     expect((await getDocImpact(docId)).review).toBeNull();
