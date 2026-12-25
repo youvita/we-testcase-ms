@@ -17,6 +17,7 @@ import type {
   RequirementSnapshot,
 } from "@wetestcase/dto";
 import { DEV_REQUEST_HEAD_CHARS, englishDevRequest, readDevRequest } from "@/utils/dev-request";
+import { pointCoverage, type StoredCoverage } from "@/utils/doc-coverage";
 import { API_SPEC_MARKER } from "@/utils/openapi-markdown";
 import { findMatch, sameRequirementText } from "@/utils/requirement-match";
 
@@ -190,10 +191,35 @@ async function openImpactByDoc(projectId: string): Promise<Map<string, number>> 
   );
 }
 
+/** How much of each document its latest finished coverage check found covered (ai-coverage.service.ts). */
+async function coverageByDoc(projectId: string): Promise<Map<string, { covered: number; total: number }>> {
+  const jobs = await prisma.aiJob.findMany({
+    where: { projectId, kind: "CHECK_COVERAGE", status: "SUCCEEDED", docId: { not: null } },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    distinct: ["docId"],
+    select: { docId: true, result: true },
+  });
+  const results = jobs.flatMap((job) =>
+    job.result ? [{ docId: job.docId!, points: (job.result as unknown as StoredCoverage).points }] : [],
+  );
+  const ids = new Set(results.flatMap(({ points }) => points.flatMap((p) => p.matches.map((m) => m.testCaseId))));
+  const alive = new Set(
+    ids.size
+      ? (await prisma.testCase.findMany({ where: { projectId, id: { in: [...ids] } }, select: { id: true } })).map((row) => row.id)
+      : [],
+  );
+  return new Map(
+    results.map(({ docId, points }) => [
+      docId,
+      { covered: points.filter((point) => pointCoverage(point, alive).status === "COVERED").length, total: points.length },
+    ]),
+  );
+}
+
 export async function listRequirementDocs(
   projectId: string,
 ): Promise<RequirementDocDto[]> {
-  const [docs, specs, storyboards, iaSources, devRequests, impact] = await Promise.all([
+  const [docs, specs, storyboards, iaSources, devRequests, impact, coverage] = await Promise.all([
     prisma.requirementDoc.findMany({
       where: { projectId },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
@@ -233,6 +259,7 @@ export async function listRequirementDocs(
     iaSourceDocIds(projectId),
     devRequestDocs(projectId),
     openImpactByDoc(projectId),
+    coverageByDoc(projectId),
   ]);
   const specIds = new Set(specs.map((spec) => spec.id));
   const storyboardIds = new Set(storyboards.map((doc) => doc.id));
@@ -243,6 +270,7 @@ export async function listRequirementDocs(
     iaSource: iaSources.has(doc.id),
     devRequestId: devRequests.get(doc.id)?.id ?? null,
     impactOpen: impact.get(doc.id) ?? null,
+    coverage: coverage.get(doc.id) ?? null,
     createdAt: createdAt.toISOString(),
     versionAt: (latest?.replacedAt ?? createdAt).toISOString(),
     versionBy: latest?.replacedBy ?? doc.createdBy,

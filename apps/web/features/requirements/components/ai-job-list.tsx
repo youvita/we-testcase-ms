@@ -44,6 +44,7 @@ export function AiJobList({
   onRetry,
   onCancel,
   onReviewImpact,
+  onOpenCoverage,
 }: {
   projectId: string;
   jobs: AiJobDto[];
@@ -53,6 +54,8 @@ export function AiJobList({
   onCancel?: (job: AiJobDto) => Promise<void>;
   /** Open the suggestions of a finished impact check, by its document; absent for viewers. */
   onReviewImpact?: (docId: string) => void;
+  /** Open the report of a finished coverage check, by its document; absent for viewers. */
+  onOpenCoverage?: (docId: string) => void;
 }) {
   const [retrying, setRetrying] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState<string | null>(null);
@@ -116,7 +119,9 @@ export function AiJobList({
             onReview={
               onReviewImpact && job.kind === "CHECK_IMPACT" && job.status === "SUCCEEDED" && job.docId
                 ? () => onReviewImpact(job.docId!)
-                : undefined
+                : onOpenCoverage && job.kind === "CHECK_COVERAGE" && job.status === "SUCCEEDED" && job.docId
+                  ? () => onOpenCoverage(job.docId!)
+                  : undefined
             }
             onDismiss={isActive(job) ? undefined : () => setDismissed(new Set(dismissed).add(job.id))}
           />
@@ -214,7 +219,7 @@ function JobRow({
       )}
       {onReview && (
         <Button size="sm" variant="outline" className="-my-1 h-7 shrink-0" onClick={onReview}>
-          Review
+          {job.kind === "CHECK_COVERAGE" ? "Open" : "Review"}
         </Button>
       )}
       {onDismiss && (

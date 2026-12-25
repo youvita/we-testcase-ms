@@ -67,7 +67,7 @@ type StoredResult = {
   items: StoredItem[];
 };
 
-const caseSelect = {
+export const caseSelect = {
   id: true,
   tcId: true,
   title: true,
@@ -78,11 +78,11 @@ const caseSelect = {
   module: { select: { name: true } },
 } satisfies Prisma.TestCaseSelect;
 
-type CaseRow = Prisma.TestCaseGetPayload<{ select: typeof caseSelect }>;
+export type CaseRow = Prisma.TestCaseGetPayload<{ select: typeof caseSelect }>;
 
 const FIELDS = ["title", "preconditions", "steps", "expectedResult"] as const;
 
-const textOf = (row: Pick<CaseRow, (typeof FIELDS)[number]>): ImpactText => ({
+export const textOf = (row: Pick<CaseRow, (typeof FIELDS)[number]>): ImpactText => ({
   title: row.title.trim(),
   preconditions: (row.preconditions ?? "").trim(),
   steps: (row.steps ?? "").trim(),
@@ -163,7 +163,7 @@ const REQUIREMENT_CODES_RULE = (doc: DocForPrompt) =>
     ? "- requirementCodes: the codes of the document's requirements listed above that the case verifies after the change; [] when none fits."
     : "- requirementCodes: always [].";
 
-function casesListing(cases: CaseRow[]) {
+export function casesListing(cases: CaseRow[]) {
   return cases
     .map((row) => {
       const text = textOf(row);
@@ -295,7 +295,7 @@ const newCaseExtras = z.object({
  * The reply's list. One entry that cannot be read fails the check: leaving it
  * out would tell QA a case was fine when the AI said it was not.
  */
-function readList<T>(reply: string, key: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>): T[] {
+export function readList<T>(reply: string, key: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>): T[] {
   const list = (parseJsonReply(reply) as Record<string, unknown>)[key];
   const parsed = z.array(schema).safeParse(list);
   if (!parsed.success) {
@@ -304,7 +304,7 @@ function readList<T>(reply: string, key: string, schema: z.ZodType<T, z.ZodTypeD
   return parsed.data;
 }
 
-function batchCases(cases: CaseRow[]): CaseRow[][] {
+export function batchCases(cases: CaseRow[]): CaseRow[][] {
   const batches: CaseRow[][] = [];
   let chars = 0;
   for (const row of cases) {

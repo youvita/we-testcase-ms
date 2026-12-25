@@ -6,7 +6,7 @@ import type { AiJobDto, AiJobOutcome } from "@wetestcase/dto";
  */
 
 /** The kinds of AI job the Requirements page shows, and its history lists. */
-export const REQUIREMENT_JOB_KINDS = ["EXTRACT_REQUIREMENTS", "GENERATE_TEST_CASES", "EXPLORE_APP", "DRAFT_IA", "CHECK_IMPACT"] as const;
+export const REQUIREMENT_JOB_KINDS = ["EXTRACT_REQUIREMENTS", "GENERATE_TEST_CASES", "EXPLORE_APP", "DRAFT_IA", "CHECK_IMPACT", "CHECK_COVERAGE"] as const;
 
 /** How a cancelled job's error starts. See cancelJob and stopQueuedJobs. */
 export const CANCELLED_PREFIXES = ["Cancelled by ", "Stopped before it started"] as const;

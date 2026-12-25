@@ -30,6 +30,7 @@ export {
   moduleFolderMoveSchema,
   iaLinkFindSchema,
   impactCheckSchema,
+  coverageCheckSchema,
   impactDecisionSchema,
   iaLinkSaveSchema,
   caseLabelsSchema,

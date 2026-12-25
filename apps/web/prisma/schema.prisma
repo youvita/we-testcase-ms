@@ -156,6 +156,9 @@ enum AiJobKind {
   /// Label cases positive or negative and suggest the few key ones, for QA to
   /// review before any is saved.
   SUGGEST_KEY_CASES
+  /// What a document says that can be tested, and which test cases check each
+  /// point. Only a report: it changes nothing.
+  CHECK_COVERAGE
 }
 
 /// Whether a case checks that something works or that something is refused.
