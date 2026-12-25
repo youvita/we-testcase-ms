@@ -34,6 +34,12 @@ import { defineJob, enqueueJob, listJobs } from "./ai-job.service";
 
 const KIND = "CHECK_COVERAGE";
 
+/**
+ * Documents name code — an animation, a colour token, a file — that no manual
+ * case should mention, so it must not count as something left untested.
+ */
+const VISIBLE_ONLY = `Judge only what a tester sees or gets in the running product. Names from code (animations, CSS classes, design tokens, components, files, functions, database fields) are how it is built, not something to test`;
+
 /** Characters of document per call when listing its points. */
 const PART_CHARS = 40_000;
 /** Characters of test cases per call when judging whether partial ones add up. */
@@ -85,8 +91,9 @@ List every point this makes that a tester can check in the running product: each
 Rules:
 - One point is one behaviour. Keep together the values of one rule; split behaviours that could pass or fail apart.
 - State each point once, even when the document repeats it, as completion conditions often do.
-- Leave out background, goals, what is out of scope, open questions, and what only code or a developer could check.
-- text: the point in one short sentence with its exact values, in ${options.english ? "English" : "the document's language"}.
+- ${VISIBLE_ONLY}: put the visible effect in the point and leave the name out. "Bars use the fade-pulse animation and the muted colour token" is the point "The bars pulse while loading". Where nothing visible is left, or only that something matches what the code already has, there is no point to list. An API's own paths, fields and codes are visible to whoever tests the API, so they stay.
+- Leave out background, goals, what is out of scope and open questions.
+- text: the point in one short sentence with its exact visible values, in ${options.english ? "English" : "the document's language"}.
 - quote: the document's own words for it, copied exactly from one place, at most 300 characters.
 - section: the document's own number or heading it is under; "" when there is none.
 An empty list is right when nothing here can be tested.
@@ -110,6 +117,7 @@ ${casesListing(cases)}
 </cases>
 
 Which of these cases check which points? A case checks a point only when its steps bring the behaviour about and its expected result would fail if the behaviour were wrong. Being about the same screen or feature is not enough. A case whose expected result contradicts the point does not check it.
+${VISIBLE_ONLY}: a case that checks the visible effect in its own words checks the point, and a name from code it does not mention is not missing. Exact messages, values and limits a user sees do have to be checked.
 
 For each match:
 - point: the id. tcId: exactly as listed.
@@ -138,6 +146,7 @@ ${casesListing(cases)}
 </cases>
 
 For every point: do the cases named under it, taken together, check everything it says?
+${VISIBLE_ONLY}: such a name is never what is missing.
 - full: true or false.
 - missing: when false, what none of them checks, in a few words; "" when true.
 
