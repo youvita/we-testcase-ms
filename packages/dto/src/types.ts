@@ -1,4 +1,5 @@
 import type {
+  CasePolarity,
   AiJobKind,
   AiJobStatus,
   DraftStatus,
@@ -1004,6 +1005,33 @@ export type IaLinkStateDto = {
 };
 
 export type IaLinkResult = { linked: number };
+
+/** What the AI suggests for one case: its label, and whether it is a key case. */
+export type KeyCaseSuggestionDto = {
+  testCaseId: string;
+  tcId: string;
+  title: string;
+  /** "Folder › Module". */
+  place: string;
+  /** Null when the case is labelled already: that label stands. */
+  polarity: CasePolarity | null;
+  /** The label it has or would get. */
+  shownPolarity: CasePolarity | null;
+  key: boolean;
+  /** Why it is a key case, in one line; empty when it is not. */
+  reason: string;
+};
+
+/** "Suggest key cases": where the project stands, and the latest job's suggestions still to review. */
+export type KeyCaseStateDto = {
+  total: number;
+  keyCount: number;
+  unlabelled: number;
+  job: AiJobDto | null;
+  suggestions: KeyCaseSuggestionDto[];
+};
+
+export type KeyCaseSaveResult = { key: number; labelled: number };
 
 /** A case "Rename to IA codes" would give its IA item's TC ID. */
 export type IaRenameDto = {

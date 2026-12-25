@@ -10,6 +10,7 @@ import { useSyncExternalStore } from "react";
  */
 export const OPTIONAL_COLUMNS = [
   { key: "module", label: "Module" },
+  { key: "polarity", label: "Pos / Neg" },
   { key: "testType", label: "Test Type" },
   { key: "priority", label: "Priority" },
   { key: "platform", label: "Platform" },

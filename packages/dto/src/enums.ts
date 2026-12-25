@@ -107,6 +107,11 @@ export const PRIORITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const;
 
 export type Priority = (typeof PRIORITIES)[number];
 
+/** Whether a case checks that something works, or that something is refused. Not a test type. */
+export const CASE_POLARITIES = ["POSITIVE", "NEGATIVE"] as const;
+export type CasePolarity = (typeof CASE_POLARITIES)[number];
+export const CASE_POLARITY_LABELS: Record<CasePolarity, string> = { POSITIVE: "Positive", NEGATIVE: "Negative" };
+
 /**
  * Where a case is tested. Not a test type: an API case can be functional,
  * negative or security. iOS and Android are separate on purpose — behaviour
@@ -170,6 +175,7 @@ export const AI_JOB_KINDS = [
   "DRAFT_IA",
   "LINK_CASES_TO_IA",
   "CHECK_IMPACT",
+  "SUGGEST_KEY_CASES",
 ] as const;
 export type AiJobKind = (typeof AI_JOB_KINDS)[number];
 

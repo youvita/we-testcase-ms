@@ -32,6 +32,8 @@ const LIST_FILTER_KEYS = [
   "subModule",
   "testType",
   "priority",
+  "polarity",
+  "key",
   "status",
   "fixStatus",
   "platform",

@@ -110,6 +110,8 @@ export type TestCaseListItem = Pick<
   | "title"
   | "testType"
   | "priority"
+  | "polarity"
+  | "isKey"
   | "platform"
   | "site"
   | "status"

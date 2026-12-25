@@ -10,7 +10,7 @@ import type {
   TestCaseListItem,
   TestCaseWithDetails,
 } from "@/types";
-import { originOfSource, sourceOfOrigin, type CaseTextInput, type TrashedTestCase } from "@wetestcase/dto";
+import { originOfSource, sourceOfOrigin, type CaseLabelsInput, type CaseTextInput, type TrashedTestCase } from "@wetestcase/dto";
 
 import { saveCaseQuestions } from "./case-questions.service";
 import { findOrCreateModuleByName } from "./module.service";
@@ -38,6 +38,8 @@ export function buildWhere(
       : {}),
     ...(query.testType ? { testType: query.testType } : {}),
     ...(query.priority ? { priority: query.priority } : {}),
+    ...(query.polarity ? { polarity: query.polarity === "NONE" ? null : query.polarity } : {}),
+    ...(query.key === "yes" ? { isKey: true } : {}),
     ...(query.status ? { status: query.status } : {}),
     ...(query.fixStatus ? { fixStatus: query.fixStatus } : {}),
     ...(query.platform ? { platform: query.platform } : {}),
@@ -119,6 +121,8 @@ export async function listTestCases(
         title: true,
         testType: true,
         priority: true,
+        polarity: true,
+        isKey: true,
         platform: true,
         site: true,
         status: true,
@@ -399,6 +403,7 @@ export async function createTestCase(
       priority: input.priority ?? "MEDIUM",
       platform,
       site: input.site ?? "WEB",
+      polarity: input.polarity ?? null,
       origin: "MANUAL",
       createdById,
     },
@@ -462,6 +467,7 @@ export async function updateTestCase(
       platform,
       // Left out: kept as it is.
       ...(input.site ? { site: input.site } : {}),
+      ...(input.polarity !== undefined ? { polarity: input.polarity } : {}),
     },
   });
 }
@@ -585,6 +591,23 @@ export async function purgeTestCases(
     where: { projectId, ...inTrash, ...(ids ? { id: { in: [...new Set(ids)] } } : {}) },
   });
   return { deleted: count };
+}
+
+/**
+ * Label cases positive or negative, or make them key cases or not. In SQL so
+ * "last updated" stays: a label says nothing new about what the case tests.
+ */
+export async function setCaseLabels(
+  projectId: string,
+  { ids, polarity, isKey }: CaseLabelsInput,
+): Promise<{ updated: number }> {
+  const updated = await prisma.$executeRaw`
+    UPDATE "TestCase"
+    SET "polarity" = CASE WHEN ${polarity !== undefined} THEN ${polarity ?? null}::"CasePolarity" ELSE "polarity" END,
+        "isKey" = COALESCE(${isKey ?? null}::boolean, "isKey")
+    WHERE "projectId" = ${projectId} AND "deletedAt" IS NULL AND "id" = ANY(${[...new Set(ids)]})`;
+  if (updated === 0) throw notFound("Test cases");
+  return { updated };
 }
 
 /** Put several test cases in one sub-module, or take them out of any. */

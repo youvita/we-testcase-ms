@@ -2,12 +2,12 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Check, ChevronLeft, ChevronRight, CircleHelp, ExternalLink, Loader2, Pencil, Trash2, TriangleAlert } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, CircleHelp, ExternalLink, Loader2, Pencil, Trash2, TriangleAlert, Star } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { PlatformBadge, PriorityBadge, TestTypeBadge } from "@/components/shared/priority-badge";
+import { PlatformBadge, PolarityBadge, PriorityBadge, TestTypeBadge } from "@/components/shared/priority-badge";
 import { StatusBadge } from "@/components/shared/status-badge";
 import type { ExecutionStatus, TestCaseListItem } from "@/types";
 import { api, errorMessage } from "@/utils/api-client";
@@ -20,7 +20,7 @@ import { readableVars } from "@/utils/readable-vars";
  * (the IA view) gets the rest of the header once the case is loaded.
  */
 export type QuickViewItem = Pick<TestCaseListItem, "id" | "tcId" | "title" | "status" | "platform"> &
-  Partial<Pick<TestCaseListItem, "module" | "subModule" | "testType" | "priority" | "site">>;
+  Partial<Pick<TestCaseListItem, "module" | "subModule" | "testType" | "priority" | "polarity" | "isKey" | "site">>;
 
 /** The parts of GET /api/test-cases/:id the quick view shows, as JSON gives them. */
 type QuickCase = {
@@ -31,6 +31,8 @@ type QuickCase = {
   subModule: string | null;
   testType: TestCaseListItem["testType"];
   priority: TestCaseListItem["priority"];
+  polarity: TestCaseListItem["polarity"];
+  isKey: boolean;
   site: TestCaseListItem["site"];
   preconditions: string | null;
   steps: string | null;
@@ -136,6 +138,8 @@ export function TestCaseQuickView<T extends QuickViewItem>({
     subModule: item.subModule !== undefined ? item.subModule : (detail?.subModule ?? null),
     testType: item.testType ?? detail?.testType,
     priority: item.priority ?? detail?.priority,
+    polarity: item.polarity ?? detail?.polarity,
+    isKey: item.isKey ?? detail?.isKey,
     site: item.site !== undefined ? item.site : (detail?.site ?? null),
   };
 
@@ -184,6 +188,13 @@ export function TestCaseQuickView<T extends QuickViewItem>({
               <SheetTitle className="text-base leading-snug">{item.title}</SheetTitle>
               <div className="flex flex-wrap items-center gap-1.5">
                 <StatusBadge status={item.status} />
+                {head?.isKey && (
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 dark:text-amber-400">
+                    <Star className="size-3.5 fill-amber-400 text-amber-500" aria-hidden />
+                    Key case
+                  </span>
+                )}
+                {head?.polarity && <PolarityBadge polarity={head.polarity} />}
                 {head?.testType && <TestTypeBadge testType={head.testType} />}
                 {head?.priority && <PriorityBadge priority={head.priority} />}
                 <PlatformBadge platform={item.platform} site={head?.site ?? undefined} />
