@@ -2,10 +2,11 @@ import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 
 import { badRequest, conflict, notFound } from "@/lib/api";
-import { AiError, askClaude, parseJsonReply } from "@/lib/claude";
+import { askClaude } from "@/lib/claude";
 import { prisma, type Tx } from "@/lib/prisma";
 import type { SessionUser } from "@/lib/session";
 import { readDevRequest } from "@/utils/dev-request";
+import { plannedCoverage, pointCoverage, settlePoints, type StoredCoverage, type StoredPoint } from "@/utils/doc-coverage";
 import { addQuestions } from "@/utils/open-questions";
 import {
   PLATFORMS,
@@ -24,6 +25,26 @@ import {
   type TestType,
 } from "@wetestcase/dto";
 
+import {
+  VISIBLE_ONLY,
+  askForAnswer,
+  askForList,
+  batchCases,
+  caseSelect,
+  casesListing,
+  hashOf,
+  judgeTogether,
+  listPoints,
+  matchSchema,
+  placeOf,
+  pointCalls,
+  pointLines,
+  readList,
+  sameText,
+  textOf,
+  type Ask,
+  type CaseRow,
+} from "./ai-doc-check.service";
 import { defineJob, enqueueJob, listJobs } from "./ai-job.service";
 import { SUB_MODULE_RULE, draftReplySchema, moduleOutline } from "./ai-requirements.service";
 import { addRequirementQuestions } from "./case-questions.service";
@@ -38,6 +59,12 @@ import { addRequirementQuestions } from "./case-questions.service";
  * each was made from, and suggests which to rewrite, which it makes obsolete
  * and which scenarios nothing covers.
  *
+ * The same reading answers whether everything the document asks for is tested,
+ * so nobody has to ask for that too (ai-coverage.service.ts). It first lists
+ * the document's points; then each case is judged against the change and the
+ * points together; and new cases are written for the points still not covered.
+ * The coverage is kept beside the suggestions and follows what is accepted.
+ *
  * It only suggests. QA accepts, edits or skips each one: an update is saved
  * on the case, an obsolete case goes to the Trash, and a new scenario goes to
  * Review drafts like the AI's other drafts. What was decided is kept in the
@@ -46,52 +73,31 @@ import { addRequirementQuestions } from "./case-questions.service";
 
 const KIND = "CHECK_IMPACT";
 
-/** Per AI call: cases go in whole, so none is judged on half its steps. */
-const BATCH_CASES = 20;
-const BATCH_CHARS = 40_000;
 /** A longer document is refused rather than read in part without saying so. */
 const DOC_CHARS = 150_000;
-/** Of the titles listed when asking for new scenarios. */
-const TITLES_CHARS = 120_000;
+/** Points per call when asking for new scenarios. */
+const BATCH_GAPS = 20;
+/** Of the drafts' titles listed when asking for new scenarios. */
+const TITLES_CHARS = 60_000;
+/** Titles of existing cases shown as examples of how the project words them. */
+const EXAMPLE_TITLES = 20;
 
 /** A suggestion as stored; `stale` is worked out when it is read. */
 type StoredItem = Omit<ImpactItemDto, "stale"> & {
   requirementIds: string[];
   /** ADD: what its draft needs beyond the text. */
   draft: { module: string; subModule: string | null; testType: TestType; priority: Priority; platform: Platform } | null;
+  /** ADD, once accepted: its draft, which the coverage follows. */
+  draftId?: string;
 };
 
 type StoredResult = {
   docVersion: number;
   checked: { tcId: string; title: string }[];
   items: StoredItem[];
+  /** Absent on checks from before impact and coverage were one. */
+  coverage?: StoredCoverage;
 };
-
-export const caseSelect = {
-  id: true,
-  tcId: true,
-  title: true,
-  subModule: true,
-  preconditions: true,
-  steps: true,
-  expectedResult: true,
-  module: { select: { name: true } },
-} satisfies Prisma.TestCaseSelect;
-
-export type CaseRow = Prisma.TestCaseGetPayload<{ select: typeof caseSelect }>;
-
-const FIELDS = ["title", "preconditions", "steps", "expectedResult"] as const;
-
-export const textOf = (row: Pick<CaseRow, (typeof FIELDS)[number]>): ImpactText => ({
-  title: row.title.trim(),
-  preconditions: (row.preconditions ?? "").trim(),
-  steps: (row.steps ?? "").trim(),
-  expectedResult: (row.expectedResult ?? "").trim(),
-});
-
-const sameText = (a: ImpactText, b: ImpactText) => FIELDS.every((field) => a[field] === b[field]);
-
-const placeOf = (module: string, subModule: string | null) => (subModule ? `${module} › ${subModule}` : module);
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
@@ -134,7 +140,8 @@ export async function startImpactCheck(
 }
 
 const SYSTEM = `You are a senior QA lead. A document describing a change to a product has arrived, and the product already has manual test cases. You find what the change does to them, so QA does not have to read every case.
-You judge only by what the document says. You never invent behaviour, and never touch a case the change does not affect: a wrong suggestion costs QA more than none. You answer with JSON only.`;
+You judge only by what the document says. You never invent behaviour, and never touch a case the change does not affect: a wrong suggestion costs QA more than none.
+You also judge whether the cases test everything the document asks for. There you are strict and literal, going by what a case says and never by what a tester would probably also notice: calling something tested when it is not is the costliest mistake. You answer with JSON only.`;
 
 type DocForPrompt = {
   title: string;
@@ -163,30 +170,23 @@ const REQUIREMENT_CODES_RULE = (doc: DocForPrompt) =>
     ? "- requirementCodes: the codes of the document's requirements listed above that the case verifies after the change; [] when none fits."
     : "- requirementCodes: always [].";
 
-export function casesListing(cases: CaseRow[]) {
-  return cases
-    .map((row) => {
-      const text = textOf(row);
-      return `=== ${row.tcId} | ${text.title}
-Listed under: ${placeOf(row.module.name, row.subModule)}
-Preconditions:
-${text.preconditions || "(none)"}
-Steps:
-${text.steps || "(none)"}
-Expected result:
-${text.expectedResult || "(none)"}`;
-    })
-    .join("\n\n");
-}
-
-function affectedPrompt(doc: DocForPrompt, cases: CaseRow[]) {
+function readCasesPrompt(doc: DocForPrompt, points: StoredPoint[], cases: CaseRow[]) {
   return `${documentBlock(doc)}
-Some of the product's test cases (TC ID | title):
+${
+  points.length
+    ? `What the document asks for, by id:
+<points>
+${points.map((point) => `${point.id}: ${point.text}`).join("\n")}
+</points>
+
+`
+    : ""
+}Some of the product's test cases (TC ID | title):
 <cases>
 ${casesListing(cases)}
 </cases>
 
-Which of these cases does the document affect? For each:
+${points.length ? "Answer two questions about these cases.\n\n1. " : ""}Which of these cases does the document affect? For each:
 - "UPDATE": the behaviour the case tests still exists, but after the change its text is wrong — a value, message, step, rule or expected result no longer holds.
 - "REMOVE": the change takes away the behaviour the case tests, so nothing is left of it to test. When a rewritten case would still be worth running, use UPDATE.
 Leave out every case that would still pass and still be right after the change, even when it is about the same screen. An empty list is a good answer.
@@ -197,9 +197,24 @@ Rules:
 - title, preconditions, steps, expectedResult (UPDATE only): the full new text of each field that changes, null for each that stays. Change only what the document affects; keep the rest word for word, in the same language, style and numbering. Use the document's exact values. A tester sees only the running product: never put class, parameter or field names from code in a case.
 - questions: what the PO has to settle before this case can pass or fail for sure, when the document leaves it open for this case; [] when nothing is open. Do not guess the answer in the case's text.
 ${REQUIREMENT_CODES_RULE(doc)}
+${
+  points.length
+    ? `
+2. Which of these cases check which points? Go through every case for this, also those the document does not affect. A case checks a point only when its steps bring the behaviour about and its expected result would fail if the behaviour were wrong. Being about the same screen or feature is not enough. A case whose expected result contradicts the point does not check it.
+${VISIBLE_ONLY}: a case that checks the visible effect in its own words checks the point, and a name from code it does not mention is not missing. Exact messages, values and limits a user sees do have to be checked.
+Judge a case you answered UPDATE for by your new text, and list no match for one you answered REMOVE for.
 
+For each match:
+- point: the id. tcId: exactly as listed.
+- covers: "FULL" when this case alone checks everything the point says, "PART" when it checks only some of it.
+- missing: for PART, what of the point it leaves unchecked, in a few words; "" for FULL.
+- already: for an UPDATE case, true when its text as listed above, before your rewrite, checks just as much of the point; false when only the new text does. true for every other case.
+A case may match several points, or none.
+`
+    : ""
+}
 Answer with JSON only, in exactly this shape:
-{"affected":[{"tcId":"","action":"UPDATE","reason":"","title":null,"preconditions":null,"steps":null,"expectedResult":null,"questions":[],"requirementCodes":[]}]}`;
+{"affected":[{"tcId":"","action":"UPDATE","reason":"","title":null,"preconditions":null,"steps":null,"expectedResult":null,"questions":[],"requirementCodes":[]}]${points.length ? `,"matches":[{"point":"P1","tcId":"","covers":"FULL","missing":"","already":true}]` : ""}}`;
 }
 
 function newCasesPrompt(options: {
@@ -207,29 +222,44 @@ function newCasesPrompt(options: {
   project: string;
   modules: string;
   platforms: Platform[];
-  titles: string;
-  updated: StoredItem[];
+  gaps: StoredPoint[];
+  examples: string;
+  drafts: string;
 }) {
-  const { doc, updated } = options;
+  const { doc, gaps } = options;
   return `Project: ${options.project}
 ${documentBlock(doc)}
-The project's test cases, and drafts waiting for review, by title:
+What the document asks for that the project's test cases do not check yet, by id:
+<points>
+${gaps
+  .map((point) => {
+    const { status, missing } = plannedCoverage(point);
+    const rest = status === "PARTLY" ? `\n    Checked in part already.${missing ? ` Not checked: ${missing}` : ""}` : "";
+    return `${pointLines([point])}${rest}`;
+  })
+  .join("\n")}
+</points>
+
+Some titles of the project's test cases, for how it words them:
 <titles>
-${options.titles}
+${options.examples}
 </titles>
 ${
-  updated.length
+  options.drafts
     ? `
-These cases are being rewritten for this document already, to this expected result:
-${updated.map((item) => `${item.tcId} | ${item.after!.title}\n${item.after!.expectedResult}`).join("\n\n")}
+Drafts already waiting for review, by title:
+<drafts>
+${options.drafts}
+</drafts>
 `
     : ""
 }
-Which scenarios does the document call for that no case above covers? Write a test case for each: the change's completion conditions first, then the negative, boundary and unchanged-behaviour checks the document itself names. Not one that is already covered, and none for behaviour the document does not describe. An empty list is a good answer.
+Write the test cases that check these points. Together they should leave none of the points unchecked, except one that a waiting draft plainly checks already. One case may check several points when one run of it naturally does; behaviours that could pass or fail apart get a case each. For a point checked in part, write only what is not checked yet. For a limit or a rule, include the negative or boundary check the document itself names. None for behaviour the document does not describe.
 
 Rules:
-- Every case can be run by a tester who has only the running product. Leave out what only code or a developer could check.
+- Every case can be run by a tester who has only the running product. Leave out what only code or a developer could check. Never put class, token, parameter or field names from code in a case, even when the point names one: say what the tester sees.
 - reason: one sentence for QA on what in the document it covers.
+- points: the points above it checks, each with covers "FULL" when this case alone checks everything the point says or "PART" when only some of it, and for PART in missing what it leaves unchecked. Only what its expected result would fail on.
 - title: the one thing the case checks.
 - module: the feature area. Existing modules (reuse a name when one fits): ${options.modules}
 - ${SUB_MODULE_RULE}
@@ -241,7 +271,7 @@ ${REQUIREMENT_CODES_RULE(doc)}
 - Write in ${doc.devRequest ? "English" : "the language of the existing cases"}.
 
 Answer with JSON only, in exactly this shape:
-{"newCases":[{"reason":"","requirementCodes":[""],"module":"","subModule":"","platform":"","title":"","preconditions":"","steps":[""],"expectedResult":"","openQuestions":"","testType":"FUNCTIONAL","priority":"MEDIUM"}]}`;
+{"newCases":[{"reason":"","points":[{"point":"P1","covers":"FULL","missing":""}],"requirementCodes":[""],"module":"","subModule":"","platform":"","title":"","preconditions":"","steps":[""],"expectedResult":"","openQuestions":"","testType":"FUNCTIONAL","priority":"MEDIUM"}]}`;
 }
 
 /** A field's new text; null or left out means it stays. Steps may come as a list. */
@@ -286,76 +316,13 @@ const affectedSchema = z.object({
   requirementCodes: codes,
 });
 
+const caseMatchSchema = matchSchema.extend({ already: z.boolean().nullish() });
+
 const newCaseExtras = z.object({
+  points: z.array(matchSchema.omit({ tcId: true })),
   reason: z.string().trim().catch(""),
   platform: z.enum(PLATFORMS).nullish().catch(null),
 });
-
-/**
- * The reply's list. One entry that cannot be read fails the check: leaving it
- * out would tell QA a case was fine when the AI said it was not.
- */
-function readList<T>(reply: string, key: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>): T[] {
-  const list = (parseJsonReply(reply) as Record<string, unknown>)[key];
-  const parsed = z.array(schema).safeParse(list);
-  if (!parsed.success) {
-    throw new AiError("Part of the AI's answer could not be read, so the check is incomplete. Try again.");
-  }
-  return parsed.data;
-}
-
-/** Times one answer is asked for before the check gives up. */
-const ANSWER_ATTEMPTS = 3;
-
-/**
- * Ask for a list, and again when the answer cannot be read. A check of
- * hundreds of cases is dozens of answers, and one with a stray quote mark in
- * it should not throw the others away. A request that itself fails is not
- * repeated: the bridge or the subscription is the problem then.
- */
-export async function askForList<T>(
-  ask: (prompt: string) => Promise<string>,
-  prompt: string,
-  key: string,
-  schema: z.ZodType<T, z.ZodTypeDef, unknown>,
-  /** False when the list, though readable, leaves something out. */
-  complete: (list: T[]) => boolean = () => true,
-): Promise<T[]> {
-  for (let attempt = 1; ; attempt += 1) {
-    const reply = await ask(
-      attempt === 1
-        ? prompt
-        : `${prompt}
-
-An earlier answer to this could not be read. Give the whole answer as one valid JSON object of exactly that shape, with nothing left out: inside strings write \\" for a quote mark and \\n for a line break.`,
-    );
-    try {
-      const list = readList(reply, key, schema);
-      if (!complete(list)) throw new AiError("The AI's answer left something out, so the check is incomplete. Try again.");
-      return list;
-    } catch (error) {
-      if (!(error instanceof AiError) || attempt >= ANSWER_ATTEMPTS) throw error;
-      console.warn(`[ai-check] unreadable "${key}" answer, attempt ${attempt}: ${error.message}`);
-    }
-  }
-}
-
-export function batchCases(cases: CaseRow[]): CaseRow[][] {
-  const batches: CaseRow[][] = [];
-  let chars = 0;
-  for (const row of cases) {
-    const size = casesListing([row]).length;
-    const last = batches.at(-1);
-    if (!last || last.length >= BATCH_CASES || chars + size > BATCH_CHARS) {
-      batches.push([row]);
-      chars = size;
-    } else {
-      last.push(row);
-      chars += size;
-    }
-  }
-  return batches;
-}
 
 // Started over after a restart, from the document and cases as they are then.
 // Nothing is decided on a check that has not finished, so nothing is lost.
@@ -381,14 +348,20 @@ defineJob(KIND, async (job) => {
   const projectId = job.projectId;
 
   return async ({ token, progress, setResult, throwIfCancelled, signal }) => {
+    const readAt = new Date().toISOString();
     const cases = await prisma.testCase.findMany({
       where: { projectId },
       orderBy: { tcId: "asc" },
       select: caseSelect,
     });
     const batches = batchCases(cases);
-    // The last step is the new scenarios.
-    const steps = batches.length + 1;
+    // The last step is the new scenarios, and whether partial cases add up.
+    const steps = pointCalls(doc.content) + batches.length + 1;
+    let done = 0;
+    const step = async () => {
+      throwIfCancelled();
+      await progress(++done, steps);
+    };
     await progress(0, steps);
 
     const idByCode = new Map(doc.requirements.map((req) => [req.code, req.id]));
@@ -396,18 +369,27 @@ defineJob(KIND, async (job) => {
       const known = [...new Set(named)].filter((code) => idByCode.has(code));
       return { requirementCodes: known, requirementIds: known.map((code) => idByCode.get(code)!) };
     };
-    const ask = (prompt: string) =>
+    const ask: Ask = (prompt) =>
       askClaude({ token, signal, model: input.model, maxTokens: 32_000, system: SYSTEM, prompt });
 
-    const result: StoredResult = { docVersion: doc.version, checked: [], items: [] };
+    const points = await listPoints(ask, doc, step);
+    const pointById = new Map(points.map((point) => [point.id, point]));
+    const items: StoredItem[] = [];
+    const checked: StoredResult["checked"] = [];
+    /** Each case as it will read once its suggestion is accepted. */
+    const rows = new Map(cases.map((row) => [row.id, row]));
 
-    for (const [index, batch] of batches.entries()) {
+    for (const batch of batches) {
+      const answer = await askForAnswer(ask, readCasesPrompt(doc, points, batch), (reply) => ({
+        affected: readList(reply, "affected", affectedSchema),
+        matches: points.length ? readList(reply, "matches", caseMatchSchema) : [],
+      }));
       const byTcId = new Map(batch.map((row) => [row.tcId.toLowerCase(), row]));
-      for (const found of await askForList(ask, affectedPrompt(doc, batch), "affected", affectedSchema)) {
+      const answered = new Map<string, StoredItem | null>();
+      for (const found of answer.affected) {
         const row = byTcId.get(found.tcId.toLowerCase());
         // Not a case it was shown, or one it already answered for.
-        if (!row) continue;
-        byTcId.delete(found.tcId.toLowerCase());
+        if (!row || answered.has(row.id)) continue;
         const before = textOf(row);
         const update = found.action === "UPDATE";
         const after: ImpactText | null = update
@@ -419,9 +401,12 @@ defineJob(KIND, async (job) => {
             }
           : null;
         // Nothing would change and nothing is asked: not a suggestion.
-        if (after && sameText(before, after) && found.questions.length === 0) continue;
-        result.items.push({
-          id: `i${result.items.length + 1}`,
+        if (after && sameText(before, after) && found.questions.length === 0) {
+          answered.set(row.id, null);
+          continue;
+        }
+        const item: StoredItem = {
+          id: `i${items.length + 1}`,
           action: found.action,
           testCaseId: row.id,
           tcId: row.tcId,
@@ -433,84 +418,160 @@ defineJob(KIND, async (job) => {
           ...linked(update ? found.requirementCodes : []),
           draft: null,
           decision: null,
+        };
+        items.push(item);
+        answered.set(row.id, item);
+        if (after) rows.set(row.id, { ...row, ...after });
+      }
+
+      for (const found of answer.matches) {
+        const point = pointById.get(found.point);
+        const row = byTcId.get(found.tcId);
+        // A point or case it was not shown, or a pair it already answered for.
+        if (!point || !row || point.matches.some((match) => match.testCaseId === row.id)) continue;
+        const item = answered.get(row.id);
+        if (item?.action === "REMOVE") continue;
+        const full = found.covers === "FULL";
+        // Only a new text can make a case check what it did not before.
+        const rewritten = item?.after && !sameText(item.before!, item.after);
+        point.matches.push({
+          testCaseId: row.id,
+          textHash: hashOf(rows.get(row.id)!),
+          full,
+          missing: full ? "" : found.missing,
+          ...(rewritten
+            ? { suggestion: { itemId: item.id, beforeHash: found.already ? hashOf(row) : null, isNew: false } }
+            : {}),
         });
       }
-      result.checked.push(...batch.map((row) => ({ tcId: row.tcId, title: row.title })));
-      throwIfCancelled();
-      await progress(index + 1, steps);
+      checked.push(...batch.map((row) => ({ tcId: row.tcId, title: row.title })));
+      await step();
     }
 
-    const [modules, pending] = await Promise.all([
-      moduleOutline(projectId),
-      prisma.testCaseDraft.findMany({
-        where: { projectId, status: "PENDING" },
-        orderBy: { createdAt: "asc" },
-        select: { title: true },
-      }),
-    ]);
-    const obsolete = new Set(result.items.filter((item) => item.action === "REMOVE").map((item) => item.testCaseId));
-    const titles = [
-      ...cases.filter((row) => !obsolete.has(row.id)).map((row) => `${row.tcId} | ${row.title}`),
-      ...pending.map((draft) => `(draft) | ${draft.title}`),
-    ]
-      .join("\n")
-      .slice(0, TITLES_CHARS);
-    const prompt = newCasesPrompt({
-      doc,
-      project: doc.project.name,
-      modules,
-      platforms: doc.project.platforms as Platform[],
-      titles,
-      updated: result.items.filter((item) => item.action === "UPDATE"),
-    });
-    const newCaseSchema = z.unknown().transform((value, ctx) => {
-      const text = draftReplySchema.safeParse(value);
-      const extras = newCaseExtras.safeParse(value);
-      if (!text.success || !extras.success) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "new case" });
-        return z.NEVER;
-      }
-      return { ...text.data, ...extras.data };
-    });
-    for (const found of await askForList(ask, prompt, "newCases", newCaseSchema)) {
+    /** The cases of a point, suggested ones included, for judging them together. */
+    const newRows = new Map<string, CaseRow>();
+    const casesOf = (point: StoredPoint) =>
+      point.matches.map((match) =>
+        match.suggestion?.isNew ? newRows.get(match.suggestion.itemId)! : rows.get(match.testCaseId)!,
+      );
+    const inParts = (point: StoredPoint) => point.matches.length > 1 && !point.matches.some((match) => match.full);
+
+    const partial = points.filter(inParts);
+    const verdicts = await judgeTogether(ask, doc.title, partial, casesOf);
+    for (const point of partial) point.together = verdicts.get(point.id)!;
+    throwIfCancelled();
+
+    const gaps = points.filter((point) => plannedCoverage(point).status !== "COVERED");
+    if (gaps.length > 0) {
+      const [modules, pending] = await Promise.all([
+        moduleOutline(projectId),
+        prisma.testCaseDraft.findMany({
+          where: { projectId, status: "PENDING" },
+          orderBy: { createdAt: "asc" },
+          select: { title: true },
+        }),
+      ]);
       const platforms = doc.project.platforms as Platform[];
-      result.items.push({
-        id: `i${result.items.length + 1}`,
-        action: "ADD",
-        testCaseId: null,
-        tcId: null,
-        place: placeOf(found.module, found.subModule),
-        reason: found.reason,
-        before: null,
-        after: {
-          title: found.title,
-          preconditions: found.preconditions ?? "",
-          steps: found.steps ?? "",
-          expectedResult: found.expectedResult ?? "",
-        },
-        questions: (found.openQuestions ?? "")
-          .split("\n")
-          .map((line) => line.replace(/^\s*[-*]\s*/, "").trim())
-          .filter(Boolean),
-        ...linked(found.requirementCodes),
-        draft: {
-          module: found.module,
-          subModule: found.subModule,
-          testType: found.testType,
-          priority: found.priority,
-          platform: found.platform && platforms.includes(found.platform) ? found.platform : (platforms[0] ?? "WEB"),
-        },
-        decision: null,
+      const newCaseSchema = z.unknown().transform((value, ctx) => {
+        const text = draftReplySchema.safeParse(value);
+        const extras = newCaseExtras.safeParse(value);
+        if (!text.success || !extras.success) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message: "new case" });
+          return z.NEVER;
+        }
+        return { ...text.data, ...extras.data };
       });
+      for (let start = 0; start < gaps.length; start += BATCH_GAPS) {
+        const batch = gaps.slice(start, start + BATCH_GAPS);
+        const prompt = newCasesPrompt({
+          doc,
+          project: doc.project.name,
+          modules,
+          platforms,
+          gaps: batch,
+          examples: cases
+            .slice(0, EXAMPLE_TITLES)
+            .map((row) => row.title)
+            .join("\n"),
+          drafts: [...pending.map((draft) => draft.title), ...[...newRows.values()].map((row) => row.title)]
+            .join("\n")
+            .slice(0, TITLES_CHARS),
+        });
+        for (const found of await askForList(ask, prompt, "newCases", newCaseSchema)) {
+          const id = `i${items.length + 1}`;
+          const after: ImpactText = {
+            title: found.title,
+            preconditions: found.preconditions ?? "",
+            steps: found.steps ?? "",
+            expectedResult: found.expectedResult ?? "",
+          };
+          items.push({
+            id,
+            action: "ADD",
+            testCaseId: null,
+            tcId: null,
+            place: placeOf(found.module, found.subModule),
+            reason: found.reason,
+            before: null,
+            after,
+            questions: (found.openQuestions ?? "")
+              .split("\n")
+              .map((line) => line.replace(/^\s*[-*]\s*/, "").trim())
+              .filter(Boolean),
+            ...linked(found.requirementCodes),
+            draft: {
+              module: found.module,
+              subModule: found.subModule,
+              testType: found.testType,
+              priority: found.priority,
+              platform: found.platform && platforms.includes(found.platform) ? found.platform : (platforms[0] ?? "WEB"),
+            },
+            decision: null,
+          });
+          newRows.set(id, {
+            id,
+            tcId: `NEW-${newRows.size + 1}`,
+            subModule: found.subModule,
+            module: { name: found.module },
+            ...after,
+          });
+          for (const match of found.points) {
+            const point = batch.find((one) => one.id === match.point);
+            if (!point || point.matches.some((one) => one.suggestion?.itemId === id)) continue;
+            const full = match.covers === "FULL";
+            point.matches.push({
+              testCaseId: "",
+              textHash: hashOf(after),
+              full,
+              missing: full ? "" : match.missing,
+              suggestion: { itemId: id, beforeHash: null, isNew: true },
+            });
+          }
+        }
+        throwIfCancelled();
+      }
+      const joined = gaps.filter((point) => inParts(point) && point.matches.some((match) => match.suggestion?.isNew));
+      const withNew = await judgeTogether(ask, doc.title, joined, casesOf);
+      for (const point of joined) point.withNew = withNew.get(point.id)!;
     }
+
+    const coverage: StoredCoverage = { docVersion: doc.version, checked: cases.length, readAt, points };
+    const result: StoredResult = { docVersion: doc.version, checked, items, coverage };
     throwIfCancelled();
     await setResult(result as unknown as Prisma.InputJsonValue);
     await progress(steps, steps);
 
-    const count = (action: StoredItem["action"]) => result.items.filter((item) => item.action === action).length;
-    const checked = `Checked ${plural(cases.length, "test case")} against "${doc.title}"`;
-    if (result.items.length === 0) return `${checked}: none is affected, and no new scenario is needed.`;
-    return `${checked}: ${count("UPDATE")} to update, ${count("REMOVE")} no longer needed, ${count("ADD")} new. Review them before anything changes.`;
+    const count = (action: StoredItem["action"]) => items.filter((item) => item.action === action).length;
+    const covered = (list: { status: string }[]) => list.filter((one) => one.status === "COVERED").length;
+    const states = new Map(items.map((item) => [item.id, { decision: null, draft: null }]));
+    const now = covered(settlePoints(points, states, rows).map(pointCoverage));
+    const planned = covered(points.map(plannedCoverage));
+    const tested = points.length
+      ? ` ${now} of ${points.length} points covered${planned > now ? `, ${planned} once the suggestions are accepted` : ""}.`
+      : "";
+    const read = `Checked ${plural(cases.length, "test case")} against "${doc.title}"`;
+    if (items.length === 0) return `${read}: none is affected, and no new scenario is needed.${tested}`;
+    return `${read}: ${count("UPDATE")} to update, ${count("REMOVE")} no longer needed, ${count("ADD")} new.${tested} Review them before anything changes.`;
   };
 });
 
@@ -650,7 +711,7 @@ export async function decideImpact(
               data: { deletedAt: new Date(), deletedById: user.id },
             });
           } else {
-            await tx.testCaseDraft.create({
+            const { id } = await tx.testCaseDraft.create({
               data: {
                 projectId: doc.projectId,
                 jobId,
@@ -667,7 +728,9 @@ export async function decideImpact(
                 platform: item.draft!.platform,
                 requirementIds,
               },
+              select: { id: true },
             });
+            item.draftId = id;
           }
           tally.accepted += 1;
         } else {

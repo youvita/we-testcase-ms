@@ -179,7 +179,7 @@ function ImpactReview({
       <DialogHeader>
         <DialogTitle>Impact on test cases</DialogTitle>
         <DialogDescription>
-          {state ? `What "${state.docTitle}" changes about this project's test cases. ` : ""}
+          {state ? `What "${state.docTitle}" changes about this project's test cases, and new ones for what they do not cover. ` : ""}
           The AI suggests; nothing changes until you accept it.
         </DialogDescription>
       </DialogHeader>

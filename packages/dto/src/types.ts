@@ -633,6 +633,10 @@ export type CoveragePointDto = {
   status: CoverageStatus;
   /** PARTLY: what no case checks yet. */
   missing: string;
+  /** Suggestions of the same check still to decide that would check it, or more of it. */
+  suggested: number;
+  /** The same, accepted and now waiting in Test case drafts. */
+  drafted: number;
   testCases: {
     id: string;
     tcId: string;

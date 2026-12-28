@@ -4,10 +4,11 @@ import { prisma } from "@/lib/prisma";
 import type { SessionUser } from "@/lib/session";
 import { createProject, createTestCase, resetDatabase } from "@/test/db";
 
+import { getDocCoverage, startCoverageCheck } from "./ai-coverage.service";
 import { decideImpact, getDocImpact, startImpactCheck } from "./ai-impact.service";
 import { startGeneration } from "./ai-requirements.service";
 import { addRequirementDocVersion, createRequirementDoc, listRequirementDocs } from "./requirement.service";
-import { createAssistantDraft } from "./test-case-draft.service";
+import { createAssistantDraft, reviewDrafts } from "./test-case-draft.service";
 
 vi.mock("./claude-connection.service", () => ({ requireClaudeToken: async () => "test-token" }));
 
@@ -17,7 +18,7 @@ vi.mock("@/lib/claude", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/claude")>()),
   askClaude: async ({ prompt }: { prompt: string }) => {
     prompts.push(prompt);
-    return JSON.stringify(replies.shift() ?? { affected: [], newCases: [], testCases: [] });
+    return JSON.stringify(replies.shift() ?? { points: [], affected: [], matches: [], newCases: [], testCases: [] });
   },
 }));
 
@@ -50,9 +51,18 @@ async function setup() {
   return { project, module, user, docId, req, total, old, login };
 }
 
+const point = (text: string) => ({ section: "", text, quote: "" });
 const suggest = () => {
   replies.push(
+    { points: [point("The Total is 926.35 every month"), point("The fee is in the Total"), point("No fee, no change"), point("A login is needed")] },
     {
+      matches: [
+        // Only the new text checks P1; the old one checked its part of P2 already.
+        { point: "P1", tcId: "TC-1", covers: "FULL", missing: "", already: false },
+        { point: "P2", tcId: "TC-1", covers: "PART", missing: "the fee's amount", already: true },
+        { point: "P2", tcId: "TC-2", covers: "FULL", missing: "", already: true },
+        { point: "P4", tcId: "TC-3", covers: "FULL", missing: "" },
+      ],
       affected: [
         {
           tcId: "TC-1",
@@ -71,6 +81,11 @@ const suggest = () => {
       newCases: [
         {
           reason: "Completion condition 7.",
+          points: [
+            { point: "P2", covers: "PART", missing: "the Total" },
+            { point: "P3", covers: "FULL", missing: "" },
+            { point: "P4", covers: "FULL", missing: "" },
+          ],
           requirementCodes: ["FR-02"],
           module: "Login",
           title: "Schedule is unchanged without the fee",
@@ -80,6 +95,7 @@ const suggest = () => {
         },
       ],
     },
+    { points: [{ point: "P2", full: true, missing: "" }] },
   );
 };
 
@@ -108,8 +124,8 @@ describe("checking a document's impact on the test cases", () => {
   it("suggests updates, removals and new cases, and changes nothing by itself", async () => {
     const { project, docId, review, total, old } = await checked();
 
-    expect(prompts[0]).toContain("Total falls from 933.47 to 918.31.");
-    expect(prompts[0]).toContain("FR-02: Level payment includes the fee");
+    expect(prompts[1]).toContain("Total falls from 933.47 to 918.31.");
+    expect(prompts[1]).toContain("FR-02: Level payment includes the fee");
     expect(review.checked.map((row) => row.tcId)).toEqual(["TC-1", "TC-2", "TC-3"]);
     expect(review.items.map((item) => [item.action, item.tcId, item.stale])).toEqual([
       ["UPDATE", "TC-1", null],
@@ -202,7 +218,7 @@ describe("checking a document's impact on the test cases", () => {
     const { docId, user } = await setup();
     // Asked three times in all before giving up.
     const unreadable = { affected: [{ tcId: "TC-1", action: "CHANGE IT", reason: "?" }] };
-    replies.push(unreadable, unreadable, unreadable);
+    replies.push({ points: [] }, unreadable, unreadable, unreadable);
     const job = await finished((await startImpactCheck(docId, user, {})).id);
     expect(job).toMatchObject({ status: "FAILED", error: expect.stringContaining("could not be read") });
     expect((await getDocImpact(docId)).review).toBeNull();
@@ -212,10 +228,103 @@ describe("checking a document's impact on the test cases", () => {
     const { project, module, docId, user } = await setup();
     for (let n = 10; n < 55; n += 1) await createTestCase(project.id, module.id, `TC-${n}`);
     await finished((await startImpactCheck(docId, user, {})).id);
-    expect(prompts).toHaveLength(4); // 48 cases in threes of 20, then the new scenarios.
+    expect(prompts).toHaveLength(4); // The points, then 48 cases in twenties; no point, so no new scenarios.
     const { review } = await getDocImpact(docId);
     expect(review!.checked).toHaveLength(48);
     expect(review!.items).toHaveLength(0);
+  });
+});
+
+describe("the coverage an impact check works out", () => {
+  const coverage = async (docId: string) =>
+    (await getDocCoverage(docId)).report!.points.map((row) => [
+      row.status,
+      row.testCases.map((testCase) => testCase.title),
+      row.suggested,
+      row.drafted,
+    ]);
+
+  it("asks for new cases only where the cases leave a gap", async () => {
+    await checked();
+    // Points, cases, new cases, and whether P2's parts add up: each case is read once.
+    expect(prompts).toHaveLength(4);
+    const gaps = /<points>[^]*<\/points>/.exec(prompts[2]!)![0];
+    expect(gaps).toContain("P2: The fee is in the Total");
+    expect(gaps).toContain("Not checked: the fee's amount");
+    expect(gaps).toContain("P3: No fee, no change");
+    expect(gaps).not.toContain("P1:");
+    expect(gaps).not.toContain("P4:");
+  });
+
+  it("follows each decision without another check", async () => {
+    const { project, docId, jobId, user, idOf } = await checked();
+    const job = await prisma.aiJob.findUniqueOrThrow({ where: { id: jobId } });
+    expect(job.summary).toContain("1 of 4 points covered, 4 once the suggestions are accepted");
+    // The case to be removed counts for nothing, and a rewrite only for what the old text checked.
+    expect(await coverage(docId)).toEqual([
+      ["MISSING", [], 1, 0],
+      ["PARTLY", ["Total each month"], 1, 0],
+      ["MISSING", [], 1, 0],
+      ["COVERED", ["Login"], 0, 0],
+    ]);
+    expect((await listRequirementDocs(project.id))[0]!.coverage).toEqual({ covered: 1, total: 4 });
+
+    await decideImpact(docId, user, { jobId, itemIds: [idOf("UPDATE"), idOf("ADD")], action: "accept" });
+    expect(await coverage(docId)).toEqual([
+      ["COVERED", ["Total each month"], 0, 0],
+      ["PARTLY", ["Total each month"], 0, 1],
+      ["MISSING", [], 0, 1],
+      ["COVERED", ["Login"], 0, 0],
+    ]);
+
+    await prisma.requirement.updateMany({ data: { verifiedAt: new Date() } });
+    const draft = await prisma.testCaseDraft.findFirstOrThrow();
+    await reviewDrafts(project.id, user.id, { ids: [draft.id], action: "accept" });
+    const { report } = await getDocCoverage(docId);
+    expect(report!.points.map((row) => row.status)).toEqual(["COVERED", "COVERED", "COVERED", "COVERED"]);
+    expect(report!.points.flatMap((row) => row.testCases).some((testCase) => testCase.edited)).toBe(false);
+    expect(report!.added).toBe(0);
+    expect((await listRequirementDocs(project.id))[0]!.coverage).toEqual({ covered: 4, total: 4 });
+  });
+
+  it("counts nothing for a skipped suggestion or a rejected draft, and says when QA's wording differs", async () => {
+    const { project, docId, jobId, user, idOf } = await checked();
+    await decideImpact(docId, user, {
+      jobId,
+      itemIds: [idOf("UPDATE")],
+      action: "accept",
+      text: { title: "Total each month", preconditions: "", steps: "1. Look.", expectedResult: "Level." },
+    });
+    await decideImpact(docId, user, { jobId, itemIds: [idOf("ADD")], action: "accept" });
+    const draft = await prisma.testCaseDraft.findFirstOrThrow();
+    await reviewDrafts(project.id, user.id, { ids: [draft.id], action: "reject" });
+    const { report } = await getDocCoverage(docId);
+    expect(report!.points[0]!.testCases).toMatchObject([{ tcId: "TC-1", edited: true }]);
+    expect(report!.points[2]).toMatchObject({ status: "MISSING", suggested: 0, drafted: 0 });
+  });
+
+  it("gives way to a later check of the coverage alone, which keeps the suggestions", async () => {
+    const { project, docId, user } = await checked();
+    replies.push({ points: [point("One thing")] }, { matches: [{ point: "P1", tcId: "TC-3", covers: "FULL", missing: "" }] });
+    await finished((await startCoverageCheck(docId, user, {})).id);
+    const [doc] = await listRequirementDocs(project.id);
+    expect(doc).toMatchObject({ coverage: { covered: 1, total: 1 }, impactOpen: 3 });
+  });
+
+  it("leaves alone an impact check from before it covered this", async () => {
+    const { project, docId, user } = await setup();
+    await prisma.aiJob.create({
+      data: {
+        projectId: project.id,
+        docId,
+        kind: "CHECK_IMPACT",
+        status: "SUCCEEDED",
+        createdById: user.id,
+        result: { docVersion: 1, checked: [], items: [] },
+      },
+    });
+    expect((await getDocCoverage(docId)).report).toBeNull();
+    expect((await listRequirementDocs(project.id))[0]).toMatchObject({ coverage: null, impactOpen: 0 });
   });
 });
 
@@ -271,6 +380,7 @@ describe("development requests that all have an FR-01", () => {
     // The same file again is still the same text.
     await expect(addRequirementDocVersion(docId, user.id, { fileName: null, content: korean })).rejects.toThrow(/same as the current/);
 
+    replies.push({ points: [point("The Total is level")] });
     await finished((await startImpactCheck(docId, user, {})).id);
     expect(prompts.at(-1)).toContain("- Write in English.");
   });

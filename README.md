@@ -276,7 +276,9 @@ The page has three steps.
    - **Development request** (`DR-….md` or `dev-request.md` from WE-ADP
      Builder) — an FRD for one change. Without an IA it is read directly into
      requirements; with one it updates the IA like any FRD. Either way its
-     [impact on the test cases](#impact-of-a-change) is checked straight away.
+     [impact on the test cases](#impact-of-a-change) and its
+     [test coverage](#test-coverage-of-a-document) are checked straight away, in
+     one go.
      The same DR number twice is refused: a corrected one goes up as a new
      version, which must carry the same DR number. The Builder's own Korean labels are saved in English (a fixed word
      list, `utils/dev-request.ts`), and what Claude writes from it is in English.
@@ -338,8 +340,8 @@ document against every test case in the project and suggest, for review:
   requirements.
 - **No longer needed** — cases whose behaviour is gone. Accepting moves them to
   the Trash.
-- **New** — scenarios nothing covers. Accepting adds them to Test case drafts,
-  accepted there like any other draft.
+- **New** — a case for each point of the document that no case covers.
+  Accepting adds them to Test case drafts, accepted there like any other draft.
 
 Nothing changes until a suggestion is accepted, and each records who decided it.
 What the document leaves open for a case is added to the open questions the PO
@@ -357,9 +359,16 @@ test case in the project against them, whatever each is linked to. Each point is
 its test cases; clicking one opens its Quick view, and ← → steps through the
 point's cases. The button then reads *Coverage 8/10*.
 
-It is a report: it changes no case, link or requirement. Drafts count once they
-are accepted, and a case added or edited since is said so: *Check again*. To fill
-the gaps, **Check impact** suggests the missing cases.
+**Check impact** works this out while it reads the same cases, so a development
+request has its coverage right after the upload. It then follows the review
+without another check: a rewritten case counts once its update is accepted, a new
+one once its draft is accepted too, and one moved to the Trash stops counting. A
+point says how many suggestions and drafts still wait for review.
+
+It is a report: it changes no case, link or requirement. Other drafts, and cases
+added or edited by hand since, count after *Check again*, which checks only the
+coverage and leaves the suggestions alone. A document checked before impact and
+coverage were one needs *Check coverage* once.
 
 ### Key cases
 

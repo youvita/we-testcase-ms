@@ -17,10 +17,11 @@ import type {
   RequirementSnapshot,
 } from "@wetestcase/dto";
 import { DEV_REQUEST_HEAD_CHARS, englishDevRequest, readDevRequest } from "@/utils/dev-request";
-import { pointCoverage, type StoredCoverage } from "@/utils/doc-coverage";
+import { pointCoverage } from "@/utils/doc-coverage";
 import { API_SPEC_MARKER } from "@/utils/openapi-markdown";
 import { findMatch, sameRequirementText } from "@/utils/requirement-match";
 
+import { latestCoverage } from "./doc-coverage.service";
 import { assertProjectExists } from "./project.service";
 
 // ---------------------------------------------------------------------------
@@ -191,27 +192,12 @@ async function openImpactByDoc(projectId: string): Promise<Map<string, number>> 
   );
 }
 
-/** How much of each document its latest finished coverage check found covered (ai-coverage.service.ts). */
+/** How much of each document its latest finished check found covered, as its cases stand now. */
 async function coverageByDoc(projectId: string): Promise<Map<string, { covered: number; total: number }>> {
-  const jobs = await prisma.aiJob.findMany({
-    where: { projectId, kind: "CHECK_COVERAGE", status: "SUCCEEDED", docId: { not: null } },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    distinct: ["docId"],
-    select: { docId: true, result: true },
-  });
-  const results = jobs.flatMap((job) =>
-    job.result ? [{ docId: job.docId!, points: (job.result as unknown as StoredCoverage).points }] : [],
-  );
-  const ids = new Set(results.flatMap(({ points }) => points.flatMap((p) => p.matches.map((m) => m.testCaseId))));
-  const alive = new Set(
-    ids.size
-      ? (await prisma.testCase.findMany({ where: { projectId, id: { in: [...ids] } }, select: { id: true } })).map((row) => row.id)
-      : [],
-  );
   return new Map(
-    results.map(({ docId, points }) => [
+    [...(await latestCoverage({ projectId }))].map(([docId, { points }]) => [
       docId,
-      { covered: points.filter((point) => pointCoverage(point, alive).status === "COVERED").length, total: points.length },
+      { covered: points.filter((point) => pointCoverage(point).status === "COVERED").length, total: points.length },
     ]),
   );
 }

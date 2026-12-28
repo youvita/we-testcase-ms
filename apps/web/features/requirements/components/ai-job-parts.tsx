@@ -18,7 +18,7 @@ export const KIND_LABELS: Record<AiJobDto["kind"], string> = {
   SUGGEST_CASE_UPDATE: "Updating a case from a PO answer",
   DRAFT_IA: "Drafting the IA",
   LINK_CASES_TO_IA: "Matching test cases to the IA",
-  CHECK_IMPACT: "Checking which test cases a document changes",
+  CHECK_IMPACT: "Checking which test cases a document changes, and what they cover",
   SUGGEST_KEY_CASES: "Suggesting key test cases",
   CHECK_COVERAGE: "Checking a document's test coverage",
 };

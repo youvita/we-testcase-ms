@@ -126,6 +126,7 @@ function CoverageReport({
   const countOf = (status: CoverageStatus) => points.filter((point) => point.status === status).length;
   const shown = filter === "ALL" ? points : points.filter((point) => point.status === filter);
   const gaps = points.length - countOf("COVERED");
+  const suggested = points.some((point) => point.status !== "COVERED" && point.suggested > 0);
   const quickPoint = points.find((point) => point.id === quick?.pointId);
   const quickItems = useMemo(() => quickPoint?.testCases ?? [], [quickPoint]);
 
@@ -164,6 +165,17 @@ function CoverageReport({
               {COVERAGE_STATUS_LABELS[point.status]}
             </span>
             {point.missing && <p className="mt-1 text-xs text-muted-foreground">Not checked: {point.missing}</p>}
+            {point.status !== "COVERED" && point.suggested + point.drafted > 0 && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                Waiting for review:{" "}
+                {[
+                  point.suggested > 0 && plural(point.suggested, "suggestion"),
+                  point.drafted > 0 && plural(point.drafted, "draft"),
+                ]
+                  .filter(Boolean)
+                  .join(", ")}
+              </p>
+            )}
           </>
         );
       }
@@ -264,7 +276,7 @@ function CoverageReport({
         {state && state.pendingDrafts > 0 && (
           <p className="text-muted-foreground">
             {plural(state.pendingDrafts, "draft")} in this project {state.pendingDrafts === 1 ? "waits" : "wait"} for
-            review. Drafts count here only once accepted and checked again.
+            review. One suggested by this check counts here once accepted; any other, once you check again.
           </p>
         )}
 
@@ -329,11 +341,15 @@ function CoverageReport({
         {gaps > 0 && !running && (
           <Button
             variant="outline"
-            title="Check impact suggests new test cases and updates for this document"
+            title={
+              suggested
+                ? "Accepting them raises the coverage; no new check is needed"
+                : "Check impact suggests new test cases and updates for this document"
+            }
             onClick={onOpenImpact}
           >
             <GitCompare className="mr-2 size-4" />
-            Fill the gaps with Check impact
+            {suggested ? "Review the suggestions" : "Fill the gaps with Check impact"}
           </Button>
         )}
         <Button variant="outline" onClick={onClose}>
