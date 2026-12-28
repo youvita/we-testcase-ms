@@ -4,9 +4,11 @@ import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 
 import { AiError, parseJsonReply } from "@/lib/claude";
-import type { StoredPoint } from "@/utils/doc-coverage";
+import type { StoredMatch, StoredPoint } from "@/utils/doc-coverage";
 import { splitDocument } from "@/utils/document-text";
 import type { ImpactText } from "@wetestcase/dto";
+
+import type { LatestCoverage } from "./doc-coverage.service";
 
 /**
  * What the two checks of a document against the project's test cases share:
@@ -299,4 +301,108 @@ export async function judgeTogether(
     for (const found of list) verdicts.set(found.point, { full: found.full, missing: found.full ? "" : found.missing });
   }
   return verdicts;
+}
+
+/** What a new check keeps of the last one. */
+export type Kept = {
+  /** The same points in the same words, with the matches that still hold. */
+  points: StoredPoint[];
+  /** Cases whose text was judged against these points already. */
+  judged: Set<string>;
+  /** As StoredCoverage.read, of those cases. */
+  read: Record<string, string[]>;
+  /** Points whose existing cases are no longer those `together` was judged on. */
+  regrouped: Set<string>;
+};
+
+/**
+ * The answers of the last check that still hold. The AI words the points
+ * differently each time and wavers between "part of it" and "not at all", so
+ * a check started over would move the result about with nothing changed. Same
+ * document and same case text: same answer. Null when the document changed.
+ *
+ * With `waiting`, matches that wait for a suggestion or draft stay, tied to it.
+ */
+export function keepAnswers(
+  last: LatestCoverage | undefined,
+  docVersion: number,
+  cases: (CaseRow & { updatedAt: Date })[],
+  options: { waiting: boolean },
+): Kept | null {
+  if (!last || last.docVersion !== docVersion || last.points.length === 0) return null;
+  const hashes = new Map(cases.map((row) => [row.id, hashOf(row)]));
+
+  const kept: Kept = { points: [], judged: new Set(), read: {}, regrouped: new Set() };
+  for (const row of cases) {
+    const before = last.read?.[row.id];
+    // Older checks did not say what they read; a case untouched since was in it.
+    if (before ? before.includes(hashes.get(row.id)!) : !last.read && row.updatedAt < new Date(last.readAt)) {
+      kept.judged.add(row.id);
+      kept.read[row.id] = [...new Set([...(before ?? []), hashes.get(row.id)!])];
+    }
+  }
+
+  for (const { matches, ...point } of last.points) {
+    let allNewMade = true;
+    let dropped = false;
+    const next = matches.flatMap(({ counts, waiting, ...match }): StoredMatch[] => {
+      const { suggestion, ...plainMatch } = match;
+      const item = suggestion && last.items.get(suggestion.itemId);
+      if (waiting) {
+        if (suggestion!.isNew) allNewMade = false;
+        const unedited = suggestion!.isNew || (item?.before && hashes.get(match.testCaseId) === hashOf(item.before));
+        if (options.waiting && unedited) return [match];
+      } else if (counts && hashes.get(match.testCaseId) === match.textHash) {
+        // An update not decided yet still replaces this text.
+        return options.waiting && suggestion && !suggestion.isNew && item?.after && !item.decision
+          ? [{ ...match, textHash: hashOf(item.after) }]
+          : [plainMatch];
+      }
+      if (suggestion?.isNew) allNewMade = false;
+      else dropped = true;
+      return [];
+    });
+    const hadNew = matches.some((match) => match.suggestion?.isNew);
+    const newLeft = next.some((match) => match.suggestion?.isNew);
+    const joined = hadNew && allNewMade && !dropped;
+    if (dropped || (hadNew && !joined && matches.some((match) => match.suggestion?.isNew && match.counts))) {
+      kept.regrouped.add(point.id);
+    }
+    kept.points.push({
+      ...point,
+      matches: next,
+      together: joined ? (point.withNew ?? point.together) : point.together,
+      withNew: newLeft && !dropped ? point.withNew : null,
+    });
+  }
+  return kept;
+}
+
+/** Add a newly read case's match. Parts that added up already still do. */
+export function addMatch(point: StoredPoint, match: StoredMatch, regrouped: Set<string>) {
+  point.matches.push(match);
+  if (!match.suggestion?.isNew && !point.together?.full) regrouped.add(point.id);
+}
+
+/** Judge whether partial cases add up, for the points where that is not known yet. */
+export async function judgeParts(
+  ask: Ask,
+  title: string,
+  points: StoredPoint[],
+  regrouped: Set<string>,
+  rowOf: (testCaseId: string) => CaseRow,
+) {
+  const existing = (point: StoredPoint) => point.matches.filter((match) => !match.suggestion?.isNew);
+  const open: StoredPoint[] = [];
+  for (const point of points) {
+    const matches = existing(point);
+    if (matches.length < 2 || matches.some((match) => match.full)) {
+      if (regrouped.has(point.id)) point.together = point.withNew = null;
+    } else if (!point.together || regrouped.has(point.id)) open.push(point);
+  }
+  const verdicts = await judgeTogether(ask, title, open, (point) => existing(point).map((match) => rowOf(match.testCaseId)));
+  for (const point of open) {
+    point.together = verdicts.get(point.id)!;
+    point.withNew = null;
+  }
 }
