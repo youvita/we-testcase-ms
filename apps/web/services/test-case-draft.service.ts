@@ -90,6 +90,7 @@ export async function listPendingDrafts(
     expectedResult: draft.expectedResult,
     openQuestions: draft.openQuestions,
     testType: draft.testType,
+    polarity: draft.polarity,
     priority: draft.priority,
     platform: draft.platform,
     requirements: draft.requirementIds.flatMap((id) => {
@@ -172,6 +173,7 @@ export async function createAssistantDraft(
       expectedResult: input.expectedResult ?? null,
       openQuestions: input.openQuestions ?? null,
       testType: input.testType ?? "FUNCTIONAL",
+      polarity: input.polarity ?? null,
       priority: input.priority ?? "MEDIUM",
       platform,
       requirementIds: [...new Set(requirements.map((req) => req.id))],
@@ -207,6 +209,7 @@ export async function updateDraft(draftId: string, input: TestCaseDraftInput) {
       priority: input.priority ?? "MEDIUM",
       platform,
       // Left out: kept as it is.
+      ...(input.polarity !== undefined ? { polarity: input.polarity } : {}),
       ...(input.tcIdPrefix !== undefined ? { tcIdPrefix: normalizeTcIdPrefix(input.tcIdPrefix) } : {}),
     },
   });
@@ -403,6 +406,7 @@ export async function reviewDrafts(
             // A case verifying requirements keeps its questions on them.
             openQuestions: linkedIds.length ? null : text.openQuestions,
             testType: draft.testType,
+            polarity: draft.polarity,
             priority: draft.priority,
             platform: draft.platform,
             site: draft.site,

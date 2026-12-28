@@ -740,6 +740,8 @@ export const testCaseDraftSchema = z.object({
   /** What the PO still has to confirm, kept out of the expected result. */
   openQuestions: optionalText(4000),
   testType: testTypeSchema.default("FUNCTIONAL"),
+  /** Left out: a new draft has no label, and an edited one keeps its own. */
+  polarity: z.enum(CASE_POLARITIES).nullable().optional(),
   priority: prioritySchema.default("MEDIUM"),
   // Omitted means the project's first platform — not Web, which the
   // project may not have.
@@ -1116,7 +1118,8 @@ export const testCaseQuerySchema = z.object({
   moduleId: z.string().optional(),
   /** Within the module filter; "-" means cases with no sub-module. */
   subModule: z.string().trim().optional(),
-  testType: testTypeSchema.optional(),
+  // An old link may name a type that is gone; it then filters nothing.
+  testType: testTypeSchema.optional().catch(undefined),
   priority: prioritySchema.optional(),
   /** "NONE": not labelled yet. */
   polarity: z.enum([...CASE_POLARITIES, "NONE"]).optional(),
@@ -1291,6 +1294,7 @@ export const assistantActionSchema = z
     openQuestions: actionText(4000),
     priority: prioritySchema.optional(),
     testType: testTypeSchema.optional(),
+    polarity: z.enum(CASE_POLARITIES).optional(),
     requirementIds: z.array(z.string().min(1)).max(20).optional(),
     tcIdPrefix: z.string().trim().max(60).optional(),
   }),

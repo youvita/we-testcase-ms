@@ -83,6 +83,7 @@ async function loadSnapshot(projectId: string) {
         expectedResult: true,
         openQuestions: true,
         testType: true,
+        polarity: true,
         priority: true,
         requirementIds: true,
         poQuestions: {
@@ -180,7 +181,7 @@ function render(snapshot: Snapshot, full: boolean): string {
     const codes = draft.requirementIds.map((id) => codeById.get(id)).filter(Boolean);
     out.push(
       `Draft #${index + 1}: ${draft.title} — module ${draft.moduleName}${draft.subModule ? ` / ${draft.subModule}` : ""}; ` +
-        `${draft.testType}, ${draft.priority}; for ${codes.length ? codes.join(", ") : "no requirement"}`,
+        `${draft.testType}${draft.polarity ? `, ${draft.polarity}` : ""}, ${draft.priority}; for ${codes.length ? codes.join(", ") : "no requirement"}`,
     );
     if (full && draft.preconditions) out.push(`    Preconditions: ${indent(clip(draft.preconditions, 800))}`);
     if (full && draft.steps) out.push(`    Steps: ${indent(clip(draft.steps, 1500))}`);

@@ -216,10 +216,16 @@ all resolve to the same field.
 | `preconditions`  | Preconditions, Prerequisite, Setup, Given              |
 | `steps`          | Steps, Test Steps, Procedure, Action, When             |
 | `expectedResult` | Expected Result, Expected Output, Then                 |
+| `testType`       | Test Type, Type, Category                              |
+| `polarity`       | Pos / Neg, Polarity                                    |
 | `priority`       | Priority, Severity, Importance, Risk                   |
 
 Priority values are normalised generously: `P0`/`Blocker`/`Critical` → `CRITICAL`,
 `Major` → `HIGH`, `Normal` → `MEDIUM`, `Minor`/`Trivial` → `LOW`.
+
+*Pos / Neg* is Positive or Negative. A sheet that says *Negative* under Test Type
+instead is read as a negative Functional case. Left blank, a case already in the
+project keeps its label.
 
 Import behaviour:
 
@@ -409,7 +415,9 @@ in the case's form. The **Key cases** switch shows only the starred ones,
 most important in each folder: the main positive path and the costliest negative
 one of its important features, at most about one case in eight. QA unticks or
 switches any of them, and only then are they saved. It never changes a star or
-label a person gave. Cases added later have no label until it is run again.
+label a person gave. Test cases Claude drafts are labelled as it writes them, and
+QA can change that in the draft; imported or hand-written ones may have no label
+until it is run again.
 
 ### The IA
 

@@ -18,7 +18,7 @@ import {
 } from "@wetestcase/dto";
 
 import { defineJob, enqueueJob, listJobs } from "./ai-job.service";
-import { parseItems } from "./ai-requirements.service";
+import { POLARITY_MEANING, parseItems } from "./ai-requirements.service";
 import { setCaseLabels } from "./test-case.service";
 
 /**
@@ -129,8 +129,7 @@ ${listing}
 </cases>
 
 1. labels: for every test case, its polarity.
-- POSITIVE: the user or system does something allowed, and it works. "Sign in with a valid password succeeds", "Create a customer".
-- NEGATIVE: something wrong, missing or not allowed is tried, and it is refused or handled. "Sign in with a wrong password shows an error", "A user without the permission cannot approve".
+${POLARITY_MEANING}
 Judge by what the case checks, not by its words or priority.
 
 2. keyCases: ${

@@ -107,7 +107,6 @@ export const FIX_STATUS_HINTS: Record<FixStatus, string> = {
 export const TEST_TYPE_LABELS: Record<TestType, string> = {
   FUNCTIONAL: "Functional",
   UI: "UI",
-  NEGATIVE: "Negative",
   INTEGRATION: "Integration",
   REGRESSION: "Regression",
   PERFORMANCE: "Performance",

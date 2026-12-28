@@ -43,6 +43,7 @@ const CASE_SHEET_HEADER = [
   "Steps",
   "Expected Result",
   "Test Type",
+  "Pos / Neg",
   "Priority",
   "Status",
   // The latest result's actual result: what a tester saw, or for an
@@ -52,7 +53,7 @@ const CASE_SHEET_HEADER = [
 import { clientTestedOn } from "@/utils/client-results";
 import { formatDate, formatDateTime } from "@/utils/format";
 
-import { CASE_POLARITY_LABELS, TEST_CASE_SOURCE_LABELS, testCaseQuerySchema, type ModuleProgress } from "@wetestcase/dto";
+import { CASE_POLARITIES, CASE_POLARITY_LABELS, TEST_CASE_SOURCE_LABELS, testCaseQuerySchema, type ModuleProgress } from "@wetestcase/dto";
 
 import { getProject } from "./project.service";
 import { listRunEnvironments } from "./run-environment.service";
@@ -520,6 +521,7 @@ export async function buildExcelReport(
       tc.steps ?? "",
       tc.expectedResult ?? "",
       TEST_TYPE_LABELS[tc.testType],
+      tc.polarity ? CASE_POLARITY_LABELS[tc.polarity] : "",
       PRIORITY_LABELS[tc.priority],
       EXECUTION_STATUS_LABELS[tc.status],
       tc.executions[0]?.actualResult ?? "",
@@ -534,6 +536,7 @@ export async function buildExcelReport(
       { wch: 44 },
       { wch: 36 },
       { wch: 12 },
+      { wch: 10 },
       { wch: 10 },
       { wch: 10 },
       { wch: 60 },
@@ -560,6 +563,7 @@ export async function buildExcelReport(
         "Test Case",
         "Status",
         "Test Type",
+        "Pos / Neg",
         "Priority",
         "Expected Result",
         "Actual Result",
@@ -574,6 +578,7 @@ export async function buildExcelReport(
           tc.title,
           EXECUTION_STATUS_LABELS[tc.status],
           TEST_TYPE_LABELS[tc.testType],
+          tc.polarity ? CASE_POLARITY_LABELS[tc.polarity] : "",
           PRIORITY_LABELS[tc.priority],
           tc.expectedResult ?? "",
           latest?.actualResult ?? "",
@@ -588,6 +593,7 @@ export async function buildExcelReport(
       { wch: 44 },
       { wch: 10 },
       { wch: 12 },
+      { wch: 10 },
       { wch: 10 },
       { wch: 36 },
       { wch: 40 },
@@ -660,6 +666,12 @@ export async function buildExcelReport(
         errorTitle: "Unknown test type",
         error:
           "Pick a value from the list, or keep yours — the import maps common spellings and falls back to Functional.",
+      },
+      {
+        column: XLSX.utils.encode_col(header.indexOf("Pos / Neg")),
+        values: CASE_POLARITIES.map((polarity) => CASE_POLARITY_LABELS[polarity]),
+        errorTitle: "Positive or negative",
+        error: "Pick Positive or Negative, or leave it blank.",
       },
       {
         column: XLSX.utils.encode_col(header.indexOf("Priority")),
@@ -1508,7 +1520,7 @@ export async function buildPdfReport(projectId: string, environment?: string): P
         color: accent,
       });
       w.text(
-        `Module: ${tc.module.name}${tc.subModule ? ` › ${tc.subModule}` : ""}    Platform: ${PLATFORM_LABELS[tc.platform]}    Type: ${TEST_TYPE_LABELS[tc.testType]}    Priority: ${PRIORITY_LABELS[tc.priority]}    Tester: ${latest?.tester.name ?? "—"}    Executed: ${latest ? formatDateTime(latest.executedAt) : "—"}`,
+        `Module: ${tc.module.name}${tc.subModule ? ` › ${tc.subModule}` : ""}    Platform: ${PLATFORM_LABELS[tc.platform]}    Type: ${TEST_TYPE_LABELS[tc.testType]}${tc.polarity ? ` (${CASE_POLARITY_LABELS[tc.polarity]})` : ""}    Priority: ${PRIORITY_LABELS[tc.priority]}    Tester: ${latest?.tester.name ?? "—"}    Executed: ${latest ? formatDateTime(latest.executedAt) : "—"}`,
         { size: 8, color: COLORS.muted },
       );
 
@@ -1796,7 +1808,7 @@ export async function buildUatChecklist(
         description: readableVars(tc.preconditions) ?? "",
         steps: readableVars(tc.steps) ?? "",
         expected: readableVars(tc.expectedResult) ?? "",
-        abnormal: tc.testType === "NEGATIVE",
+        abnormal: tc.polarity === "NEGATIVE",
         api,
         ours: ours && {
           status: ours.status,

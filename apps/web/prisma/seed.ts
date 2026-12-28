@@ -46,6 +46,7 @@ type SeedCase = {
   steps: string;
   expectedResult: string;
   testType: TestType;
+  polarity?: "NEGATIVE";
   priority?: Priority;
   status: ExecutionStatus;
 };
@@ -80,7 +81,8 @@ const TEST_CASES: SeedCase[] = [
     preconditions: "An active user account exists.",
     steps: "1. Open the login page\n2. Enter a valid email with a wrong password\n3. Submit",
     expectedResult: "An 'invalid email or password' message appears and no session is created.",
-    testType: "NEGATIVE",
+    testType: "FUNCTIONAL",
+    polarity: "NEGATIVE",
     status: "PASSED",
   },
   {
@@ -91,6 +93,7 @@ const TEST_CASES: SeedCase[] = [
     steps: "1. Attempt to sign in with the disabled account",
     expectedResult: "Sign-in is refused and the account-disabled notice is shown.",
     testType: "SECURITY",
+    polarity: "NEGATIVE",
     status: "FAILED",
   },
   {
@@ -100,7 +103,8 @@ const TEST_CASES: SeedCase[] = [
     preconditions: "None.",
     steps: "1. Enter 'not-an-email'\n2. Submit the form",
     expectedResult: "Inline validation reports an invalid email address.",
-    testType: "NEGATIVE",
+    testType: "FUNCTIONAL",
+    polarity: "NEGATIVE",
     status: "PASSED",
   },
   {
@@ -120,7 +124,8 @@ const TEST_CASES: SeedCase[] = [
     preconditions: "An account already uses the email.",
     steps: "1. Register using an email that already exists",
     expectedResult: "A duplicate-email error is shown and no second account is created.",
-    testType: "NEGATIVE",
+    testType: "FUNCTIONAL",
+    polarity: "NEGATIVE",
     status: "PASSED",
   },
   {
@@ -131,6 +136,7 @@ const TEST_CASES: SeedCase[] = [
     steps: "1. Enter a 5-character password\n2. Submit",
     expectedResult: "Validation requires at least 8 characters.",
     testType: "SECURITY",
+    polarity: "NEGATIVE",
     status: "NOT_RUN",
   },
   {
@@ -180,7 +186,8 @@ const TEST_CASES: SeedCase[] = [
     preconditions: "The source account holds 5.00.",
     steps: "1. Attempt to transfer 50.00",
     expectedResult: "An insufficient-funds error appears and no balance changes.",
-    testType: "NEGATIVE",
+    testType: "FUNCTIONAL",
+    polarity: "NEGATIVE",
     status: "FAILED",
   },
   {
@@ -190,7 +197,8 @@ const TEST_CASES: SeedCase[] = [
     preconditions: "None.",
     steps: "1. Enter 0 as the amount\n2. Confirm",
     expectedResult: "Validation requires an amount greater than zero.",
-    testType: "NEGATIVE",
+    testType: "FUNCTIONAL",
+    polarity: "NEGATIVE",
     status: "PASSED",
   },
   {
@@ -260,7 +268,8 @@ const TEST_CASES: SeedCase[] = [
     preconditions: "An image larger than the configured limit is available.",
     steps: "1. Upload the oversized image",
     expectedResult: "The upload is refused with a size-limit message.",
-    testType: "NEGATIVE",
+    testType: "FUNCTIONAL",
+    polarity: "NEGATIVE",
     status: "NOT_RUN",
   },
 ];
@@ -380,6 +389,7 @@ async function main() {
         steps: seedCase.steps,
         expectedResult: seedCase.expectedResult,
         testType: seedCase.testType,
+        polarity: seedCase.polarity ?? "POSITIVE",
         priority: seedPriority(seedCase),
         status: seedCase.status,
         lastExecutedAt: executedAt,

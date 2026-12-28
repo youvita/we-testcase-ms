@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { assistantActionSchema, PLATFORMS, PRIORITIES, TEST_TYPES, type AssistantAction } from "@wetestcase/dto";
+import { assistantActionSchema, CASE_POLARITIES, PLATFORMS, PRIORITIES, splitNegativeType, TEST_TYPES, type AssistantAction } from "@wetestcase/dto";
 
 import { PLATFORM_LABELS, ROLE_LABELS, ROLE_VALUES, type Role } from "@/lib/constants";
 import { canAnswerPo } from "@/lib/permissions";
@@ -83,7 +83,7 @@ export function splitReply(text: string, streaming = false): ReplyPart[] {
       parts.push(block);
       return;
     }
-    const parsed = assistantActionSchema.safeParse(block.value);
+    const parsed = assistantActionSchema.safeParse(splitNegativeType(block.value));
     parts.push(
       block.value === undefined
         ? { kind: "invalid", index, reason: "The proposed action could not be read" }
@@ -187,6 +187,7 @@ export function describe(action: AssistantAction, links: Record<string, string>,
           { key: "openQuestions", label: "Open questions", kind: "textarea" },
           { key: "priority", label: "Priority", kind: "select", options: options(PRIORITIES) },
           { key: "testType", label: "Type", kind: "select", options: options(TEST_TYPES) },
+          { key: "polarity", label: "Positive or negative", kind: "select", options: options(CASE_POLARITIES) },
         ] as Field[],
       };
     case "update_test_case": {

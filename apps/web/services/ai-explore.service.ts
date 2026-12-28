@@ -23,6 +23,7 @@ import {
   draftReplySchema,
   moduleOutline,
   parseItems,
+  POLARITY_RULE,
   SUB_MODULE_RULE,
 } from "./ai-requirements.service";
 import { cleanGenerated } from "./clean-case-text.service";
@@ -102,9 +103,10 @@ Rules:
 - ${SUB_MODULE_RULE}
 
 testType is one of ${TEST_TYPES.join(", ")}; priority is one of ${PRIORITIES.join(", ")}.
+${POLARITY_RULE}
 
 Answer with JSON only, in exactly this shape:
-{"testCases":[{"module":"","subModule":"","title":"","preconditions":"","steps":[""],"expectedResult":"","openQuestions":"","testType":"FUNCTIONAL","priority":"MEDIUM"}],"observations":[""]}
+{"testCases":[{"module":"","subModule":"","title":"","preconditions":"","steps":[""],"expectedResult":"","openQuestions":"","testType":"FUNCTIONAL","polarity":"POSITIVE","priority":"MEDIUM"}],"observations":[""]}
 "observations" are short notes on things a tester should know that are not test cases — e.g. a field without a label, a broken-looking element, text that seems wrong. Leave it empty if there is nothing.`;
 
 /** "Customers › Create", or the module alone. */
@@ -297,6 +299,7 @@ ${p.outline.replace(/^URL: .*\nTitle: .*\n\n/, "").slice(0, OUTLINE_CHARS)}
         expectedResult: c.expectedResult ?? null,
         openQuestions: c.openQuestions ?? null,
         testType: c.testType,
+        polarity: c.polarity,
         priority: c.priority,
         platform: "WEB" as const,
         site,

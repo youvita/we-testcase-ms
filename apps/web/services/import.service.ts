@@ -12,6 +12,7 @@ import {
   TEST_TYPES,
   TEST_TYPE_LABELS,
 } from "@/lib/constants";
+import { CASE_POLARITIES, CASE_POLARITY_LABELS } from "@wetestcase/dto";
 import type { ImportPreview, ImportRowError, ImportSummary } from "@/types";
 import {
   cellToString,
@@ -20,6 +21,7 @@ import {
   isApiTestTypeLabel,
   parsePlatform,
   parsePriority,
+  parsePolarity,
   parseTestType,
   type CanonicalField,
 } from "@/utils/excel";
@@ -113,6 +115,8 @@ type ParsedRow = {
   steps: string;
   expectedResult: string;
   testType: ReturnType<typeof parseTestType>;
+  /** Null when the sheet does not say: an update keeps the case's own. */
+  polarity: ReturnType<typeof parsePolarity>;
   priority: ReturnType<typeof parsePriority>;
   platform: ReturnType<typeof parsePlatform>;
   /**
@@ -235,8 +239,8 @@ export function parseWorkbook(buffer: Buffer): {
   const errors: ImportRowError[] = [];
   let skippedEmpty = 0;
   let autoIdCounter = 0;
-  // Under an "Abnormal Test Case" section row, cases are negative ones —
-  // unless the sheet has its own Test Type column.
+  // Under an "Abnormal Test Case" section row, cases are negative ones,
+  // unless their own row says otherwise.
   let abnormal = false;
 
   dataRows.forEach((cells, offset) => {
@@ -301,7 +305,11 @@ export function parseWorkbook(buffer: Buffer): {
       preconditions: read(row, "preconditions"),
       steps: read(row, "steps"),
       expectedResult: read(row, "expectedResult"),
-      testType: mapping.testType === undefined && abnormal ? "NEGATIVE" : parseTestType(read(row, "testType")),
+      testType: parseTestType(read(row, "testType")),
+      polarity:
+        parsePolarity(read(row, "polarity")) ??
+        parsePolarity(read(row, "testType")) ??
+        (abnormal ? "NEGATIVE" : null),
       priority: parsePriority(read(row, "priority")),
       // A sheet from before API was a platform says so in Test Type.
       platform:
@@ -444,6 +452,7 @@ export async function importTestCases(
             steps: row.steps || null,
             expectedResult: row.expectedResult || null,
             testType: row.testType,
+            ...(row.polarity ? { polarity: row.polarity } : {}),
             priority: row.priority,
             ...(row.platform === null && row.keepPlatform
               ? {}
@@ -465,6 +474,7 @@ export async function importTestCases(
           steps: row.steps || null,
           expectedResult: row.expectedResult || null,
           testType: row.testType,
+          polarity: row.polarity,
           priority: row.priority,
           platform: row.platform ?? platforms.fallback,
           origin: "IMPORT",
@@ -587,6 +597,7 @@ export function buildImportTemplate(options?: {
     "Steps",
     "Expected Result",
     "Test Type",
+    "Pos / Neg",
     "Priority",
     "Platform",
   ];
@@ -602,6 +613,7 @@ export function buildImportTemplate(options?: {
       "1. Open the login page\n2. Enter email and password\n3. Click Sign in",
       "The user reaches the dashboard.",
       "Functional",
+      "Positive",
       "High",
       "Web",
     ],
@@ -613,6 +625,7 @@ export function buildImportTemplate(options?: {
       "An active user account exists.",
       "1. Enter a wrong password\n2. Submit",
       "An invalid-credentials message is shown.",
+      "Functional",
       "Negative",
       "Medium",
       "Android",
@@ -629,6 +642,7 @@ export function buildImportTemplate(options?: {
     { wch: 44 },
     { wch: 36 },
     { wch: 12 },
+    { wch: 10 },
     { wch: 10 },
     { wch: 10 },
   ];
@@ -677,6 +691,12 @@ export function buildImportTemplate(options?: {
       errorTitle: "Unknown test type",
       error:
         "Pick a value from the list, or keep yours — the import maps common spellings and falls back to Functional.",
+    },
+    {
+      column: XLSX.utils.encode_col(headers.indexOf("Pos / Neg")),
+      values: CASE_POLARITIES.map((polarity) => CASE_POLARITY_LABELS[polarity]),
+      errorTitle: "Positive or negative",
+      error: "Pick Positive or Negative, or leave it blank.",
     },
     {
       column: XLSX.utils.encode_col(headers.indexOf("Priority")),

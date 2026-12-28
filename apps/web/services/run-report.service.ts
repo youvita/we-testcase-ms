@@ -85,7 +85,7 @@ export async function buildRunSignOffReport(
               preconditions: true,
               steps: true,
               expectedResult: true,
-              testType: true,
+              polarity: true,
               platform: true,
               subModule: true,
               module: { select: { name: true } },
@@ -168,7 +168,7 @@ export async function buildRunSignOffReport(
         description: readableVars(tc.preconditions) ?? "",
         steps: readableVars(tc.steps) ?? "",
         expected: readableVars(tc.expectedResult) ?? "",
-        abnormal: tc.testType === "NEGATIVE",
+        abnormal: tc.polarity === "NEGATIVE",
         api: tc.platform === "API",
         ours: ran
           ? {
