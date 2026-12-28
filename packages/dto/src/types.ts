@@ -203,7 +203,7 @@ export type RequirementDocDto = {
   devRequestId: string | null;
   /** Suggestions of its latest impact check still to review; null when never checked. */
   impactOpen: number | null;
-  /** Of the points its latest coverage check found, how many test cases fully cover; null when never checked. */
+  /** Of the points its latest coverage check found, how many test cases fully cover, without those that need none; null when never checked. */
   coverage: { covered: number; total: number } | null;
   /** The feature folder it is kept in; null for none. */
   folder: string | null;
@@ -582,6 +582,8 @@ export type ImpactItemDto = {
   tcId: string | null;
   /** Its module and sub-module, or where the new one would go. */
   place: string;
+  /** ADD: its TC ID will be this and the next free number, "TC-2.2.1-". */
+  tcIdStart: string | null;
   reason: string;
   /** The case as it was when checked; null for ADD. */
   before: ImpactText | null;
@@ -617,6 +619,8 @@ export type DocImpactDto = {
 
 export type ImpactDecisionResult = {
   accepted: number;
+  /** Of the accepted new cases, those that are test cases now; the others wait in Test case drafts. */
+  created: number;
   skipped: number;
   /** Left alone: decided already, or the case changed since the check. */
   left: number;
@@ -631,12 +635,16 @@ export type CoveragePointDto = {
   /** The document's exact words; null when the AI's quote is not in the document. */
   quote: string | null;
   status: CoverageStatus;
-  /** PARTLY: what no case checks yet. */
+  /** NEEDS_TEST: what no case checks yet, when some check a part of it. */
   missing: string;
   /** Suggestions of the same check still to decide that would check it, or more of it. */
   suggested: number;
   /** The same, accepted and now waiting in Test case drafts. */
   drafted: number;
+  /** A person's own answer, which counts over the AI's. */
+  decision: { action: "LINKED" | "NOT_NEEDED" | "NEEDS_TEST"; byName: string; at: string } | null;
+  /** NOT_NEEDED by the AI: why only a developer can check it. */
+  developerOnly: string | null;
   testCases: {
     id: string;
     tcId: string;
@@ -647,6 +655,8 @@ export type CoveragePointDto = {
     full: boolean;
     /** Its text was edited since the check, so the match may no longer hold. */
     edited: boolean;
+    /** A person linked it to this point. */
+    linked: boolean;
   }[];
 };
 
@@ -662,6 +672,8 @@ export type DocCoverageDto = {
   job: AiJobDto | null;
   /** The latest finished check. */
   report: {
+    /** The check a decision on one of its points is for. */
+    jobId: string;
     docVersion: number;
     finishedAt: string;
     /** How many cases it read. */

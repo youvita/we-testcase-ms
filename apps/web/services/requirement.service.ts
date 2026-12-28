@@ -17,7 +17,7 @@ import type {
   RequirementSnapshot,
 } from "@wetestcase/dto";
 import { DEV_REQUEST_HEAD_CHARS, englishDevRequest, readDevRequest } from "@/utils/dev-request";
-import { pointCoverage } from "@/utils/doc-coverage";
+import { countCovered, pointCoverage } from "@/utils/doc-coverage";
 import { API_SPEC_MARKER } from "@/utils/openapi-markdown";
 import { findMatch, sameRequirementText } from "@/utils/requirement-match";
 
@@ -197,7 +197,7 @@ async function coverageByDoc(projectId: string): Promise<Map<string, { covered: 
   return new Map(
     [...(await latestCoverage({ projectId }))].map(([docId, { points }]) => [
       docId,
-      { covered: points.filter((point) => pointCoverage(point).status === "COVERED").length, total: points.length },
+      countCovered(points.map((point) => pointCoverage(point).status)),
     ]),
   );
 }

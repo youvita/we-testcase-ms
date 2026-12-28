@@ -3,18 +3,31 @@ import { z } from "zod";
 
 import { badRequest, conflict, notFound } from "@/lib/api";
 import { askClaude } from "@/lib/claude";
+import { canAcceptDrafts } from "@/lib/permissions";
 import { prisma, type Tx } from "@/lib/prisma";
 import type { SessionUser } from "@/lib/session";
 import { readDevRequest } from "@/utils/dev-request";
-import { plannedCoverage, pointCoverage, settlePoints, type StoredCoverage, type StoredPoint } from "@/utils/doc-coverage";
+import {
+  carryDecisions,
+  countCovered,
+  needsTest,
+  plannedCoverage,
+  pointCoverage,
+  settlePoints,
+  type StoredCoverage,
+  type StoredPoint,
+} from "@/utils/doc-coverage";
+import { iaPlacement } from "@/utils/ia-placement";
 import { addQuestions } from "@/utils/open-questions";
 import {
   PLATFORMS,
   PRIORITIES,
+  defaultTcIdPrefix,
   impactCheckSchema,
   impactDecisionSchema,
   type AiJobDto,
   type DocImpactDto,
+  type IaItemDto,
   type ImpactCheckInput,
   type ImpactDecisionInput,
   type ImpactDecisionResult,
@@ -43,6 +56,7 @@ import {
   pointCalls,
   pointLines,
   readList,
+  secondLook,
   sameText,
   textOf,
   type Ask,
@@ -52,6 +66,8 @@ import { defineJob, enqueueJob, listJobs } from "./ai-job.service";
 import { SUB_MODULE_RULE, draftReplySchema, moduleOutline } from "./ai-requirements.service";
 import { addRequirementQuestions } from "./case-questions.service";
 import { latestCoverage } from "./doc-coverage.service";
+import { currentIaItems } from "./ia.service";
+import { reviewDrafts } from "./test-case-draft.service";
 
 /**
  * "Check impact": which test cases a document changes.
@@ -87,10 +103,18 @@ const TITLES_CHARS = 60_000;
 const EXAMPLE_TITLES = 20;
 
 /** A suggestion as stored; `stale` is worked out when it is read. */
-type StoredItem = Omit<ImpactItemDto, "stale"> & {
+type StoredItem = Omit<ImpactItemDto, "stale" | "tcIdStart"> & {
   requirementIds: string[];
   /** ADD: what its draft needs beyond the text. */
-  draft: { module: string; subModule: string | null; testType: TestType; priority: Priority; platform: Platform } | null;
+  draft: {
+    module: string;
+    subModule: string | null;
+    testType: TestType;
+    priority: Priority;
+    platform: Platform;
+    /** The IA item it tests, which numbers it. */
+    iaCode?: string | null;
+  } | null;
   /** ADD, once accepted: its draft, which the coverage follows. */
   draftId?: string;
 };
@@ -221,6 +245,21 @@ Answer with JSON only, in exactly this shape:
 {"affected":[{"tcId":"","action":"UPDATE","reason":"","title":null,"preconditions":null,"steps":null,"expectedResult":null,"questions":[],"requirementCodes":[]}]${points.length ? `,"matches":[{"point":"P1","tcId":"","covers":"FULL","missing":"","already":true}]` : ""}}`;
 }
 
+/** Each item with those above it, as "Searchable Branch filter" alone is on two screens. */
+function iaLines(items: IaItemDto[]) {
+  const byCode = new Map(items.map((item) => [item.code, item]));
+  return items
+    .filter((item) => item.level !== "MODULE")
+    .map((item) => {
+      const path: string[] = [];
+      for (let at: IaItemDto | undefined = item; at; at = at.parentCode ? byCode.get(at.parentCode) : undefined) {
+        path.unshift(at.name.trim());
+      }
+      return `${item.code}: ${path.join(" > ")}`;
+    })
+    .join("\n");
+}
+
 function newCasesPrompt(options: {
   doc: DocForPrompt;
   project: string;
@@ -229,6 +268,8 @@ function newCasesPrompt(options: {
   gaps: StoredPoint[];
   examples: string;
   drafts: string;
+  /** The project's IA, by iaLines; "" without one. */
+  ia: string;
 }) {
   const { doc, gaps } = options;
   return `Project: ${options.project}
@@ -258,7 +299,16 @@ ${options.drafts}
 `
     : ""
 }
-Write the test cases that check these points. Together they should leave none of the points unchecked, except one that a waiting draft plainly checks already. One case may check several points when one run of it naturally does; behaviours that could pass or fail apart get a case each. For a point checked in part, write only what is not checked yet. For a limit or a rule, include the negative or boundary check the document itself names. None for behaviour the document does not describe.
+${
+  options.ia
+    ? `
+The product's IA items, by code:
+<ia>
+${options.ia}
+</ia>
+`
+    : ""
+}Write the test cases that check these points. Together they should leave none of the points unchecked, except one that a waiting draft plainly checks already. One case may check several points when one run of it naturally does; behaviours that could pass or fail apart get a case each. For a point checked in part, write only what is not checked yet. For a limit or a rule, include the negative or boundary check the document itself names. None for behaviour the document does not describe.
 
 Rules:
 - Every case can be run by a tester who has only the running product. Leave out what only code or a developer could check. Never put class, token, parameter or field names from code in a case, even when the point names one: say what the tester sees.
@@ -271,11 +321,16 @@ Rules:
 - steps: an array of concrete steps with their test data. expectedResult: what the tester sees, with the document's exact values.
 - testType: FUNCTIONAL unless another type clearly fits. priority: one of ${PRIORITIES.join(", ")}, by business impact.
 - openQuestions: what the PO has to settle first, one per line starting "- "; empty when nothing is open.
-${REQUIREMENT_CODES_RULE(doc)}
+${REQUIREMENT_CODES_RULE(doc)}${
+  options.ia
+    ? `
+- iaItem: the code of the one IA item above whose behaviour the case tests, on the case's own screen: the most specific that fits, or the feature when it spans several under it; "" when none is about it.`
+    : ""
+}
 - Write in ${doc.devRequest ? "English" : "the language of the existing cases"}.
 
 Answer with JSON only, in exactly this shape:
-{"newCases":[{"reason":"","points":[{"point":"P1","covers":"FULL","missing":""}],"requirementCodes":[""],"module":"","subModule":"","platform":"","title":"","preconditions":"","steps":[""],"expectedResult":"","openQuestions":"","testType":"FUNCTIONAL","priority":"MEDIUM"}]}`;
+{"newCases":[{"reason":"","points":[{"point":"P1","covers":"FULL","missing":""}],"requirementCodes":[""],${options.ia ? '"iaItem":"",' : ""}"module":"","subModule":"","platform":"","title":"","preconditions":"","steps":[""],"expectedResult":"","openQuestions":"","testType":"FUNCTIONAL","priority":"MEDIUM"}]}`;
 }
 
 /** A field's new text; null or left out means it stays. Steps may come as a list. */
@@ -326,6 +381,7 @@ const newCaseExtras = z.object({
   points: z.array(matchSchema.omit({ tcId: true })),
   reason: z.string().trim().catch(""),
   platform: z.enum(PLATFORMS).nullish().catch(null),
+  iaItem: z.union([z.string(), z.number()]).nullish().transform((code) => String(code ?? "").trim()),
 });
 
 // Started over after a restart, from the document and cases as they are then.
@@ -362,7 +418,8 @@ defineJob(KIND, async (job) => {
       latestCoverage({ projectId, docId: job.docId! }),
     ]);
     // Its own suggestions replace the last ones, so nothing waits for those.
-    const kept = keepAnswers(latest.get(job.docId!), doc.version, cases, { waiting: false });
+    const last = latest.get(job.docId!);
+    const kept = keepAnswers(last, doc.version, cases, { waiting: false });
     const batches = batchCases(cases);
     // The last step is the new scenarios, and whether partial cases add up.
     const steps = (kept ? 0 : pointCalls(doc.content)) + batches.length + 1;
@@ -382,6 +439,7 @@ defineJob(KIND, async (job) => {
       askClaude({ token, signal, model: input.model, maxTokens: 32_000, system: SYSTEM, prompt });
 
     const points = kept?.points ?? (await listPoints(ask, doc, step));
+    if (!kept && last) carryDecisions(last.points, points);
     const regrouped = kept?.regrouped ?? new Set<string>();
     const read: Record<string, string[]> = {};
     const pointById = new Map(points.map((point) => [point.id, point]));
@@ -493,12 +551,20 @@ defineJob(KIND, async (job) => {
     const inParts = (point: StoredPoint) => point.matches.length > 1 && !point.matches.some((match) => match.full);
 
     await judgeParts(ask, doc.title, points, regrouped, (id) => rows.get(id)!);
+    const textBefore = new Map(cases.map((row) => [row.id, hashOf(row)]));
+    await secondLook(ask, doc.title, points, {
+      platforms: doc.project.platforms as Platform[],
+      rowOf: (id) => rows.get(id)!,
+      changed: (id) => !kept?.judged.has(id) || hashOf(rows.get(id)!) !== textBefore.get(id),
+      regrouped,
+    });
     throwIfCancelled();
 
-    const gaps = points.filter((point) => plannedCoverage(point).status !== "COVERED");
+    const gaps = points.filter((point) => needsTest(plannedCoverage(point).status));
     if (gaps.length > 0) {
-      const [modules, pending] = await Promise.all([
+      const [modules, iaItems, pending] = await Promise.all([
         moduleOutline(projectId),
+        currentIaItems(projectId),
         prisma.testCaseDraft.findMany({
           where: { projectId, status: "PENDING" },
           orderBy: { createdAt: "asc" },
@@ -530,9 +596,15 @@ defineJob(KIND, async (job) => {
           drafts: [...pending.map((draft) => draft.title), ...[...newRows.values()].map((row) => row.title)]
             .join("\n")
             .slice(0, TITLES_CHARS),
+          ia: iaLines(iaItems),
         });
         for (const found of await askForList(ask, prompt, "newCases", newCaseSchema)) {
           const id = `i${items.length + 1}`;
+          // Numbered and placed as a case drafted from that IA item.
+          const iaItem = iaItems.find((item) => item.code === found.iaItem && item.level !== "MODULE");
+          const placed = iaItem ? iaPlacement(iaItems, iaItem.code) : null;
+          const moduleName = placed?.module ?? found.module;
+          const subModule = placed ? placed.subModule : found.subModule;
           const after: ImpactText = {
             title: found.title,
             preconditions: found.preconditions ?? "",
@@ -544,7 +616,7 @@ defineJob(KIND, async (job) => {
             action: "ADD",
             testCaseId: null,
             tcId: null,
-            place: placeOf(found.module, found.subModule),
+            place: placeOf(moduleName, subModule),
             reason: found.reason,
             before: null,
             after,
@@ -554,8 +626,9 @@ defineJob(KIND, async (job) => {
               .filter(Boolean),
             ...linked(found.requirementCodes),
             draft: {
-              module: found.module,
-              subModule: found.subModule,
+              module: moduleName,
+              subModule,
+              iaCode: placed ? iaItem!.code : null,
               testType: found.testType,
               priority: found.priority,
               platform: found.platform && platforms.includes(found.platform) ? found.platform : (platforms[0] ?? "WEB"),
@@ -565,8 +638,8 @@ defineJob(KIND, async (job) => {
           newRows.set(id, {
             id,
             tcId: `NEW-${newRows.size + 1}`,
-            subModule: found.subModule,
-            module: { name: found.module },
+            subModule,
+            module: { name: moduleName },
             ...after,
           });
           for (const match of found.points) {
@@ -596,12 +669,11 @@ defineJob(KIND, async (job) => {
     await progress(steps, steps);
 
     const count = (action: StoredItem["action"]) => items.filter((item) => item.action === action).length;
-    const covered = (list: { status: string }[]) => list.filter((one) => one.status === "COVERED").length;
     const states = new Map(items.map((item) => [item.id, { decision: null, draft: null }]));
-    const now = covered(settlePoints(points, states, rows).map(pointCoverage));
-    const planned = covered(points.map(plannedCoverage));
+    const { covered: now, total } = countCovered(settlePoints(points, states, rows).map((point) => pointCoverage(point).status));
+    const planned = countCovered(points.map((point) => plannedCoverage(point).status)).covered;
     const tested = points.length
-      ? ` ${now} of ${points.length} points covered${planned > now ? `, ${planned} once the suggestions are accepted` : ""}.`
+      ? ` ${now} of ${total} points covered${planned > now ? `, ${planned} once the suggestions are accepted` : ""}.`
       : "";
     const lead = `Checked ${plural(cases.length, "test case")} against "${doc.title}"`;
     if (items.length === 0) return `${lead}: none is affected, and no new scenario is needed.${tested}`;
@@ -631,8 +703,11 @@ function staleness(item: StoredItem, current: Map<string, CaseRow>): ImpactItemD
 }
 
 function toItemDto(item: StoredItem, stale: ImpactItemDto["stale"]): ImpactItemDto {
-  const { id, action, testCaseId, tcId, place, reason, before, after, questions, requirementCodes, decision } = item;
-  return { id, action, testCaseId, tcId, place, reason, before, after, questions, requirementCodes, decision, stale };
+  const { id, action, testCaseId, tcId, place, reason, before, after, questions, requirementCodes, decision, draft } = item;
+  const tcIdStart = draft
+    ? `TC-${draft.iaCode ?? defaultTcIdPrefix(draft.module, requirementCodes[0])}-`
+    : null;
+  return { id, action, testCaseId, tcId, place, tcIdStart, reason, before, after, questions, requirementCodes, decision, stale };
 }
 
 async function currentCases(client: Tx | typeof prisma, projectId: string, items: StoredItem[]) {
@@ -680,7 +755,9 @@ export async function getDocImpact(docId: string): Promise<DocImpactDto> {
  * - UPDATE saves the text on the case, links it to the document's
  *   requirements it now verifies, and clears its "requirement changed" flags.
  * - REMOVE moves the case to the Trash, where it can be restored.
- * - ADD makes a draft in Review drafts, accepted there like any other.
+ * - ADD makes a draft, which becomes a test case straight away when the person
+ *   may accept drafts and the PO verified its requirements. Else it waits in
+ *   Test case drafts.
  *
  * A suggestion already decided, or whose case changed since the check, is
  * left alone and counted: accepting it would undo someone's work.
@@ -692,7 +769,8 @@ export async function decideImpact(
 ): Promise<ImpactDecisionResult> {
   const { jobId, itemIds, action, text } = impactDecisionSchema.parse(input);
 
-  return prisma.$transaction(
+  const drafted: { id: string; requirementIds: string[] }[] = [];
+  const { projectId, tally } = await prisma.$transaction(
     async (tx) => {
       // Two people deciding at once: the second waits, then sees the first's decisions.
       await tx.$queryRaw`SELECT "id" FROM "AiJob" WHERE "id" = ${jobId} FOR UPDATE`;
@@ -721,7 +799,7 @@ export async function decideImpact(
           })
         ).map((req) => req.id),
       );
-      const tally: ImpactDecisionResult = { accepted: 0, skipped: 0, left: 0 };
+      const tally: ImpactDecisionResult = { accepted: 0, created: 0, skipped: 0, left: 0 };
 
       for (const item of result.items) {
         if (!wanted.has(item.id)) continue;
@@ -752,6 +830,7 @@ export async function decideImpact(
                 origin: "REQUIREMENTS",
                 moduleName: item.draft!.module,
                 subModule: item.draft!.subModule,
+                tcIdPrefix: item.draft!.iaCode ?? null,
                 title: item.after!.title,
                 preconditions: item.after!.preconditions || null,
                 steps: item.after!.steps || null,
@@ -765,6 +844,7 @@ export async function decideImpact(
               select: { id: true },
             });
             item.draftId = id;
+            drafted.push({ id, requirementIds });
           }
           tally.accepted += 1;
         } else {
@@ -782,11 +862,32 @@ export async function decideImpact(
           data: { result: result as unknown as Prisma.InputJsonValue },
         });
       }
-      return tally;
+      return { projectId: doc.projectId, tally };
     },
     // "Accept all" on a large change is a few hundred small writes.
     { timeout: 60_000 },
   );
+
+  if (drafted.length > 0 && canAcceptDrafts(user.role)) {
+    const unverified = new Set(
+      (
+        await prisma.requirement.findMany({
+          where: { id: { in: drafted.flatMap((draft) => draft.requirementIds) }, verifiedAt: null },
+          select: { id: true },
+        })
+      ).map((req) => req.id),
+    );
+    const ids = drafted.filter((draft) => !draft.requirementIds.some((id) => unverified.has(id))).map((draft) => draft.id);
+    if (ids.length > 0) {
+      try {
+        tally.created = (await reviewDrafts(projectId, user.id, { ids, action: "accept" })).accepted.length;
+      } catch (error) {
+        // The decision is saved already: they wait in Test case drafts, which says why.
+        console.warn(`[impact] accepted drafts left to review: ${error instanceof Error ? error.message : error}`);
+      }
+    }
+  }
+  return tally;
 }
 
 async function applyUpdate(tx: Tx, item: StoredItem, after: ImpactText, requirementIds: string[]) {

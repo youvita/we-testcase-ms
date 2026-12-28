@@ -4,9 +4,9 @@ import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 
 import { AiError, parseJsonReply } from "@/lib/claude";
-import type { StoredMatch, StoredPoint } from "@/utils/doc-coverage";
+import { needsTest, plannedCoverage, type StoredMatch, type StoredPoint } from "@/utils/doc-coverage";
 import { splitDocument } from "@/utils/document-text";
-import type { ImpactText } from "@wetestcase/dto";
+import type { ImpactText, Platform } from "@wetestcase/dto";
 
 import type { LatestCoverage } from "./doc-coverage.service";
 
@@ -404,5 +404,118 @@ export async function judgeParts(
   for (const point of open) {
     point.together = verdicts.get(point.id)!;
     point.withNew = null;
+  }
+}
+
+/** Points per call of the second look, and characters of test cases to go with them. */
+const LOOK_POINTS = 30;
+const LOOK_CHARS = 60_000;
+
+function lookPrompt(title: string, points: StoredPoint[], cases: CaseRow[], platforms: Platform[]) {
+  return `Second look. A first reading of the test cases found none that fully checks these points of the document "${title}". It goes case by case and point by point, so it misses a rule that is checked by its outcome, and it cannot say that a point is nothing for a tester. Decide each point.
+
+<points>
+${pointLines(points)}
+</points>
+
+The test cases about this document:
+<cases>
+${cases.length ? casesListing(cases) : "(none)"}
+</cases>
+
+QA tests this product on: ${platforms.join(", ")}.
+
+For every point, the first verdict that is true:
+1. "COVERED": were the point wrong in the product, at least one of these cases would fail. Name the cases that would.
+   - A case counts when its expected result could not come out if the point were wrong, even when it never names the rule. An expected amount that is only right under a formula checks the formula; one that would also come out without the rule does not.
+   - Exact values in a few representative rows (first, next, last) check a rule for every row. Several cases may check it together.
+   - Being about the same screen or feature is not enough. If you cannot say which expected result would be different, it is not covered.
+2. "DEVELOPER": nothing a tester does or sees on ${platforms.join(" or ")} would show whether it is true. It says how the code is built, such as which class passes, stores or recalculates a value${platforms.includes("API") ? "" : ", or names a field of an API response, which nobody tests here"}. If any part of it can be seen in the product, this is not the verdict.
+3. "TEST": otherwise. When in doubt, this one: a test too many costs less than something nobody tested.
+
+- tcIds: for COVERED, the cases, exactly as listed; else [].
+- why: one short sentence in plain words. For COVERED, which expected result would be different. For DEVELOPER, why a tester cannot see it.
+
+Answer with JSON only, in exactly this shape:
+{"looks":[{"point":"P1","why":"","verdict":"COVERED","tcIds":[""]}]}`;
+}
+
+const lookSchema = z.object({
+  point: idSchema,
+  why: text(500),
+  verdict: z.enum(["COVERED", "DEVELOPER", "TEST"]),
+  tcIds: z
+    .array(z.union([z.string(), z.number()]))
+    .nullish()
+    .transform((list) => (list ?? []).map((tcId) => String(tcId).trim().toLowerCase())),
+});
+
+/**
+ * Decides the points no case covers yet, so QA does not have to: covered after
+ * all, nothing for a tester, or a test to write. It reads the cases that check
+ * something of this document, all at once. A point is looked at once, and
+ * again only when one of those cases is new or edited.
+ */
+export async function secondLook(
+  ask: Ask,
+  title: string,
+  points: StoredPoint[],
+  options: {
+    platforms: Platform[];
+    rowOf: (testCaseId: string) => CaseRow;
+    /** Read anew by this check. */
+    changed: (testCaseId: string) => boolean;
+    regrouped: Set<string>;
+  },
+) {
+  /** How each case is matched, for a new match on it: one with a suggestion waits for that. */
+  const matchOf = new Map<string, StoredMatch>();
+  for (const match of points.flatMap((point) => point.matches)) {
+    if (!match.suggestion?.isNew && (!matchOf.has(match.testCaseId) || match.suggestion)) matchOf.set(match.testCaseId, match);
+  }
+  const anyChanged = [...matchOf.keys()].some(options.changed);
+  const open = points.filter(
+    (point) =>
+      needsTest(plannedCoverage(point).status) && (!point.looked || anyChanged || options.regrouped.has(point.id)),
+  );
+
+  for (let start = 0; start < open.length; start += LOOK_POINTS) {
+    const batch = open.slice(start, start + LOOK_POINTS);
+    // The cases that check a part of these first, as many as fit.
+    const own = batch.flatMap((point) => point.matches.map((match) => match.testCaseId));
+    const cases: CaseRow[] = [];
+    let chars = 0;
+    for (const id of new Set([...own, ...matchOf.keys()])) {
+      if (!matchOf.has(id)) continue;
+      const row = options.rowOf(id);
+      chars += casesListing([row]).length;
+      if (cases.length > 0 && chars > LOOK_CHARS) break;
+      cases.push(row);
+    }
+    const byTcId = new Map(cases.map((row) => [row.tcId.toLowerCase(), row]));
+
+    const looks = await askForList(ask, lookPrompt(title, batch, cases, options.platforms), "looks", lookSchema, (list) =>
+      batch.every((point) => list.some((look) => look.point === point.id)),
+    );
+    for (const point of batch) {
+      const look = looks.find((one) => one.point === point.id)!;
+      point.looked = true;
+      if (look.verdict === "DEVELOPER") point.developerOnly = look.why || "It is about how the code is built.";
+      const checkedBy = [...new Set(look.tcIds.flatMap((tcId) => byTcId.get(tcId) ?? []))];
+      if (look.verdict !== "COVERED" || checkedBy.length === 0) continue;
+      for (const row of checkedBy) {
+        const { textHash, suggestion } = matchOf.get(row.id)!;
+        let match = point.matches.find((one) => one.testCaseId === row.id);
+        if (!match) {
+          match = { testCaseId: row.id, textHash, full: false, missing: "", ...(suggestion ? { suggestion } : {}) };
+          point.matches.push(match);
+        }
+        // Judged by the suggested text, so it holds only once that is accepted.
+        if (match.suggestion) match.suggestion = { ...match.suggestion, beforeHash: null };
+        if (checkedBy.length === 1) Object.assign(match, { full: true, missing: "" });
+      }
+      point.together = checkedBy.length > 1 ? { full: true, missing: "" } : null;
+      point.withNew = null;
+    }
   }
 }

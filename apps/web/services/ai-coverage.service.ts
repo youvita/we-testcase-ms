@@ -5,11 +5,22 @@ import { askClaude } from "@/lib/claude";
 import { prisma } from "@/lib/prisma";
 import type { SessionUser } from "@/lib/session";
 import { readDevRequest } from "@/utils/dev-request";
-import { pointCoverage, type StoredCoverage, type StoredPoint } from "@/utils/doc-coverage";
+import {
+  carryDecisions,
+  countCovered,
+  needsTest,
+  pointCoverage,
+  type SettledPoint,
+  type StoredCoverage,
+  type StoredDecision,
+  type StoredPoint,
+} from "@/utils/doc-coverage";
 import {
   coverageCheckSchema,
+  coverageDecisionSchema,
   type AiJobDto,
   type CoverageCheckInput,
+  type CoverageDecisionInput,
   type DocCoverageDto,
   type Platform,
 } from "@wetestcase/dto";
@@ -28,6 +39,7 @@ import {
   matchSchema,
   pointCalls,
   pointLines,
+  secondLook,
   type CaseRow,
 } from "./ai-doc-check.service";
 import { defineJob, enqueueJob, listJobs } from "./ai-job.service";
@@ -48,7 +60,9 @@ import { latestCoverage } from "./doc-coverage.service";
  * here is for doing it again on its own, once cases were added or edited, and
  * leaves the impact's suggestions as they are. It keeps the last answers for
  * what did not change and reads only new and edited cases, unless told to
- * start over (keepAnswers).
+ * start over (keepAnswers). Where the AI is wrong, a person links a case to a
+ * point or marks it as needing none (decideCoverage), and every later check
+ * keeps that.
  */
 
 const KIND = "CHECK_COVERAGE";
@@ -114,7 +128,7 @@ defineJob(KIND, async (job) => {
   if (!job.docId) throw notFound("Document");
   const doc = await prisma.requirementDoc.findUnique({
     where: { id: job.docId },
-    select: { title: true, content: true, version: true },
+    select: { title: true, content: true, version: true, project: { select: { platforms: true } } },
   });
   if (!doc) throw notFound("Document");
   const projectId = job.projectId;
@@ -127,10 +141,10 @@ defineJob(KIND, async (job) => {
         orderBy: { tcId: "asc" },
         select: { ...caseSelect, updatedAt: true },
       }),
-      input.fresh ? null : latestCoverage({ projectId, docId: job.docId! }),
+      latestCoverage({ projectId, docId: job.docId! }),
     ]);
-    const last = latest?.get(job.docId!);
-    const kept = keepAnswers(last, doc.version, cases, { waiting: true });
+    const last = latest.get(job.docId!);
+    const kept = keepAnswers(input.fresh ? undefined : last, doc.version, cases, { waiting: true });
     const unread = kept ? cases.filter((row) => !kept.judged.has(row.id)) : cases;
     const batches = batchCases(unread);
     // The last step is whether partial cases add up.
@@ -146,6 +160,7 @@ defineJob(KIND, async (job) => {
 
     const points =
       kept?.points ?? (await listPoints(ask, { ...doc, devRequest: readDevRequest(doc.content) !== null }, step));
+    if (!kept && last) carryDecisions(last.points, points);
     const read = { ...kept?.read };
     const regrouped = kept?.regrouped ?? new Set<string>();
 
@@ -176,6 +191,13 @@ defineJob(KIND, async (job) => {
         if (after && match.testCaseId) rows.set(match.testCaseId, { ...rows.get(match.testCaseId)!, ...after });
       }
       await judgeParts(ask, doc.title, points, regrouped, (id) => rows.get(id)!);
+      const readNow = new Set(unread.map((row) => row.id));
+      await secondLook(ask, doc.title, points, {
+        platforms: doc.project.platforms as Platform[],
+        rowOf: (id) => rows.get(id)!,
+        changed: (id) => readNow.has(id),
+        regrouped,
+      });
     }
 
     const result: StoredCoverage = {
@@ -194,15 +216,64 @@ defineJob(KIND, async (job) => {
     // As it stands, not as it would with every suggestion accepted.
     const now = (await latestCoverage({ projectId, docId: job.docId!, jobId })).get(job.docId!)!.points;
     const statuses = now.map((point) => pointCoverage(point).status);
-    const count = (status: (typeof statuses)[number]) => statuses.filter((one) => one === status).length;
     const what = !kept
       ? ""
       : unread.length === 0
         ? " No test case was added or edited since the last check."
         : ` Read ${unread.length} new or edited test case${unread.length === 1 ? "" : "s"}; the rest is as before.`;
-    return `"${doc.title}": ${count("COVERED")} of ${points.length} points covered, ${count("PARTLY")} partly, ${count("MISSING")} missing.${what}`;
+    const { covered, total } = countCovered(statuses);
+    const open = statuses.filter(needsTest).length;
+    const notNeeded = total < points.length ? ` ${points.length - total} not needed.` : "";
+    return `"${doc.title}": ${covered} of ${total} points covered, ${open} need${open === 1 ? "s" : ""} a test.${notNeeded}${what}`;
   };
 });
+
+/**
+ * A person's own answer for one point: a case the AI did not match checks it,
+ * or it needs no test case. Kept with the check, so nothing changes on the
+ * test case itself.
+ */
+export async function decideCoverage(docId: string, user: SessionUser, input: CoverageDecisionInput): Promise<DocCoverageDto> {
+  const decision = coverageDecisionSchema.parse(input);
+  const doc = await prisma.requirementDoc.findUnique({ where: { id: docId }, select: { projectId: true } });
+  if (!doc) throw notFound("Document");
+  const { projectId } = doc;
+
+  await prisma.$transaction(async (tx) => {
+    // Two people deciding at once, here or on the check's suggestions: one after the other.
+    await tx.$queryRaw`SELECT "id" FROM "AiJob" WHERE "id" = ${decision.jobId} FOR UPDATE`;
+    const busy = await tx.aiJob.findFirst({
+      where: { docId, kind: { in: [KIND, "CHECK_IMPACT"] }, status: { in: ["QUEUED", "RUNNING"] } },
+      select: { id: true },
+    });
+    // It started from the answers as they were, and would drop this one.
+    if (busy) throw conflict("This document is being checked. Wait for it to finish first.");
+    if ((await latestCoverage({ projectId, docId })).get(docId)?.jobId !== decision.jobId) {
+      throw conflict("This document was checked again since. Reload to see the latest result.");
+    }
+    const job = await tx.aiJob.findUniqueOrThrow({ where: { id: decision.jobId }, select: { kind: true, result: true } });
+    const result = job.result as unknown as StoredCoverage & { coverage?: StoredCoverage };
+    const stored = job.kind === "CHECK_IMPACT" ? result.coverage! : result;
+    const point = stored.points.find((one) => one.id === decision.pointId);
+    if (!point) throw notFound("Point");
+
+    const by = { byName: user.name, at: new Date().toISOString() };
+    let next: StoredDecision | null = null;
+    if (decision.action === "not_needed") next = { action: "NOT_NEEDED", ...by };
+    if (decision.action === "needs_test") next = { action: "NEEDS_TEST", ...by };
+    if (decision.action === "link") {
+      const row = await tx.testCase.findFirst({ where: { id: decision.testCaseId, projectId }, select: caseSelect });
+      if (!row) throw notFound("Test case");
+      next = { action: "LINKED", testCaseId: row.id, textHash: hashOf(row), ...by };
+    }
+    point.decision = next;
+    await tx.aiJob.update({
+      where: { id: decision.jobId },
+      data: { result: result as unknown as Prisma.InputJsonValue },
+    });
+  });
+  return getDocCoverage(docId);
+}
 
 export async function getDocCoverage(docId: string): Promise<DocCoverageDto> {
   const doc = await prisma.requirementDoc.findUnique({
@@ -222,7 +293,14 @@ export async function getDocCoverage(docId: string): Promise<DocCoverageDto> {
   const result = latest.get(docId);
   if (!result) return { ...base, report: null };
 
-  const ids = [...new Set(result.points.flatMap((point) => point.matches.flatMap((match) => match.testCaseId || [])))];
+  const ids = [
+    ...new Set(
+      result.points.flatMap((point) => [
+        ...point.matches.flatMap((match) => match.testCaseId || []),
+        ...(point.decision?.action === "LINKED" ? [point.decision.testCaseId] : []),
+      ]),
+    ),
+  ];
   const [rows, added] = await Promise.all([
     ids.length
       ? prisma.testCase.findMany({
@@ -238,6 +316,7 @@ export async function getDocCoverage(docId: string): Promise<DocCoverageDto> {
   return {
     ...base,
     report: {
+      jobId: result.jobId,
       docVersion: result.docVersion,
       finishedAt: result.finishedAt.toISOString(),
       checked: result.checked,
@@ -247,11 +326,14 @@ export async function getDocCoverage(docId: string): Promise<DocCoverageDto> {
         section: point.section,
         text: point.text,
         quote: point.quote,
-        ...pointCoverage(point),
+        ...shownCoverage(point),
         suggested: point.matches.filter((match) => match.waiting === "SUGGESTION").length,
         drafted: point.matches.filter((match) => match.waiting === "DRAFT").length,
-        testCases: point.matches.flatMap((match) => {
-          const row = match.counts ? current.get(match.testCaseId) : undefined;
+        decision: point.decision
+          ? { action: point.decision.action, byName: point.decision.byName, at: point.decision.at }
+          : null,
+        testCases: casesOf(point).flatMap(({ testCaseId, textHash, full, linked }) => {
+          const row = current.get(testCaseId);
           if (!row) return [];
           return [
             {
@@ -260,12 +342,33 @@ export async function getDocCoverage(docId: string): Promise<DocCoverageDto> {
               title: row.title,
               status: row.status,
               platform: row.platform as Platform,
-              full: match.full,
-              edited: hashOf(row) !== match.textHash,
+              full,
+              edited: hashOf(row) !== textHash,
+              linked,
             },
           ];
         }),
       })),
     },
   };
+}
+
+function shownCoverage(point: SettledPoint) {
+  const { status, missing } = pointCoverage(point);
+  return {
+    status: status === "MISSING" || status === "PARTLY" ? ("NEEDS_TEST" as const) : status,
+    missing,
+    developerOnly: status === "NOT_NEEDED" && !point.decision ? (point.developerOnly ?? null) : null,
+  };
+}
+
+/** The cases that count for a point: the one a person linked first, then the AI's. */
+function casesOf({ matches, decision }: SettledPoint) {
+  const link = decision?.action === "LINKED" ? decision : null;
+  return [
+    ...(link ? [{ testCaseId: link.testCaseId, textHash: link.textHash, full: true, linked: true }] : []),
+    ...matches
+      .filter((match) => match.counts && match.testCaseId !== link?.testCaseId)
+      .map(({ testCaseId, textHash, full }) => ({ testCaseId, textHash, full, linked: false })),
+  ];
 }

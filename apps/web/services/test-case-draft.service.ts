@@ -345,6 +345,14 @@ export async function reviewDrafts(
         return folder ? folderIdNamed(tx, projectId, folder) : null;
       };
 
+      /** The same for a draft numbered by an IA item it is not linked to (ai-impact.service.ts). */
+      const iaFolderOf = async (moduleName: string, code: string | null) => {
+        if (!code) return null;
+        ia ??= await currentIaItems(projectId);
+        const placed = iaPlacement(ia, code);
+        return placed?.folder && placed.module === moduleName ? folderIdNamed(tx, projectId, placed.folder) : null;
+      };
+
       for (const draft of drafts) {
         const moduleName = draft.moduleName.trim() || "General";
         let moduleId = moduleIds.get(moduleName);
@@ -359,9 +367,10 @@ export async function reviewDrafts(
                 projectId,
                 name: moduleName,
                 position: await tx.module.count({ where: { projectId } }),
-                folderId: await iaFolderId(
-                  draft.requirementIds.map((id) => codeById.get(id)).find((code) => code !== undefined),
-                ),
+                folderId:
+                  (await iaFolderId(
+                    draft.requirementIds.map((id) => codeById.get(id)).find((code) => code !== undefined),
+                  )) ?? (await iaFolderOf(moduleName, draft.tcIdPrefix)),
               },
               select: { id: true },
             }));

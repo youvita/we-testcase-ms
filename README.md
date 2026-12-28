@@ -341,7 +341,12 @@ document against every test case in the project and suggest, for review:
 - **No longer needed** — cases whose behaviour is gone. Accepting moves them to
   the Trash.
 - **New** — a case for each point of the document that no case covers.
-  Accepting adds them to Test case drafts, accepted there like any other draft.
+  A PO or an Admin accepting one makes it a test case straight away. Accepted
+  by QA, or for a requirement the PO has not verified, it waits in Test case
+  drafts like any other draft. In a project with an IA it gets the number and
+  the place of the IA item it tests (TC-2.2.1-01, in *2.2 New Loan
+  Application*), shown before it is accepted. It is not linked to that item's
+  requirement: *Link to IA* does that.
 
 Nothing changes until a suggestion is accepted, and each records who decided it.
 What the document leaves open for a case is added to the open questions the PO
@@ -354,10 +359,19 @@ case that was read, since the AI can miss one.
 **Coverage** (a button on a development request, in the ⋯ menu of any other FRD
 or spec) answers whether everything a document asks for is tested. Claude lists
 each point a tester can check, with the document's own words, then reads every
-test case in the project against them, whatever each is linked to. Each point is
-**Covered**, **Partly covered** (with what no case checks) or **Missing**, beside
-its test cases; clicking one opens its Quick view, and ← → steps through the
-point's cases. The button then reads *Coverage 8/10*.
+test case in the project against them, whatever each is linked to. The AI then
+takes a second look at the points still open and decides them, so each is:
+
+- **Covered** — with the test cases that check it, also when they check a rule
+  only by its outcome (an amount that is right only under the new formula).
+- **Not needed** — nothing a tester sees would show it is wrong, so only a
+  developer can check it, with the reason. A field of an API response is one
+  of these unless API is among the project's platforms.
+- **Needs a test** — with what is not checked yet when some cases check a part.
+
+Clicking a test case opens its Quick view, and ← → steps through the point's
+cases. The button then reads *Coverage 11/11*: points covered, of those that
+need a test.
 
 **Check impact** works this out while it reads the same cases, so a development
 request has its coverage right after the upload. It then follows the review
@@ -369,7 +383,16 @@ It is a report: it changes no case, link or requirement. Other drafts, and cases
 added or edited by hand since, count after *Check again*. That reads only those
 cases: a point keeps its answer while the document and its cases stay the same,
 so checking twice gives the same result, and the suggestions are left alone.
-*Start over* judges everything anew, for when an answer is wrong. A document checked before impact and
+*Start over* judges everything anew, for when an answer is wrong.
+
+Where the AI is wrong about a point, QA changes its answer: **Link test case**
+picks the case that checks it, **Not needed** takes it out of the count, and
+**QA should test this** puts back one the AI left to developers. Each says who
+decided it and can be
+undone. *Check again*, *Start over*, *Check impact* and a new version of the
+document keep these answers for every point whose words are still in the
+document, and *Check impact* suggests no test case for them. A link ends when
+its test case is deleted. A document checked before impact and
 coverage were one needs *Check coverage* once.
 
 ### Key cases

@@ -294,6 +294,19 @@ export const coverageCheckSchema = z.object({
 });
 export type CoverageCheckInput = z.input<typeof coverageCheckSchema>;
 
+/** A person's own answer for one point of a coverage check, over the AI's. */
+export const coverageDecisionSchema = z.discriminatedUnion("action", [
+  /** This test case checks it. */
+  z.object({ action: z.literal("link"), jobId: z.string().min(1), pointId: z.string().min(1), testCaseId: z.string().min(1) }),
+  /** It needs no test case. */
+  z.object({ action: z.literal("not_needed"), jobId: z.string().min(1), pointId: z.string().min(1) }),
+  /** QA has to test it, though the AI says only a developer can. */
+  z.object({ action: z.literal("needs_test"), jobId: z.string().min(1), pointId: z.string().min(1) }),
+  /** Back to the AI's answer. */
+  z.object({ action: z.literal("undo"), jobId: z.string().min(1), pointId: z.string().min(1) }),
+]);
+export type CoverageDecisionInput = z.input<typeof coverageDecisionSchema>;
+
 /** Accept or skip an impact check's suggestions; `text` is QA's own wording of one update. */
 export const impactDecisionSchema = z
   .object({

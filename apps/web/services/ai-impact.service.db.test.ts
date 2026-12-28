@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import type { SessionUser } from "@/lib/session";
 import { createProject, createTestCase, resetDatabase } from "@/test/db";
 
-import { getDocCoverage, startCoverageCheck } from "./ai-coverage.service";
+import { decideCoverage, getDocCoverage, startCoverageCheck } from "./ai-coverage.service";
 import { decideImpact, getDocImpact, startImpactCheck } from "./ai-impact.service";
 import { startGeneration } from "./ai-requirements.service";
 import { addRequirementDocVersion, createRequirementDoc, listRequirementDocs } from "./requirement.service";
@@ -14,9 +14,21 @@ vi.mock("./claude-connection.service", () => ({ requireClaudeToken: async () => 
 
 const prompts: string[] = [];
 const replies: unknown[] = [];
+/** The second look at open points: a test to write for each, unless a test queues another answer. */
+const lookPrompts: string[] = [];
+const looks: unknown[][] = [];
+const answerLook = (prompt: string) => {
+  lookPrompts.push(prompt);
+  const ids = [.../<points>[^]*?<\/points>/.exec(prompt)![0].matchAll(/^(P\d+):/gm)].map((found) => found[1]);
+  const given = (looks.shift() ?? []) as { point: string }[];
+  return JSON.stringify({
+    looks: ids.map((point) => ({ why: "", verdict: "TEST", tcIds: [], ...given.find((one) => one.point === point), point })),
+  });
+};
 vi.mock("@/lib/claude", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/claude")>()),
   askClaude: async ({ prompt }: { prompt: string }) => {
+    if (prompt.startsWith("Second look.")) return answerLook(prompt);
     prompts.push(prompt);
     return JSON.stringify(replies.shift() ?? { points: [], affected: [], matches: [], newCases: [], testCases: [] });
   },
@@ -26,6 +38,8 @@ beforeEach(async () => {
   await resetDatabase();
   prompts.length = 0;
   replies.length = 0;
+  lookPrompts.length = 0;
+  looks.length = 0;
 });
 
 const DR = "---\nid: DR-261222-001\ntitle: Annuity fee\n---\n\nThe Total is the same every month: 926.35.";
@@ -152,7 +166,7 @@ describe("checking a document's impact on the test cases", () => {
       itemIds: review.items.map((item) => item.id),
       action: "accept",
     });
-    expect(result).toEqual({ accepted: 3, skipped: 0, left: 0 });
+    expect(result).toEqual({ accepted: 3, created: 0, skipped: 0, left: 0 });
 
     const updated = await prisma.testCase.findUniqueOrThrow({ where: { id: total.id }, include: { requirements: true } });
     expect(updated).toMatchObject({ expectedResult: "Total is 926.35 every month.", steps: "1. Open Loan Suggestion.", openQuestions: null });
@@ -200,7 +214,7 @@ describe("checking a document's impact on the test cases", () => {
     expect((await getDocImpact(docId)).review!.items.map((item) => item.stale)).toEqual(["CHANGED", "GONE", null]);
     expect(
       await decideImpact(docId, user, { jobId, itemIds: [idOf("UPDATE"), idOf("REMOVE")], action: "accept" }),
-    ).toEqual({ accepted: 0, skipped: 0, left: 2 });
+    ).toEqual({ accepted: 0, created: 0, skipped: 0, left: 2 });
     expect((await prisma.testCase.findUniqueOrThrow({ where: { id: total.id } })).expectedResult).toBe("QA's own fix");
     // It can still be cleared off the list.
     expect(await decideImpact(docId, user, { jobId, itemIds: [idOf("UPDATE")], action: "skip" })).toMatchObject({ skipped: 1 });
@@ -256,15 +270,97 @@ describe("the coverage an impact check works out", () => {
     expect(gaps).not.toContain("P4:");
   });
 
+  it("counts a case the second look finds only once its rewrite is accepted, and writes no case for developers", async () => {
+    looks.push([
+      { point: "P2", verdict: "COVERED", tcIds: ["TC-1"], why: "The Total would fall." },
+      { point: "P3", verdict: "DEVELOPER", tcIds: [], why: "It is not on a screen." },
+    ]);
+    const { docId, user, jobId, idOf } = await checked();
+    // Nothing is left to write a case for, so that is not asked.
+    expect(prompts).toHaveLength(2);
+    const status = async () => (await getDocCoverage(docId)).report!.points.map((row) => row.status);
+    expect(await status()).toEqual(["NEEDS_TEST", "NEEDS_TEST", "NOT_NEEDED", "COVERED"]);
+    await decideImpact(docId, user, { jobId, itemIds: [idOf("UPDATE")], action: "accept" });
+    expect(await status()).toEqual(["COVERED", "COVERED", "NOT_NEEDED", "COVERED"]);
+  });
+
+  it("makes an accepted new case a test case at once for a PO, unless its requirement is not verified", async () => {
+    const { docId, user, jobId, idOf } = await checked();
+    const po = { ...user, role: "PO" } as SessionUser;
+    const cases = await prisma.testCase.count();
+    // FR-02 is not verified: it waits, as before.
+    expect(await decideImpact(docId, po, { jobId, itemIds: [idOf("ADD")], action: "accept" })).toMatchObject({ accepted: 1, created: 0 });
+    expect(await prisma.testCaseDraft.count({ where: { status: "PENDING" } })).toBe(1);
+    expect(await prisma.testCase.count()).toBe(cases);
+
+    await prisma.requirement.updateMany({ data: { verifiedAt: new Date() } });
+    suggest();
+    replies.shift(); // The points are kept.
+    const second = await finished((await startImpactCheck(docId, user, {})).id);
+    expect(second.error).toBeNull();
+    const add = (await getDocImpact(docId)).review!.items.find((item) => item.action === "ADD")!;
+    expect(await decideImpact(docId, po, { jobId: second.id, itemIds: [add.id], action: "accept" })).toMatchObject({ accepted: 1, created: 1 });
+    expect(await prisma.testCase.count()).toBe(cases + 1);
+    expect((await getDocCoverage(docId)).report!.points[2]).toMatchObject({ status: "COVERED" });
+  });
+
+  it("leaves an accepted new case for the PO when QA accepts it", async () => {
+    const { docId, user, jobId, idOf } = await checked();
+    await prisma.requirement.updateMany({ data: { verifiedAt: new Date() } });
+    expect(await decideImpact(docId, user, { jobId, itemIds: [idOf("ADD")], action: "accept" })).toMatchObject({ accepted: 1, created: 0 });
+    expect(await prisma.testCaseDraft.count({ where: { status: "PENDING" } })).toBe(1);
+  });
+
+  it("numbers and places a new case by the IA item it tests", async () => {
+    const ctx = await setup();
+    const blank = { summary: "", navigation: "", nextScreen: "", changeType: "", priority: "", sourceRef: "", notes: "", details: "" };
+    const ia = (code: string, parentCode: string | null, level: string, name: string) => ({ ...blank, code, parentCode, level, name });
+    await prisma.iaVersion.create({
+      data: {
+        projectId: ctx.project.id,
+        version: 1,
+        status: "APPLIED",
+        origin: "MANUAL",
+        items: [ia("1", null, "MODULE", "Loans"), ia("1.1", "1", "FEATURE", "Loan Suggestion"), ia("1.1.2", "1.1", "SUB_FEATURE", "Fee")],
+        createdById: ctx.user.id,
+      } as never,
+    });
+    suggest();
+    const newCases = (replies[2] as { newCases: Record<string, unknown>[] }).newCases;
+    const [first] = newCases;
+    first!.iaItem = "1.1.2";
+    first!.requirementCodes = [];
+    newCases.push({ ...first, title: "Something the IA has no item for", points: [], iaItem: "9.9" });
+    const job = await finished((await startImpactCheck(ctx.docId, ctx.user, {})).id);
+    expect(job.error).toBeNull();
+    expect(prompts[2]).toContain("1.1.2: Loans > Loan Suggestion > Fee");
+    expect(prompts[2]).not.toContain("\n1: Loans");
+    const adds = (await getDocImpact(ctx.docId)).review!.items.filter((item) => item.action === "ADD");
+    expect(adds.map((item) => [item.tcIdStart, item.place])).toEqual([
+      ["TC-1.1.2-", "1.1 Loan Suggestion › 1.1.2 Fee"],
+      ["TC-LOGIN-", "Login"],
+    ]);
+
+    const po = { ...ctx.user, role: "PO" } as SessionUser;
+    const result = await decideImpact(ctx.docId, po, { jobId: job.id, itemIds: adds.map((item) => item.id), action: "accept" });
+    expect(result).toMatchObject({ accepted: 2, created: 2 });
+    const made = await prisma.testCase.findFirstOrThrow({
+      where: { tcId: "TC-1.1.2-01" },
+      select: { subModule: true, module: { select: { name: true, folder: { select: { name: true } } } } },
+    });
+    expect(made).toEqual({ subModule: "1.1.2 Fee", module: { name: "1.1 Loan Suggestion", folder: { name: "Loans" } } });
+    expect(await prisma.testCase.count({ where: { tcId: "TC-LOGIN-01" } })).toBe(1);
+  });
+
   it("follows each decision without another check", async () => {
     const { project, docId, jobId, user, idOf } = await checked();
     const job = await prisma.aiJob.findUniqueOrThrow({ where: { id: jobId } });
     expect(job.summary).toContain("1 of 4 points covered, 4 once the suggestions are accepted");
     // The case to be removed counts for nothing, and a rewrite only for what the old text checked.
     expect(await coverage(docId)).toEqual([
-      ["MISSING", [], 1, 0],
-      ["PARTLY", ["Total each month"], 1, 0],
-      ["MISSING", [], 1, 0],
+      ["NEEDS_TEST", [], 1, 0],
+      ["NEEDS_TEST", ["Total each month"], 1, 0],
+      ["NEEDS_TEST", [], 1, 0],
       ["COVERED", ["Login"], 0, 0],
     ]);
     expect((await listRequirementDocs(project.id))[0]!.coverage).toEqual({ covered: 1, total: 4 });
@@ -272,8 +368,8 @@ describe("the coverage an impact check works out", () => {
     await decideImpact(docId, user, { jobId, itemIds: [idOf("UPDATE"), idOf("ADD")], action: "accept" });
     expect(await coverage(docId)).toEqual([
       ["COVERED", ["Total each month"], 0, 0],
-      ["PARTLY", ["Total each month"], 0, 1],
-      ["MISSING", [], 0, 1],
+      ["NEEDS_TEST", ["Total each month"], 0, 1],
+      ["NEEDS_TEST", [], 0, 1],
       ["COVERED", ["Login"], 0, 0],
     ]);
 
@@ -300,7 +396,7 @@ describe("the coverage an impact check works out", () => {
     await reviewDrafts(project.id, user.id, { ids: [draft.id], action: "reject" });
     const { report } = await getDocCoverage(docId);
     expect(report!.points[0]!.testCases).toMatchObject([{ tcId: "TC-1", edited: true }]);
-    expect(report!.points[2]).toMatchObject({ status: "MISSING", suggested: 0, drafted: 0 });
+    expect(report!.points[2]).toMatchObject({ status: "NEEDS_TEST", suggested: 0, drafted: 0 });
   });
 
   it("gives way to a later check of the coverage alone, which keeps the suggestions", async () => {
@@ -347,7 +443,35 @@ describe("the coverage an impact check works out", () => {
     );
     const job = await finished((await startImpactCheck(docId, user, {})).id);
     expect(job.error).toBeNull();
-    expect((await coverage(docId)).map(([status]) => status)).toEqual(["COVERED", "PARTLY", "MISSING", "COVERED"]);
+    expect((await coverage(docId)).map(([status]) => status)).toEqual(["COVERED", "NEEDS_TEST", "NEEDS_TEST", "COVERED"]);
+  });
+
+  it("writes no case for a point a person answered, and keeps the suggestions beside the answer", async () => {
+    const { docId, user, jobId, login, idOf } = await checked();
+    const points = async () => (await getDocCoverage(docId)).report!.points;
+    const before = await points();
+    const open = before.filter((one) => one.status !== "COVERED");
+    expect(open.length).toBeGreaterThan(1);
+    for (const [index, one] of open.entries()) {
+      await decideCoverage(docId, user, {
+        jobId,
+        pointId: one.id,
+        ...(index === 0 ? { action: "link", testCaseId: login.id } : { action: "not_needed" }),
+      });
+    }
+    // The answers are on the impact check itself: its suggestions are untouched, and deciding one keeps them.
+    await decideImpact(docId, user, { jobId, itemIds: [idOf("REMOVE")], action: "skip" });
+    const answered = (await points()).map((one) => [one.status, one.decision?.action ?? null]);
+    expect(answered).toEqual(
+      before.map((one) => (one === open[0] ? ["COVERED", "LINKED"] : open.includes(one) ? ["NOT_NEEDED", "NOT_NEEDED"] : ["COVERED", null])),
+    );
+
+    prompts.length = 0;
+    replies.push({ affected: [], matches: before.filter((one) => !open.includes(one)).map((one) => ({ point: one.id, tcId: "TC-2", covers: "FULL", missing: "", already: true })) });
+    const again = await finished((await startImpactCheck(docId, user, {})).id);
+    expect(again.error).toBeNull();
+    expect(prompts.some((prompt) => prompt.includes('"newCases"'))).toBe(false);
+    expect((await points()).map((one) => [one.status, one.decision?.action ?? null])).toEqual(answered);
   });
 
   it("leaves alone an impact check from before it covered this", async () => {

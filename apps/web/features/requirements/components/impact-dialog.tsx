@@ -63,11 +63,11 @@ const GROUPS = [
   },
   {
     action: "ADD",
-    title: "New",
-    hint: "Nothing covers these yet. Accepting puts them in Test case drafts, to be accepted there like any other.",
-    accept: "Add to drafts",
-    done: "Added to drafts",
-    all: "Add all to drafts",
+    title: "New test cases",
+    hint: "Nothing tests these yet. Accepting adds the test case. It waits in Test case drafts when a PO has to verify its requirement or accept it first.",
+    accept: "Accept",
+    done: "Accepted",
+    all: "Accept all",
   },
 ] as const;
 
@@ -156,7 +156,13 @@ function ImpactReview({
         ...(text ? { text } : {}),
       } satisfies ImpactDecisionInput);
       const saved = result.accepted + result.skipped;
-      if (saved > 0) toast.success(action === "accept" ? `Accepted ${plural(saved, "suggestion")}` : `Skipped ${plural(saved, "suggestion")}`);
+      const added = review.items.filter((item) => ids.includes(item.id) && item.action === "ADD").length;
+      const waiting = action === "accept" && added > 0 ? result.accepted - result.created : 0;
+      if (saved > 0) {
+        toast.success(`${action === "accept" ? "Accepted" : "Skipped"} ${plural(saved, "suggestion")}`, {
+          description: waiting > 0 ? `${plural(waiting, "new test case")} ${waiting === 1 ? "waits" : "wait"} for the PO in Test case drafts.` : undefined,
+        });
+      }
       if (result.left > 0) {
         toast.message(`${plural(result.left, "suggestion")} left alone`, {
           description: "Decided already, or the test case was edited since the check.",
@@ -311,12 +317,12 @@ function ImpactReview({
         title={
           confirming?.group.action === "UPDATE"
             ? `Update ${plural(confirming.ids.length, "test case")}?`
-            : `Add ${plural(confirming?.ids.length ?? 0, "draft")}?`
+            : `Add ${plural(confirming?.ids.length ?? 0, "test case")}?`
         }
         description={
           confirming?.group.action === "UPDATE"
             ? "Their text is replaced with the suggested text, including any you have not opened here."
-            : "They wait in Test case drafts, where each can still be edited or rejected."
+            : "Including any you have not opened here. One that needs the PO first waits in Test case drafts."
         }
         confirmLabel={confirming?.group.action === "UPDATE" ? "Update all" : "Add all"}
         destructive={false}
@@ -380,6 +386,8 @@ function ImpactRow({
           </p>
           <p className="text-muted-foreground">{item.reason}</p>
           <p className="text-xs text-muted-foreground">
+            {item.tcIdStart && !decision && <span className="font-mono">{item.tcIdStart}##</span>}
+            {item.tcIdStart && !decision && " · "}
             {item.place}
             {item.requirementCodes.length > 0 && ` · verifies ${item.requirementCodes.join(", ")}`}
           </p>

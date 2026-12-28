@@ -23,6 +23,7 @@ type ImpactItem = {
 };
 
 export type LatestCoverage = Omit<StoredCoverage, "points"> & {
+  jobId: string;
   finishedAt: Date;
   points: SettledPoint[];
   /** Cases made from this check's own suggestions. */
@@ -56,7 +57,7 @@ export async function latestCoverage(where: {
     if (!job.result) return [];
     const impact = job.kind === "CHECK_IMPACT" ? (job.result as unknown as ImpactPart) : null;
     const stored = impact ? { ...impact.coverage!, impactJobId: job.id } : (job.result as unknown as StoredCoverage);
-    return [{ docId: job.docId!, finishedAt: job.finishedAt ?? job.createdAt, stored, items: impact?.items }];
+    return [{ jobId: job.id, docId: job.docId!, finishedAt: job.finishedAt ?? job.createdAt, stored, items: impact?.items }];
   });
   const impactIds = loaded.flatMap(({ stored, items }) => (!items && stored.impactJobId ? [stored.impactJobId] : []));
   const itemsOf = new Map(
@@ -87,7 +88,10 @@ export async function latestCoverage(where: {
 
   const ids = new Set(
     checks.flatMap(({ stored, items }) => [
-      ...stored.points.flatMap((point) => point.matches.flatMap((match) => match.testCaseId || [])),
+      ...stored.points.flatMap((point) => [
+        ...point.matches.flatMap((match) => match.testCaseId || []),
+        ...(point.decision?.action === "LINKED" ? [point.decision.testCaseId] : []),
+      ]),
       ...madeFrom(items),
     ]),
   );
@@ -103,7 +107,7 @@ export async function latestCoverage(where: {
   );
 
   return new Map(
-    checks.map(({ docId, finishedAt, stored, items }) => {
+    checks.map(({ jobId, docId, finishedAt, stored, items }) => {
       const states = new Map<string, SuggestionState>(
         items.map((item) => [item.id, { decision: item.decision, draft: drafts.get(item.draftId ?? "") ?? null }]),
       );
@@ -111,6 +115,7 @@ export async function latestCoverage(where: {
         docId,
         {
           ...stored,
+          jobId,
           finishedAt,
           points: settlePoints(stored.points, states, exists),
           madeFromIt: madeFrom(items),
