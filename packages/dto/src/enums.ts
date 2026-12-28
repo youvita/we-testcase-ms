@@ -180,13 +180,13 @@ export const AI_JOB_KINDS = [
 ] as const;
 export type AiJobKind = (typeof AI_JOB_KINDS)[number];
 
-/** How far the test cases cover one point of a document, worst first. */
-export const COVERAGE_STATUSES = ["MISSING", "PARTLY", "COVERED"] as const;
+/** Where one point of a document stands: QA has to write a test, a test case checks it, or it needs none. */
+export const COVERAGE_STATUSES = ["NEEDS_TEST", "COVERED", "NOT_NEEDED"] as const;
 export type CoverageStatus = (typeof COVERAGE_STATUSES)[number];
 export const COVERAGE_STATUS_LABELS: Record<CoverageStatus, string> = {
-  MISSING: "Missing",
-  PARTLY: "Partly covered",
+  NEEDS_TEST: "Needs a test",
   COVERED: "Covered",
+  NOT_NEEDED: "Not needed",
 };
 
 /** How an AI job ended, as its history filters it: cancelled is a failure a person caused. */

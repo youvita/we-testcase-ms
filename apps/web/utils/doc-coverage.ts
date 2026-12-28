@@ -1,4 +1,5 @@
-import type { CoverageStatus } from "@wetestcase/dto";
+/** How far the cases cover a point. The page shows MISSING and PARTLY alike, as "Needs a test". */
+export type PointStatus = "MISSING" | "PARTLY" | "COVERED" | "NOT_NEEDED";
 
 /**
  * A document's coverage, as the job that checked it keeps it: a
@@ -27,6 +28,14 @@ export type StoredMatch = {
 
 type Verdict = { full: boolean; missing: string };
 
+/** A person's own answer for a point. It counts over what the AI matched. */
+export type StoredDecision = { byName: string; at: string } & (
+  | { action: "LINKED"; testCaseId: string; /** Of the case's text when linked. */ textHash: string }
+  | { action: "NOT_NEEDED" }
+  /** Over the AI's `developerOnly`. */
+  | { action: "NEEDS_TEST" }
+);
+
 export type StoredPoint = {
   id: string;
   section: string | null;
@@ -37,6 +46,11 @@ export type StoredPoint = {
   together: Verdict | null;
   /** The same with the suggested new cases among them. */
   withNew?: Verdict | null;
+  decision?: StoredDecision | null;
+  /** Why nothing a tester sees would show it is wrong: it needs no test case. */
+  developerOnly?: string;
+  /** The AI took its second look (secondLook in ai-doc-check.service.ts). */
+  looked?: boolean;
 };
 
 export type StoredCoverage = {
@@ -90,21 +104,35 @@ function settle(match: StoredMatch, states: Map<string, SuggestionState>, exists
   };
 }
 
-/** The points with each match as it stands now. */
+/** The points with each match as it stands now. A link to a case that is gone no longer counts. */
 export function settlePoints(
   points: StoredPoint[],
   states: Map<string, SuggestionState>,
   exists: { has(id: string): boolean },
 ): SettledPoint[] {
-  return points.map((point) => ({ ...point, matches: point.matches.map((match) => settle(match, states, exists)) }));
+  return points.map((point) => ({
+    ...point,
+    matches: point.matches.map((match) => settle(match, states, exists)),
+    decision: point.decision?.action === "LINKED" && !exists.has(point.decision.testCaseId) ? null : point.decision,
+  }));
 }
 
 /** How far the cases that count cover a point, and what they leave out. */
 export function pointCoverage(
-  point: Pick<SettledPoint, "together" | "withNew"> & {
+  point: Pick<SettledPoint, "together" | "withNew" | "decision" | "developerOnly"> & {
     matches: Pick<SettledMatch, "counts" | "full" | "missing" | "suggestion">[];
   },
-): { status: CoverageStatus; missing: string } {
+): { status: PointStatus; missing: string } {
+  const action = point.decision?.action;
+  if (action === "LINKED") return { status: "COVERED", missing: "" };
+  if (action === "NOT_NEEDED") return { status: "NOT_NEEDED", missing: "" };
+  const found = matchedCoverage(point);
+  return found.status !== "COVERED" && point.developerOnly && action !== "NEEDS_TEST"
+    ? { status: "NOT_NEEDED", missing: "" }
+    : found;
+}
+
+function matchedCoverage(point: Parameters<typeof pointCoverage>[0]): { status: PointStatus; missing: string } {
   const matches = point.matches.filter((match) => match.counts);
   if (matches.length === 0) return { status: "MISSING", missing: "" };
   if (matches.some((match) => match.full)) return { status: "COVERED", missing: "" };
@@ -120,3 +148,33 @@ export function pointCoverage(
 /** A point's coverage were every suggestion of its check accepted. */
 export const plannedCoverage = (point: StoredPoint) =>
   pointCoverage({ ...point, matches: point.matches.map((match) => ({ ...match, counts: true })) });
+
+export const needsTest = (status: PointStatus) => status === "MISSING" || status === "PARTLY";
+
+/** Points covered, of those that need a test. */
+export function countCovered(statuses: PointStatus[]): { covered: number; total: number } {
+  return {
+    covered: statuses.filter((status) => status === "COVERED").length,
+    total: statuses.filter((status) => status !== "NOT_NEEDED").length,
+  };
+}
+
+/**
+ * Puts a person's answers on points listed anew, where the AI words them
+ * differently: on the point with the same text, or else the only one with the
+ * same quote from the document.
+ */
+export function carryDecisions(before: StoredPoint[], points: StoredPoint[]): void {
+  const plain = (text: string | null) => (text ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+  const only = (list: StoredPoint[], quote: string) => {
+    const same = quote ? list.filter((point) => plain(point.quote) === quote) : [];
+    return same.length === 1 ? same[0] : undefined;
+  };
+  for (const old of before) {
+    if (!old.decision) continue;
+    const quote = plain(old.quote);
+    const point =
+      points.find((one) => plain(one.text) === plain(old.text)) ?? (only(before, quote) ? only(points, quote) : undefined);
+    if (point && !point.decision) point.decision = old.decision;
+  }
+}

@@ -31,6 +31,7 @@ export {
   iaLinkFindSchema,
   impactCheckSchema,
   coverageCheckSchema,
+  coverageDecisionSchema,
   impactDecisionSchema,
   iaLinkSaveSchema,
   caseLabelsSchema,

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, CircleDashed, CircleSlash, GitCompare, Loader2, Sparkles } from "lucide-react";
+import { CheckCircle2, CircleDashed, CircleMinus, GitCompare, Loader2, Sparkles } from "lucide-react";
 
 import { ResetColumnsButton, useColumnLayout, type ColumnDef } from "@/components/shared/column-layout";
 import { StatusBadge } from "@/components/shared/status-badge";
@@ -30,6 +30,7 @@ import {
 import { api, errorMessage } from "@/utils/api-client";
 import { formatRelative } from "@/utils/format";
 
+import { PointDecision, type PointAnswer } from "./coverage-decision";
 import type { StartAi } from "./requirements-workspace";
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
@@ -43,15 +44,16 @@ const COLUMNS: ColumnDef<CoverageColumn>[] = [
 ];
 
 const STATUS_STYLE: Record<CoverageStatus, { icon: typeof CheckCircle2; className: string }> = {
-  MISSING: { icon: CircleSlash, className: "text-status-failed" },
-  PARTLY: { icon: CircleDashed, className: "text-status-blocked" },
+  NEEDS_TEST: { icon: CircleDashed, className: "text-status-blocked" },
   COVERED: { icon: CheckCircle2, className: "text-status-passed" },
+  NOT_NEEDED: { icon: CircleMinus, className: "text-muted-foreground" },
 };
 
 /**
  * "Test coverage": each point a document makes, and the test cases that check
  * it, opened beside the list in the quick view. The AI matches them; it is a
- * report, and changes nothing (services/ai-coverage.service.ts).
+ * report, and changes nothing (services/ai-coverage.service.ts). Where the AI
+ * is wrong, a person links a test case or says the point needs none.
  */
 export function CoverageDialog({
   projectId,
@@ -69,7 +71,13 @@ export function CoverageDialog({
 }) {
   return (
     <Dialog open={docId !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="flex max-h-[90vh] flex-col sm:max-w-6xl">
+      <DialogContent
+        className="flex max-h-[90vh] flex-col sm:max-w-6xl"
+        onEscapeKeyDown={(event) => {
+          // Escape in the test case search closes the search only.
+          if (event.target instanceof Element && event.target.closest("[data-own-escape]")) event.preventDefault();
+        }}
+      >
         {docId && (
           <CoverageReport
             key={docId}
@@ -125,8 +133,8 @@ function CoverageReport({
   const points = report?.points ?? [];
   const countOf = (status: CoverageStatus) => points.filter((point) => point.status === status).length;
   const shown = filter === "ALL" ? points : points.filter((point) => point.status === filter);
-  const gaps = points.length - countOf("COVERED");
-  const suggested = points.some((point) => point.status !== "COVERED" && point.suggested > 0);
+  const gaps = countOf("NEEDS_TEST");
+  const suggested = points.some((point) => point.status === "NEEDS_TEST" && point.suggested > 0);
   const quickPoint = points.find((point) => point.id === quick?.pointId);
   const quickItems = useMemo(() => quickPoint?.testCases ?? [], [quickPoint]);
 
@@ -140,6 +148,12 @@ function CoverageReport({
       return started;
     });
     setStarting(false);
+  }
+
+  async function answer(point: CoveragePointDto, value: PointAnswer) {
+    setState(await api.patch<DocCoverageDto>(url, { ...value, jobId: report!.jobId, pointId: point.id }));
+    // The count on the document's button.
+    router.refresh();
   }
 
   const cell = (column: CoverageColumn, point: CoveragePointDto) => {
@@ -165,7 +179,10 @@ function CoverageReport({
               {COVERAGE_STATUS_LABELS[point.status]}
             </span>
             {point.missing && <p className="mt-1 text-xs text-muted-foreground">Not checked: {point.missing}</p>}
-            {point.status !== "COVERED" && point.suggested + point.drafted > 0 && (
+            {point.developerOnly && (
+              <p className="mt-1 text-xs text-muted-foreground">Only a developer can check it: {point.developerOnly}</p>
+            )}
+            {point.status === "NEEDS_TEST" && point.suggested + point.drafted > 0 && (
               <p className="mt-1 text-xs text-muted-foreground">
                 Waiting for review:{" "}
                 {[
@@ -180,36 +197,44 @@ function CoverageReport({
         );
       }
       case "testCases":
-        if (point.testCases.length === 0) return <span className="text-muted-foreground">None</span>;
         return (
-          <ul className="space-y-1">
-            {point.testCases.map((testCase) => (
-              <li key={testCase.id}>
-                <button
-                  type="button"
-                  className="flex w-full items-start gap-2 rounded text-left hover:underline"
-                  title="Quick view"
-                  onClick={() => setQuick({ pointId: point.id, caseId: testCase.id })}
-                >
-                  <StatusBadge
-                    status={testCase.status}
-                    label={testCase.tcId}
-                    showIcon={false}
-                    className="shrink-0 font-mono"
-                  />
-                  <span className="min-w-0 flex-1">
-                    {testCase.title}
-                    {(!testCase.full || testCase.edited) && (
-                      <span className="text-xs text-muted-foreground">
-                        {!testCase.full && " · part of it"}
-                        {testCase.edited && " · edited since the check"}
-                      </span>
-                    )}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          <>
+            {point.testCases.length === 0 && <span className="text-muted-foreground">None</span>}
+            <ul className="space-y-1">
+              {point.testCases.map((testCase) => (
+                <li key={testCase.id}>
+                  <button
+                    type="button"
+                    className="flex w-full items-start gap-2 rounded text-left hover:underline"
+                    title="Quick view"
+                    onClick={() => setQuick({ pointId: point.id, caseId: testCase.id })}
+                  >
+                    <StatusBadge
+                      status={testCase.status}
+                      label={testCase.tcId}
+                      showIcon={false}
+                      className="shrink-0 font-mono"
+                    />
+                    <span className="min-w-0 flex-1">
+                      {testCase.title}
+                      {(!testCase.full || testCase.edited) && (
+                        <span className="text-xs text-muted-foreground">
+                          {!testCase.full && " · part of it"}
+                          {testCase.edited && (testCase.linked ? " · edited since it was linked" : " · edited since the check")}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <PointDecision
+              projectId={projectId}
+              point={point}
+              disabled={running || starting}
+              onAnswer={(value) => answer(point, value)}
+            />
+          </>
         );
     }
   };
@@ -220,7 +245,8 @@ function CoverageReport({
         <DialogTitle>Test coverage</DialogTitle>
         <DialogDescription>
           {state ? `What "${state.docTitle}" asks for, and the test cases that check it. ` : ""}
-          Click a test case to read it here. The AI matches them and can be wrong, so check what matters.
+          Click a test case to read it here. The AI decides which points need a test; where it is wrong,
+          change its answer beside the point.
         </DialogDescription>
       </DialogHeader>
 
@@ -256,7 +282,7 @@ function CoverageReport({
                 size="sm"
                 variant="ghost"
                 disabled={starting}
-                title="Forget the earlier answers and judge every point and test case anew. The result can differ."
+                title="Forget the earlier answers and judge every point and test case anew. The result can differ. Your own changes stay."
                 onClick={() => void check(true)}
               >
                 Start over
@@ -299,7 +325,9 @@ function CoverageReport({
         {points.length > 0 && (
           <>
             <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Show">
-              {(["ALL", ...COVERAGE_STATUSES] as const).map((status) => (
+              {(["ALL", ...COVERAGE_STATUSES] as const)
+                .filter((status) => status !== "NOT_NEEDED" || filter === status || countOf(status) > 0)
+                .map((status) => (
                 <Button
                   key={status}
                   size="sm"
@@ -355,13 +383,13 @@ function CoverageReport({
             variant="outline"
             title={
               suggested
-                ? "Accepting them raises the coverage; no new check is needed"
-                : "Check impact suggests new test cases and updates for this document"
+                ? "Accept the ones you want; no new check is needed"
+                : "The AI writes a test case for each point that needs one, for you to accept"
             }
             onClick={onOpenImpact}
           >
             <GitCompare className="mr-2 size-4" />
-            {suggested ? "Review the suggestions" : "Fill the gaps with Check impact"}
+            {suggested ? "Review the suggested test cases" : "Suggest test cases"}
           </Button>
         )}
         <Button variant="outline" onClick={onClose}>
