@@ -9,6 +9,7 @@ import {
   ChevronDown,
   Braces,
   ChevronRight,
+  Clock,
   Download,
   Eye,
   FilePlus2,
@@ -30,6 +31,7 @@ import {
   Trash2,
   Undo2,
   Upload,
+  type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -147,16 +149,27 @@ type DocSort = keyof typeof DOC_SORTS;
 
 const isDocSort = (value: string | null): value is DocSort => value !== null && Object.hasOwn(DOC_SORTS, value);
 
+/** A check of a document: running, or waiting behind the person's other AI jobs. */
+export type CheckState = "waiting" | "running";
+
+const WAITING = "Waiting for its turn";
+
+function CheckIcon({ state, idle: Idle }: { state: CheckState | undefined; idle: LucideIcon }) {
+  if (state === "running") return <Loader2 className="mr-2 size-4 animate-spin" />;
+  const Icon = state === "waiting" ? Clock : Idle;
+  return <Icon className="mr-2 size-4" />;
+}
+
 export function DocumentsPanel({
   projectId,
   projectVersion,
   docs,
   canManage,
   activeDocIds,
-  checkingDocIds,
+  impactChecks,
   hasTestCases,
   onOpenImpact,
-  coveringDocIds,
+  coverageChecks,
   onOpenCoverage,
   startAi,
   onIaImported,
@@ -177,12 +190,12 @@ export function DocumentsPanel({
   /** Being read into requirements now. */
   activeDocIds: Set<string>;
   /** Being checked against the test cases now. */
-  checkingDocIds: Set<string>;
+  impactChecks: Map<string, CheckState>;
   hasTestCases: boolean;
   /** Open what a document changes about the test cases. */
   onOpenImpact: (docId: string) => void;
   /** Documents whose test coverage is being checked. */
-  coveringDocIds: Set<string>;
+  coverageChecks: Map<string, CheckState>;
   /** Open which test cases check each point of a document. */
   onOpenCoverage: (docId: string) => void;
   startAi: StartAi;
@@ -402,13 +415,15 @@ export function DocumentsPanel({
 
   function renderDoc(doc: RequirementDocDto) {
     const reading = activeDocIds.has(doc.id);
-    const checking = checkingDocIds.has(doc.id);
+    /** Works out the coverage too, so while it goes one button stands for both. */
+    const checking = impactChecks.get(doc.id);
     /** Its own button for a development request or a check with suggestions left; the ⋯ menu has it for the rest. */
     const canCheck = canManage && doc.kind !== "PRD" && !doc.iaManaged && (hasTestCases || doc.impactOpen !== null);
-    const showImpact = canCheck && (doc.devRequestId !== null || checking || (doc.impactOpen ?? 0) > 0);
-    const covering = coveringDocIds.has(doc.id);
+    const showImpact = canCheck && (doc.devRequestId !== null || checking !== undefined || (doc.impactOpen ?? 0) > 0);
+    const covering = coverageChecks.get(doc.id);
     const canCover = canManage && doc.kind !== "PRD" && !doc.iaManaged && (hasTestCases || doc.coverage !== null);
-    const showCoverage = canCover && (doc.devRequestId !== null || covering || doc.coverage !== null);
+    const showCoverage =
+      canCover && !checking && (doc.devRequestId !== null || covering !== undefined || doc.coverage !== null);
     return (
       <div key={doc.id} className="flex items-center gap-3 px-4 py-3">
         <FileText className="size-5 shrink-0 text-muted-foreground" />
@@ -471,9 +486,11 @@ export function DocumentsPanel({
             title="Each point of this document and the test cases that check it"
             onClick={() => onOpenCoverage(doc.id)}
           >
-            {covering ? <Loader2 className="mr-2 size-4 animate-spin" /> : <ListChecks className="mr-2 size-4" />}
+            <CheckIcon state={covering} idle={ListChecks} />
             {covering
-              ? "Checking coverage…"
+              ? covering === "waiting"
+                ? WAITING
+                : "Checking coverage…"
               : doc.coverage
                 ? `Coverage ${doc.coverage.covered}/${doc.coverage.total}`
                 : "Coverage"}
@@ -483,13 +500,19 @@ export function DocumentsPanel({
         {showImpact && (
           <Button
             size="sm"
-            variant={(doc.impactOpen ?? 0) > 0 ? "default" : "outline"}
-            title="Which test cases this document changes, makes obsolete or still needs"
+            variant={!checking && (doc.impactOpen ?? 0) > 0 ? "default" : "outline"}
+            title={
+              checking === "waiting"
+                ? "Your AI jobs run one at a time. This check starts when the ones before it finish."
+                : "Which test cases this document changes, makes obsolete or still needs"
+            }
             onClick={() => onOpenImpact(doc.id)}
           >
-            {checking ? <Loader2 className="mr-2 size-4 animate-spin" /> : <GitCompare className="mr-2 size-4" />}
+            <CheckIcon state={checking} idle={GitCompare} />
             {checking
-              ? "Checking impact…"
+              ? checking === "waiting"
+                ? WAITING
+                : "Checking coverage and impact…"
               : (doc.impactOpen ?? 0) > 0
                 ? `Review impact (${doc.impactOpen})`
                 : doc.impactOpen === 0
@@ -536,7 +559,7 @@ export function DocumentsPanel({
                 Read requirements directly (not into the IA)
               </DropdownMenuItem>
             )}
-            {canCover && !showCoverage && (
+            {canCover && !checking && !showCoverage && (
               <DropdownMenuItem onSelect={() => onOpenCoverage(doc.id)}>
                 <ListChecks className="mr-2 size-4" />
                 Test coverage
