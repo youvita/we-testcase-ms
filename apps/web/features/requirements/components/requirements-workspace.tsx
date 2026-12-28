@@ -248,8 +248,11 @@ export function RequirementsWorkspace({
   const checkingDocIds = new Set(
     jobs.filter((job) => isActive(job) && job.kind === "CHECK_IMPACT" && job.docId).map((job) => job.docId!),
   );
+  // An impact check works out the coverage as well.
   const coveringDocIds = new Set(
-    jobs.filter((job) => isActive(job) && job.kind === "CHECK_COVERAGE" && job.docId).map((job) => job.docId!),
+    jobs
+      .filter((job) => isActive(job) && (job.kind === "CHECK_COVERAGE" || job.kind === "CHECK_IMPACT") && job.docId)
+      .map((job) => job.docId!),
   );
   const generating = jobs.some(
     (job) => isActive(job) && job.kind === "GENERATE_TEST_CASES",
