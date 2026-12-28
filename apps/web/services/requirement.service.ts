@@ -908,7 +908,8 @@ export type ReadingTally = {
  * text is clearly the closest (utils/requirement-match.ts). A merely likely
  * match is saved as new with `possibleMatchId` for QA to settle — guessing
  * wrong would move test cases onto the wrong requirement. Links to test cases
- * hang on the row, so updating in place keeps them.
+ * hang on the row, so updating in place keeps them. One whose code is still in
+ * the document (`expect`, or found later) is itself, never another's match.
  *
  * Every requirement the reading touches is marked against the document's
  * current version: ADDED, CHANGED (with the text it had before), UNCHANGED.
@@ -938,7 +939,15 @@ export async function startRequirementReading(docId: string) {
   // A document read for the first time has nothing to compare against.
   const comparing = known.length > 0;
   const matched = new Set<string>();
+  const expected = new Set<string>();
+  /** New requirements saved with a question, and the earlier one each may be. */
+  const asked: { id: string; possibleMatchId: string }[] = [];
   const tally: ReadingTally = { added: 0, changed: 0, unchanged: 0, missing: 0, toConfirm: 0 };
+
+  /** Codes about to be saved, so that none of them is taken for one gone from the document. */
+  function expect(codes: string[]) {
+    for (const code of codes) expected.add(code);
+  }
 
   async function save(item: ExtractedRequirement, position: number) {
     const text: RequirementSnapshot = {
@@ -955,14 +964,15 @@ export async function startRequirementReading(docId: string) {
     if (!match) {
       const verdict = findMatch(
         text,
-        known.filter((row) => row.status === "ACTIVE" && !matched.has(row.id)),
+        known.filter((row) => row.status === "ACTIVE" && !matched.has(row.id) && !expected.has(row.code)),
       );
       if (verdict.kind === "same") match = verdict.candidate;
       if (verdict.kind === "ask") possibleMatchId = verdict.candidate.id;
     }
 
     if (!match) {
-      await prisma.requirement.create({
+      const { id } = await prisma.requirement.create({
+        select: { id: true },
         data: {
           ...text,
           openQuestions: item.openQuestions ?? null,
@@ -975,7 +985,7 @@ export async function startRequirementReading(docId: string) {
         },
       });
       if (comparing) tally.added += 1;
-      if (possibleMatchId) tally.toConfirm += 1;
+      if (possibleMatchId) asked.push({ id, possibleMatchId });
       return;
     }
 
@@ -1023,6 +1033,15 @@ export async function startRequirementReading(docId: string) {
   }
 
   async function finish(): Promise<ReadingTally> {
+    // The earlier one turned up in a later part: they are two requirements.
+    const settled = asked.filter((row) => matched.has(row.possibleMatchId));
+    if (settled.length) {
+      await prisma.requirement.updateMany({
+        where: { id: { in: settled.map((row) => row.id) } },
+        data: { possibleMatchId: null },
+      });
+    }
+    tally.toConfirm = asked.length - settled.length;
     const unseen = known.filter((row) => row.status === "ACTIVE" && !matched.has(row.id));
     if (unseen.length) {
       await prisma.requirement.updateMany({
@@ -1037,5 +1056,5 @@ export async function startRequirementReading(docId: string) {
   /** What the document had before, for telling the AI which codes to reuse. */
   const previous = known.filter((row) => row.status === "ACTIVE");
 
-  return { version, previous, save, finish };
+  return { version, previous, expect, save, finish };
 }

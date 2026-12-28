@@ -327,6 +327,7 @@ defineJob("EXTRACT_REQUIREMENTS", async (job) => {
 
       // Cancelled: earlier parts stay saved; this one is not.
       throwIfCancelled();
+      reading.expect(items.map((item) => item.code));
       for (const item of items) await reading.save(item, position++);
       found += items.length;
       taken.push(...items.map((item) => item.code));

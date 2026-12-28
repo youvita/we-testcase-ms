@@ -577,7 +577,9 @@ export async function applyIaProposal(
   }
 
   const reading = await startRequirementReading(doc.id);
-  for (const [position, requirement] of iaRequirements(items).entries()) {
+  const requirements = iaRequirements(items);
+  reading.expect(requirements.map((requirement) => requirement.code));
+  for (const [position, requirement] of requirements.entries()) {
     await reading.save(requirement, position);
   }
   const tally = await reading.finish();
