@@ -366,8 +366,10 @@ one once its draft is accepted too, and one moved to the Trash stops counting. A
 point says how many suggestions and drafts still wait for review.
 
 It is a report: it changes no case, link or requirement. Other drafts, and cases
-added or edited by hand since, count after *Check again*, which checks only the
-coverage and leaves the suggestions alone. A document checked before impact and
+added or edited by hand since, count after *Check again*. That reads only those
+cases: a point keeps its answer while the document and its cases stay the same,
+so checking twice gives the same result, and the suggestions are left alone.
+*Start over* judges everything anew, for when an answer is wrong. A document checked before impact and
 coverage were one needs *Check coverage* once.
 
 ### Key cases

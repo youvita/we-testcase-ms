@@ -27,13 +27,16 @@ import {
 
 import {
   VISIBLE_ONLY,
+  addMatch,
   askForAnswer,
   askForList,
   batchCases,
   caseSelect,
   casesListing,
   hashOf,
+  judgeParts,
   judgeTogether,
+  keepAnswers,
   listPoints,
   matchSchema,
   placeOf,
@@ -48,6 +51,7 @@ import {
 import { defineJob, enqueueJob, listJobs } from "./ai-job.service";
 import { SUB_MODULE_RULE, draftReplySchema, moduleOutline } from "./ai-requirements.service";
 import { addRequirementQuestions } from "./case-questions.service";
+import { latestCoverage } from "./doc-coverage.service";
 
 /**
  * "Check impact": which test cases a document changes.
@@ -349,14 +353,19 @@ defineJob(KIND, async (job) => {
 
   return async ({ token, progress, setResult, throwIfCancelled, signal }) => {
     const readAt = new Date().toISOString();
-    const cases = await prisma.testCase.findMany({
-      where: { projectId },
-      orderBy: { tcId: "asc" },
-      select: caseSelect,
-    });
+    const [cases, latest] = await Promise.all([
+      prisma.testCase.findMany({
+        where: { projectId },
+        orderBy: { tcId: "asc" },
+        select: { ...caseSelect, updatedAt: true },
+      }),
+      latestCoverage({ projectId, docId: job.docId! }),
+    ]);
+    // Its own suggestions replace the last ones, so nothing waits for those.
+    const kept = keepAnswers(latest.get(job.docId!), doc.version, cases, { waiting: false });
     const batches = batchCases(cases);
     // The last step is the new scenarios, and whether partial cases add up.
-    const steps = pointCalls(doc.content) + batches.length + 1;
+    const steps = (kept ? 0 : pointCalls(doc.content)) + batches.length + 1;
     let done = 0;
     const step = async () => {
       throwIfCancelled();
@@ -372,12 +381,14 @@ defineJob(KIND, async (job) => {
     const ask: Ask = (prompt) =>
       askClaude({ token, signal, model: input.model, maxTokens: 32_000, system: SYSTEM, prompt });
 
-    const points = await listPoints(ask, doc, step);
+    const points = kept?.points ?? (await listPoints(ask, doc, step));
+    const regrouped = kept?.regrouped ?? new Set<string>();
+    const read: Record<string, string[]> = {};
     const pointById = new Map(points.map((point) => [point.id, point]));
     const items: StoredItem[] = [];
     const checked: StoredResult["checked"] = [];
     /** Each case as it will read once its suggestion is accepted. */
-    const rows = new Map(cases.map((row) => [row.id, row]));
+    const rows = new Map<string, CaseRow>(cases.map((row) => [row.id, row]));
 
     for (const batch of batches) {
       const answer = await askForAnswer(ask, readCasesPrompt(doc, points, batch), (reply) => ({
@@ -424,25 +435,50 @@ defineJob(KIND, async (job) => {
         if (after) rows.set(row.id, { ...row, ...after });
       }
 
+      // A case this check rewrites or drops is judged by that; any other whose
+      // text was judged before keeps its answer.
+      const settled = new Set<string>();
+      /** Point and case pairs the text already checked at the last check. */
+      const already = new Set<string>();
+      for (const row of batch) {
+        const item = answered.get(row.id);
+        read[row.id] = [...new Set([...(kept?.read[row.id] ?? []), hashOf(row), hashOf(rows.get(row.id)!)])];
+        const replaced = item?.action === "REMOVE" || hashOf(rows.get(row.id)!) !== hashOf(row);
+        if (!replaced) {
+          if (kept?.judged.has(row.id)) settled.add(row.id);
+          continue;
+        }
+        for (const point of points) {
+          const left = point.matches.filter((match) => match.testCaseId !== row.id);
+          if (left.length === point.matches.length) continue;
+          point.matches = left;
+          regrouped.add(point.id);
+          already.add(`${point.id} ${row.id}`);
+        }
+      }
+
       for (const found of answer.matches) {
         const point = pointById.get(found.point);
         const row = byTcId.get(found.tcId);
         // A point or case it was not shown, or a pair it already answered for.
-        if (!point || !row || point.matches.some((match) => match.testCaseId === row.id)) continue;
+        if (!point || !row || settled.has(row.id) || point.matches.some((match) => match.testCaseId === row.id)) continue;
         const item = answered.get(row.id);
         if (item?.action === "REMOVE") continue;
         const full = found.covers === "FULL";
         // Only a new text can make a case check what it did not before.
         const rewritten = item?.after && !sameText(item.before!, item.after);
-        point.matches.push({
-          testCaseId: row.id,
-          textHash: hashOf(rows.get(row.id)!),
-          full,
-          missing: full ? "" : found.missing,
-          ...(rewritten
-            ? { suggestion: { itemId: item.id, beforeHash: found.already ? hashOf(row) : null, isNew: false } }
-            : {}),
-        });
+        const before = found.already || already.has(`${point.id} ${row.id}`) ? hashOf(row) : null;
+        addMatch(
+          point,
+          {
+            testCaseId: row.id,
+            textHash: hashOf(rows.get(row.id)!),
+            full,
+            missing: full ? "" : found.missing,
+            ...(rewritten ? { suggestion: { itemId: item.id, beforeHash: before, isNew: false } } : {}),
+          },
+          regrouped,
+        );
       }
       checked.push(...batch.map((row) => ({ tcId: row.tcId, title: row.title })));
       await step();
@@ -456,9 +492,7 @@ defineJob(KIND, async (job) => {
       );
     const inParts = (point: StoredPoint) => point.matches.length > 1 && !point.matches.some((match) => match.full);
 
-    const partial = points.filter(inParts);
-    const verdicts = await judgeTogether(ask, doc.title, partial, casesOf);
-    for (const point of partial) point.together = verdicts.get(point.id)!;
+    await judgeParts(ask, doc.title, points, regrouped, (id) => rows.get(id)!);
     throwIfCancelled();
 
     const gaps = points.filter((point) => plannedCoverage(point).status !== "COVERED");
@@ -555,7 +589,7 @@ defineJob(KIND, async (job) => {
       for (const point of joined) point.withNew = withNew.get(point.id)!;
     }
 
-    const coverage: StoredCoverage = { docVersion: doc.version, checked: cases.length, readAt, points };
+    const coverage: StoredCoverage = { docVersion: doc.version, checked: cases.length, readAt, points, read };
     const result: StoredResult = { docVersion: doc.version, checked, items, coverage };
     throwIfCancelled();
     await setResult(result as unknown as Prisma.InputJsonValue);
@@ -569,9 +603,9 @@ defineJob(KIND, async (job) => {
     const tested = points.length
       ? ` ${now} of ${points.length} points covered${planned > now ? `, ${planned} once the suggestions are accepted` : ""}.`
       : "";
-    const read = `Checked ${plural(cases.length, "test case")} against "${doc.title}"`;
-    if (items.length === 0) return `${read}: none is affected, and no new scenario is needed.${tested}`;
-    return `${read}: ${count("UPDATE")} to update, ${count("REMOVE")} no longer needed, ${count("ADD")} new.${tested} Review them before anything changes.`;
+    const lead = `Checked ${plural(cases.length, "test case")} against "${doc.title}"`;
+    if (items.length === 0) return `${lead}: none is affected, and no new scenario is needed.${tested}`;
+    return `${lead}: ${count("UPDATE")} to update, ${count("REMOVE")} no longer needed, ${count("ADD")} new.${tested} Review them before anything changes.`;
   };
 });
 

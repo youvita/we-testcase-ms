@@ -5,7 +5,7 @@ import { askClaude } from "@/lib/claude";
 import { prisma } from "@/lib/prisma";
 import type { SessionUser } from "@/lib/session";
 import { readDevRequest } from "@/utils/dev-request";
-import { plannedCoverage, pointCoverage, type StoredCoverage, type StoredPoint } from "@/utils/doc-coverage";
+import { pointCoverage, type StoredCoverage, type StoredPoint } from "@/utils/doc-coverage";
 import {
   coverageCheckSchema,
   type AiJobDto,
@@ -16,12 +16,14 @@ import {
 
 import {
   VISIBLE_ONLY,
+  addMatch,
   askForList,
   batchCases,
   caseSelect,
   casesListing,
   hashOf,
-  judgeTogether,
+  judgeParts,
+  keepAnswers,
   listPoints,
   matchSchema,
   pointCalls,
@@ -44,7 +46,9 @@ import { latestCoverage } from "./doc-coverage.service";
  * "Check impact", which runs when a development request is uploaded, works the
  * coverage out while it reads the same cases (ai-impact.service.ts). The check
  * here is for doing it again on its own, once cases were added or edited, and
- * leaves the impact's suggestions as they are.
+ * leaves the impact's suggestions as they are. It keeps the last answers for
+ * what did not change and reads only new and edited cases, unless told to
+ * start over (keepAnswers).
  */
 
 const KIND = "CHECK_COVERAGE";
@@ -115,16 +119,22 @@ defineJob(KIND, async (job) => {
   if (!doc) throw notFound("Document");
   const projectId = job.projectId;
 
-  return async ({ token, progress, setResult, throwIfCancelled, signal }) => {
+  return async ({ jobId, token, progress, setResult, throwIfCancelled, signal }) => {
     const readAt = new Date().toISOString();
-    const cases = await prisma.testCase.findMany({
-      where: { projectId },
-      orderBy: { tcId: "asc" },
-      select: caseSelect,
-    });
-    const batches = batchCases(cases);
+    const [cases, latest] = await Promise.all([
+      prisma.testCase.findMany({
+        where: { projectId },
+        orderBy: { tcId: "asc" },
+        select: { ...caseSelect, updatedAt: true },
+      }),
+      input.fresh ? null : latestCoverage({ projectId, docId: job.docId! }),
+    ]);
+    const last = latest?.get(job.docId!);
+    const kept = keepAnswers(last, doc.version, cases, { waiting: true });
+    const unread = kept ? cases.filter((row) => !kept.judged.has(row.id)) : cases;
+    const batches = batchCases(unread);
     // The last step is whether partial cases add up.
-    const steps = pointCalls(doc.content) + batches.length + 1;
+    const steps = (kept ? 0 : pointCalls(doc.content)) + batches.length + 1;
     let done = 0;
     const step = async () => {
       throwIfCancelled();
@@ -134,7 +144,10 @@ defineJob(KIND, async (job) => {
     const ask = (prompt: string) =>
       askClaude({ token, signal, model: input.model, maxTokens: 32_000, system: SYSTEM, prompt });
 
-    const points = await listPoints(ask, { ...doc, devRequest: readDevRequest(doc.content) !== null }, step);
+    const points =
+      kept?.points ?? (await listPoints(ask, { ...doc, devRequest: readDevRequest(doc.content) !== null }, step));
+    const read = { ...kept?.read };
+    const regrouped = kept?.regrouped ?? new Set<string>();
 
     if (points.length > 0) {
       const byId = new Map(points.map((point) => [point.id, point]));
@@ -146,28 +159,48 @@ defineJob(KIND, async (job) => {
           // A point or case it was not shown, or a pair it already answered for.
           if (!point || !row || point.matches.some((match) => match.testCaseId === row.id)) continue;
           const full = found.covers === "FULL";
-          point.matches.push({ testCaseId: row.id, textHash: hashOf(row), full, missing: full ? "" : found.missing });
+          addMatch(
+            point,
+            { testCaseId: row.id, textHash: hashOf(row), full, missing: full ? "" : found.missing },
+            regrouped,
+          );
         }
+        for (const row of batch) read[row.id] = [hashOf(row)];
         await step();
       }
 
-      const rows = new Map(cases.map((row) => [row.id, row]));
-      const partial = points.filter((point) => point.matches.length > 1 && !point.matches.some((match) => match.full));
-      const verdicts = await judgeTogether(ask, doc.title, partial, (point) =>
-        point.matches.map((match) => rows.get(match.testCaseId)!),
-      );
-      for (const point of partial) point.together = verdicts.get(point.id)!;
+      // A case with an update waiting was matched by its new text.
+      const rows = new Map<string, CaseRow>(cases.map((row) => [row.id, row]));
+      for (const match of points.flatMap((point) => point.matches)) {
+        const after = match.suggestion && last?.items.get(match.suggestion.itemId)?.after;
+        if (after && match.testCaseId) rows.set(match.testCaseId, { ...rows.get(match.testCaseId)!, ...after });
+      }
+      await judgeParts(ask, doc.title, points, regrouped, (id) => rows.get(id)!);
     }
 
-    const result: StoredCoverage = { docVersion: doc.version, checked: cases.length, readAt, points };
+    const result: StoredCoverage = {
+      docVersion: doc.version,
+      checked: cases.length,
+      readAt,
+      points,
+      read,
+      ...(kept && last?.impactJobId ? { impactJobId: last.impactJobId } : {}),
+    };
     throwIfCancelled();
     await setResult(result as unknown as Prisma.InputJsonValue);
     await progress(steps, steps);
 
     if (points.length === 0) return `"${doc.title}" says nothing a tester could check.`;
-    const statuses = points.map((point) => plannedCoverage(point).status);
+    // As it stands, not as it would with every suggestion accepted.
+    const now = (await latestCoverage({ projectId, docId: job.docId!, jobId })).get(job.docId!)!.points;
+    const statuses = now.map((point) => pointCoverage(point).status);
     const count = (status: (typeof statuses)[number]) => statuses.filter((one) => one === status).length;
-    return `"${doc.title}": ${count("COVERED")} of ${points.length} points covered, ${count("PARTLY")} partly, ${count("MISSING")} missing.`;
+    const what = !kept
+      ? ""
+      : unread.length === 0
+        ? " No test case was added or edited since the last check."
+        : ` Read ${unread.length} new or edited test case${unread.length === 1 ? "" : "s"}; the rest is as before.`;
+    return `"${doc.title}": ${count("COVERED")} of ${points.length} points covered, ${count("PARTLY")} partly, ${count("MISSING")} missing.${what}`;
   };
 });
 
@@ -197,7 +230,7 @@ export async function getDocCoverage(docId: string): Promise<DocCoverageDto> {
           select: { ...caseSelect, status: true, platform: true },
         })
       : [],
-    prisma.testCase.count({ 
+    prisma.testCase.count({
       where: { projectId, createdAt: { gt: new Date(result.readAt) }, id: { notIn: result.madeFromIt } },
     }),
   ]);

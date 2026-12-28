@@ -74,8 +74,8 @@ const MATCHES = {
 };
 const TOGETHER = { points: [{ point: "P2", full: true, missing: "" }] };
 
-async function run(docId: string, user: SessionUser) {
-  const { id } = await startCoverageCheck(docId, user, {});
+async function run(docId: string, user: SessionUser, fresh = false) {
+  const { id } = await startCoverageCheck(docId, user, { fresh });
   return vi.waitFor(
     async () => {
       const row = await prisma.aiJob.findUniqueOrThrow({ where: { id } });
@@ -151,9 +151,55 @@ describe("a document's test coverage", () => {
     replies.push(POINTS, MATCHES, TOGETHER);
     await run(docId, user);
     replies.push(POINTS, { matches: [{ point: "P1", tcId: "TC-1", covers: "MAYBE" }] });
-    const failed = await run(docId, user);
+    const failed = await run(docId, user, true);
     expect(failed).toMatchObject({ status: "FAILED" });
     expect((await statuses(docId))[0]).toEqual(["COVERED", ""]);
+  });
+
+  it("gives the same answer when nothing changed, however often it is asked", async () => {
+    const { docId, user } = await setup();
+    replies.push(POINTS, MATCHES, { points: [{ point: "P2", full: false, missing: "the count" }] });
+    await run(docId, user);
+    const first = (await getDocCoverage(docId)).report!.points;
+    for (let n = 0; n < 3; n += 1) {
+      const job = await run(docId, user);
+      expect(job.error).toBeNull();
+      expect(job.summary).toContain("No test case was added or edited");
+      expect((await getDocCoverage(docId)).report!.points).toEqual(first);
+    }
+    expect(prompts).toHaveLength(3);
+  });
+
+  it("reads only new and edited cases, and keeps the other answers", async () => {
+    const { docId, user, message, add } = await setup();
+    replies.push(POINTS, MATCHES, TOGETHER);
+    await run(docId, user);
+    await add("TC-4", "Email on lock");
+    await prisma.testCase.update({ where: { id: message.id }, data: { expectedResult: "Something else." } });
+    replies.push({ matches: [{ point: "P3", tcId: "TC-4", covers: "FULL", missing: "" }] });
+    const job = await run(docId, user);
+    expect(job.summary).toContain("Read 2 new or edited test cases");
+    expect(prompts).toHaveLength(4);
+    expect(prompts[3]).toContain("TC-4");
+    expect(prompts[3]).toContain("TC-3");
+    expect(prompts[3]).not.toContain("=== TC-1");
+    expect(prompts[3]).toContain("P1: The OTP expires after 3 minutes");
+    expect(await statuses(docId)).toEqual([["COVERED", ""], ["PARTLY", "the message"], ["COVERED", ""]]);
+    expect((await getDocCoverage(docId)).report!.added).toBe(0);
+  });
+
+  it("starts over when asked, or when the document changed", async () => {
+    const { docId, user } = await setup();
+    replies.push(POINTS, MATCHES, TOGETHER);
+    await run(docId, user);
+    replies.push({ points: [{ section: "", text: "Another reading", quote: "" }] });
+    await run(docId, user, true).catch(() => null);
+    expect(prompts[3]).toContain("List every point");
+    replies.length = 0;
+    await prisma.requirementDoc.update({ where: { id: docId }, data: { version: 2 } });
+    replies.push(POINTS, MATCHES, TOGETHER);
+    await run(docId, user);
+    expect(await statuses(docId)).toHaveLength(3);
   });
 
   it("refuses a PRD, and a project with no cases", async () => {

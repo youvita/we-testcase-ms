@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import type { ImpactText } from "@wetestcase/dto";
 import { settlePoints, type SettledPoint, type StoredCoverage, type SuggestionState } from "@/utils/doc-coverage";
 
 /**
@@ -11,7 +12,14 @@ import { settlePoints, type SettledPoint, type StoredCoverage, type SuggestionSt
 /** The parts of a CHECK_IMPACT result the coverage depends on (ai-impact.service.ts). */
 type ImpactPart = {
   coverage?: StoredCoverage;
-  items?: { id: string; decision: SuggestionState["decision"]; draftId?: string | null }[];
+  items?: ImpactItem[];
+};
+type ImpactItem = {
+  id: string;
+  decision: SuggestionState["decision"];
+  draftId?: string | null;
+  before: ImpactText | null;
+  after: ImpactText | null;
 };
 
 export type LatestCoverage = Omit<StoredCoverage, "points"> & {
@@ -19,14 +27,21 @@ export type LatestCoverage = Omit<StoredCoverage, "points"> & {
   points: SettledPoint[];
   /** Cases made from this check's own suggestions. */
   madeFromIt: string[];
+  /** The suggestions its matches depend on, by id. */
+  items: Map<string, ImpactItem>;
 };
 
-export async function latestCoverage(where: { projectId: string; docId?: string }): Promise<Map<string, LatestCoverage>> {
+export async function latestCoverage(where: {
+  projectId: string;
+  docId?: string;
+  /** This check, also while it is finishing, instead of the latest. */
+  jobId?: string;
+}): Promise<Map<string, LatestCoverage>> {
   const jobs = await prisma.aiJob.findMany({
     where: {
       projectId: where.projectId,
       docId: where.docId ?? { not: null },
-      status: "SUCCEEDED",
+      ...(where.jobId ? { id: where.jobId } : { status: "SUCCEEDED" }),
       OR: [
         { kind: "CHECK_COVERAGE" },
         // Impact checks from before they covered this have none.
@@ -35,14 +50,26 @@ export async function latestCoverage(where: { projectId: string; docId?: string 
     },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     distinct: ["docId"],
-    select: { docId: true, kind: true, result: true, finishedAt: true, createdAt: true },
+    select: { id: true, docId: true, kind: true, result: true, finishedAt: true, createdAt: true },
   });
-  const checks = jobs.flatMap((job) => {
+  const loaded = jobs.flatMap((job) => {
     if (!job.result) return [];
     const impact = job.kind === "CHECK_IMPACT" ? (job.result as unknown as ImpactPart) : null;
-    const stored = impact ? impact.coverage! : (job.result as unknown as StoredCoverage);
-    return [{ docId: job.docId!, finishedAt: job.finishedAt ?? job.createdAt, stored, items: impact?.items ?? [] }];
+    const stored = impact ? { ...impact.coverage!, impactJobId: job.id } : (job.result as unknown as StoredCoverage);
+    return [{ docId: job.docId!, finishedAt: job.finishedAt ?? job.createdAt, stored, items: impact?.items }];
   });
+  const impactIds = loaded.flatMap(({ stored, items }) => (!items && stored.impactJobId ? [stored.impactJobId] : []));
+  const itemsOf = new Map(
+    impactIds.length
+      ? (await prisma.aiJob.findMany({ where: { id: { in: impactIds } }, select: { id: true, result: true } })).map(
+          (job) => [job.id, (job.result as unknown as ImpactPart | null)?.items ?? []],
+        )
+      : [],
+  );
+  const checks = loaded.map((check) => ({
+    ...check,
+    items: check.items ?? itemsOf.get(check.stored.impactJobId ?? "") ?? [],
+  }));
 
   const draftIds = checks.flatMap(({ items }) => items.flatMap((item) => (item.draftId ? [item.draftId] : [])));
   const drafts = new Map(
@@ -82,7 +109,13 @@ export async function latestCoverage(where: { projectId: string; docId?: string 
       );
       return [
         docId,
-        { ...stored, finishedAt, points: settlePoints(stored.points, states, exists), madeFromIt: madeFrom(items) },
+        {
+          ...stored,
+          finishedAt,
+          points: settlePoints(stored.points, states, exists),
+          madeFromIt: madeFrom(items),
+          items: new Map(items.map((item) => [item.id, item])),
+        },
       ];
     }),
   );

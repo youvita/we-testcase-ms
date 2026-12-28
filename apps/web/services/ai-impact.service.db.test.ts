@@ -306,9 +306,48 @@ describe("the coverage an impact check works out", () => {
   it("gives way to a later check of the coverage alone, which keeps the suggestions", async () => {
     const { project, docId, user } = await checked();
     replies.push({ points: [point("One thing")] }, { matches: [{ point: "P1", tcId: "TC-3", covers: "FULL", missing: "" }] });
-    await finished((await startCoverageCheck(docId, user, {})).id);
+    await finished((await startCoverageCheck(docId, user, { fresh: true })).id);
     const [doc] = await listRequirementDocs(project.id);
     expect(doc).toMatchObject({ coverage: { covered: 1, total: 1 }, impactOpen: 3 });
+  });
+
+  it("keeps its answers, and what waits for review, when the coverage is checked again", async () => {
+    const { project, docId, jobId, user, idOf } = await checked();
+    const before = await coverage(docId);
+    const again = async () => {
+      const job = await finished((await startCoverageCheck(docId, user, {})).id);
+      expect(job.error).toBeNull();
+      return job;
+    };
+    expect((await again()).summary).toContain("1 of 4 points covered");
+    await again();
+    expect(prompts).toHaveLength(4);
+    expect(await coverage(docId)).toEqual(before);
+
+    // The suggestions still raise it, though the coverage is from a later check.
+    await decideImpact(docId, user, { jobId, itemIds: [idOf("UPDATE"), idOf("ADD")], action: "accept" });
+    await prisma.requirement.updateMany({ data: { verifiedAt: new Date() } });
+    const draft = await prisma.testCaseDraft.findFirstOrThrow();
+    await reviewDrafts(project.id, user.id, { ids: [draft.id], action: "accept" });
+    const covered = ["COVERED", "COVERED", "COVERED", "COVERED"];
+    expect((await coverage(docId)).map(([status]) => status)).toEqual(covered);
+    // The new case is read for the other points; what was covered stays covered.
+    replies.push({ matches: [] });
+    expect((await again()).summary).toContain("4 of 4 points covered");
+    expect((await coverage(docId)).map(([status]) => status)).toEqual(covered);
+  });
+
+  it("keeps the points and answers when the impact is checked again", async () => {
+    const { docId, user, jobId, idOf } = await checked();
+    await decideImpact(docId, user, { jobId, itemIds: [idOf("UPDATE")], action: "accept" });
+    // The AI wavers: this time TC-1 checks nothing, and TC-3 checks P3.
+    replies.push(
+      { affected: [], matches: [{ point: "P3", tcId: "TC-3", covers: "PART", missing: "?" }] },
+      { newCases: [] },
+    );
+    const job = await finished((await startImpactCheck(docId, user, {})).id);
+    expect(job.error).toBeNull();
+    expect((await coverage(docId)).map(([status]) => status)).toEqual(["COVERED", "PARTLY", "MISSING", "COVERED"]);
   });
 
   it("leaves alone an impact check from before it covered this", async () => {

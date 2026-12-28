@@ -132,10 +132,10 @@ function CoverageReport({
 
   const layout = useColumnLayout("wtc:doc-coverage-layout", COLUMNS);
 
-  async function check() {
+  async function check(fresh = false) {
     setStarting(true);
     await startAi(async () => {
-      const started = await api.post<AiJobDto>(url, {});
+      const started = await api.post<AiJobDto>(url, { fresh });
       setJob(started);
       return started;
     });
@@ -251,9 +251,21 @@ function CoverageReport({
                 <>Not checked yet. The AI lists what the document asks for and reads {plural(state.caseCount, "test case")} against it.</>
               )}
             </p>
+            {!running && report && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={starting}
+                title="Forget the earlier answers and judge every point and test case anew. The result can differ."
+                onClick={() => void check(true)}
+              >
+                Start over
+              </Button>
+            )}
             {!running && (
               <Button
                 size="sm"
+                title={report ? "Reads only test cases added or edited since. Everything else keeps its answer." : undefined}
                 variant={report && !outdated && report.added === 0 ? "outline" : "default"}
                 disabled={starting}
                 onClick={() => void check()}

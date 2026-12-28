@@ -287,6 +287,8 @@ export type ImpactCheckInput = z.input<typeof impactCheckSchema>;
 
 /** Match a document's points with the test cases that check them. */
 export const coverageCheckSchema = z.object({
+  /** Judge everything anew, instead of keeping the answers for what did not change. */
+  fresh: z.boolean().optional(),
   /** Blank means the server's default model. */
   model: z.enum(AI_MODELS).optional(),
 });

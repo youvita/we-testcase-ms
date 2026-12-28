@@ -45,6 +45,13 @@ export type StoredCoverage = {
   /** When the cases were read. */
   readAt: string;
   points: StoredPoint[];
+  /**
+   * Hashes of the text each case was judged by, by case id, so the next check
+   * reads only what is new or edited. Absent on older checks.
+   */
+  read?: Record<string, string[]>;
+  /** CHECK_COVERAGE: the impact check whose waiting suggestions its matches depend on. */
+  impactJobId?: string;
 };
 
 /** What became of the suggestions a match can depend on. */
