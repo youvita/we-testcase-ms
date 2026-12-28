@@ -72,6 +72,11 @@ group("reading Ask AI's answer", () => {
     );
   });
 
+  it("reads Negative as a label, not a test type", () => {
+    const reply = '```action\n{"type":"create_test_case","projectId":"p1","moduleName":"Login","title":"A wrong code is rejected","testType":"NEGATIVE"}\n```';
+    expect(splitReply(reply)[0]).toMatchObject({ kind: "action", action: { testType: "FUNCTIONAL", polarity: "NEGATIVE" } });
+  });
+
   it("lets every field be changed before confirming, and asks the person for a new user's password", () => {
     const action = { type: "create_user" as const, name: "Tester Boom", username: "tboom", email: "tboom@example.com", role: "QA" as const };
     const card = describe(action, {}, []);

@@ -187,6 +187,7 @@ describe("the results report's case sheets", () => {
       },
     });
 
+    await prisma.testCase.update({ where: { id: api.id }, data: { polarity: "NEGATIVE" } });
     const cases = await buildExcelReport(project.id, "cases");
     expect(sheet(cases, "Test Cases")[0]).toEqual([
       "TC ID",
@@ -196,6 +197,7 @@ describe("the results report's case sheets", () => {
       "Steps",
       "Expected Result",
       "Test Type",
+      "Pos / Neg",
       "Priority",
       "Status",
       "Remarks",
@@ -221,6 +223,7 @@ describe("the results report's case sheets", () => {
       title: "Token is issued for valid credentials",
       platform: "API",
       subModule: "Token",
+      polarity: "NEGATIVE",
     });
   });
 });

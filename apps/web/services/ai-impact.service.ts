@@ -36,6 +36,8 @@ import {
   type Platform,
   type Priority,
   type TestType,
+  type CasePolarity,
+  splitNegativeType,
 } from "@wetestcase/dto";
 
 import {
@@ -63,7 +65,7 @@ import {
   type CaseRow,
 } from "./ai-doc-check.service";
 import { defineJob, enqueueJob, listJobs } from "./ai-job.service";
-import { SUB_MODULE_RULE, draftReplySchema, moduleOutline } from "./ai-requirements.service";
+import { POLARITY_RULE, SUB_MODULE_RULE, draftReplySchema, moduleOutline } from "./ai-requirements.service";
 import { addRequirementQuestions } from "./case-questions.service";
 import { latestCoverage } from "./doc-coverage.service";
 import { currentIaItems } from "./ia.service";
@@ -110,6 +112,8 @@ type StoredItem = Omit<ImpactItemDto, "stale" | "tcIdStart"> & {
     module: string;
     subModule: string | null;
     testType: TestType;
+    /** Missing on one written before drafts had it. */
+    polarity?: CasePolarity | null;
     priority: Priority;
     platform: Platform;
     /** The IA item it tests, which numbers it. */
@@ -319,7 +323,9 @@ Rules:
 - ${SUB_MODULE_RULE}
 - platform: one of ${options.platforms.join(", ")}.
 - steps: an array of concrete steps with their test data. expectedResult: what the tester sees, with the document's exact values.
-- testType: FUNCTIONAL unless another type clearly fits. priority: one of ${PRIORITIES.join(", ")}, by business impact.
+- testType: FUNCTIONAL unless another type clearly fits.
+- ${POLARITY_RULE}
+- priority: one of ${PRIORITIES.join(", ")}, by business impact.
 - openQuestions: what the PO has to settle first, one per line starting "- "; empty when nothing is open.
 ${REQUIREMENT_CODES_RULE(doc)}${
   options.ia
@@ -330,7 +336,7 @@ ${REQUIREMENT_CODES_RULE(doc)}${
 - Write in ${doc.devRequest ? "English" : "the language of the existing cases"}.
 
 Answer with JSON only, in exactly this shape:
-{"newCases":[{"reason":"","points":[{"point":"P1","covers":"FULL","missing":""}],"requirementCodes":[""],${options.ia ? '"iaItem":"",' : ""}"module":"","subModule":"","platform":"","title":"","preconditions":"","steps":[""],"expectedResult":"","openQuestions":"","testType":"FUNCTIONAL","priority":"MEDIUM"}]}`;
+{"newCases":[{"reason":"","points":[{"point":"P1","covers":"FULL","missing":""}],"requirementCodes":[""],${options.ia ? '"iaItem":"",' : ""}"module":"","subModule":"","platform":"","title":"","preconditions":"","steps":[""],"expectedResult":"","openQuestions":"","testType":"FUNCTIONAL","polarity":"POSITIVE","priority":"MEDIUM"}]}`;
 }
 
 /** A field's new text; null or left out means it stays. Steps may come as a list. */
@@ -630,6 +636,7 @@ defineJob(KIND, async (job) => {
               subModule,
               iaCode: placed ? iaItem!.code : null,
               testType: found.testType,
+              polarity: found.polarity,
               priority: found.priority,
               platform: found.platform && platforms.includes(found.platform) ? found.platform : (platforms[0] ?? "WEB"),
             },
@@ -823,6 +830,7 @@ export async function decideImpact(
               data: { deletedAt: new Date(), deletedById: user.id },
             });
           } else {
+            const labels = splitNegativeType(item.draft!) as NonNullable<StoredItem["draft"]>;
             const { id } = await tx.testCaseDraft.create({
               data: {
                 projectId: doc.projectId,
@@ -836,7 +844,8 @@ export async function decideImpact(
                 steps: item.after!.steps || null,
                 expectedResult: item.after!.expectedResult || null,
                 openQuestions: addQuestions(null, item.questions.join("\n")),
-                testType: item.draft!.testType,
+                testType: labels.testType,
+                polarity: labels.polarity ?? null,
                 priority: item.draft!.priority,
                 platform: item.draft!.platform,
                 requirementIds,

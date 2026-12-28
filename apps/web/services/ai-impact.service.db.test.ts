@@ -304,6 +304,16 @@ describe("the coverage an impact check works out", () => {
     expect((await getDocCoverage(docId)).report!.points[2]).toMatchObject({ status: "COVERED" });
   });
 
+  it("accepts a suggestion written while Negative was a test type as a negative case", async () => {
+    const { docId, user, jobId, idOf } = await checked();
+    const job = await prisma.aiJob.findUniqueOrThrow({ where: { id: jobId } });
+    const result = job.result as { items: { action: string; draft: Record<string, unknown> | null }[] };
+    for (const item of result.items) if (item.draft) item.draft = { ...item.draft, testType: "NEGATIVE", polarity: undefined };
+    await prisma.aiJob.update({ where: { id: jobId }, data: { result: JSON.parse(JSON.stringify(result)) } });
+    await decideImpact(docId, user, { jobId, itemIds: [idOf("ADD")], action: "accept" });
+    expect(await prisma.testCaseDraft.findFirstOrThrow()).toMatchObject({ testType: "FUNCTIONAL", polarity: "NEGATIVE" });
+  });
+
   it("leaves an accepted new case for the PO when QA accepts it", async () => {
     const { docId, user, jobId, idOf } = await checked();
     await prisma.requirement.updateMany({ data: { verifiedAt: new Date() } });

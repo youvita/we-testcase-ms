@@ -89,10 +89,10 @@ export function isProgressFixStatus(fixStatus: FixStatus) {
 // Test type / priority / project status
 // ---------------------------------------------------------------------------
 
+/** What kind of test it is. Positive or negative is apart: see CASE_POLARITIES. */
 export const TEST_TYPES = [
   "FUNCTIONAL",
   "UI",
-  "NEGATIVE",
   "INTEGRATION",
   "REGRESSION",
   "PERFORMANCE",
@@ -111,6 +111,16 @@ export type Priority = (typeof PRIORITIES)[number];
 export const CASE_POLARITIES = ["POSITIVE", "NEGATIVE"] as const;
 export type CasePolarity = (typeof CASE_POLARITIES)[number];
 export const CASE_POLARITY_LABELS: Record<CasePolarity, string> = { POSITIVE: "Positive", NEGATIVE: "Negative" };
+
+/**
+ * NEGATIVE used to be a test type. A case written then, or by a model that
+ * still says so, is a functional one labelled negative.
+ */
+export function splitNegativeType(value: unknown): unknown {
+  if (!value || typeof value !== "object" || !("testType" in value) || value.testType !== "NEGATIVE") return value;
+  const polarity = "polarity" in value ? value.polarity : null;
+  return { ...value, testType: "FUNCTIONAL", polarity: polarity ?? "NEGATIVE" };
+}
 
 /**
  * Where a case is tested. Not a test type: an API case can be functional,

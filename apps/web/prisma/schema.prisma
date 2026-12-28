@@ -42,7 +42,6 @@ enum ProjectStatus {
 enum TestType {
   FUNCTIONAL
   UI
-  NEGATIVE
   INTEGRATION
   REGRESSION
   PERFORMANCE
@@ -63,7 +62,7 @@ enum Priority {
 /// Where a case is tested — what the tester (or, later, the runner) talks to.
 ///
 /// Separate from TestType, which says what *kind* of test it is: "login API
-/// rejects a wrong password" is platform API and type NEGATIVE. iOS and Android
+/// rejects a wrong password" is platform API and type FUNCTIONAL. iOS and Android
 /// stay apart because the same feature often behaves differently on each and
 /// they are automated with different tooling.
 enum Platform {
@@ -1005,6 +1004,8 @@ model TestCaseDraft {
   /// What the PO still has to confirm; copied to the case on accept.
   openQuestions  String?
   testType       TestType        @default(FUNCTIONAL)
+  /// Positive or negative, copied to the case on accept.
+  polarity       CasePolarity?
   priority       Priority        @default(MEDIUM)
   platform       Platform        @default(WEB)
   /// The site it was written for — exploring the Admin site drafts Admin cases.

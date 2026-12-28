@@ -19,8 +19,6 @@ import { CASE_POLARITY_LABELS, type CasePolarity } from "@wetestcase/dto";
 const TEST_TYPE_STYLES: Record<TestType, string> = {
   FUNCTIONAL: "border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400",
   UI: "border-violet-500/30 bg-violet-500/10 text-violet-600 dark:text-violet-400",
-  NEGATIVE:
-    "border-orange-500/30 bg-orange-500/10 text-orange-600 dark:text-orange-400",
   INTEGRATION:
     "border-teal-500/30 bg-teal-500/10 text-teal-600 dark:text-teal-400",
   REGRESSION:

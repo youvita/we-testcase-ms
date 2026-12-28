@@ -10,7 +10,9 @@ import { splitOpenQuestions } from "@/utils/open-questions";
 import type { SessionUser } from "@/lib/session";
 import {
   PRIORITIES,
+  CASE_POLARITIES,
   TEST_TYPES,
+  splitNegativeType,
   type AiJobDto,
   type AiModel,
   type GenerateTestCasesInput,
@@ -80,7 +82,13 @@ const extractedRequirementSchema = z.object({
   section: textOrList,
 });
 
-export const draftReplySchema = z.object({
+/** What a generated case's label means; also how existing cases are labelled. */
+export const POLARITY_MEANING = `- POSITIVE: the user or system does something allowed, and it works. "Sign in with a valid password succeeds", "Create a customer".
+- NEGATIVE: something wrong, missing or not allowed is tried, and it is refused or handled. "Sign in with a wrong password shows an error", "A user without the permission cannot approve".`;
+
+export const POLARITY_RULE = `polarity: "NEGATIVE" when the case tries something wrong, missing or not allowed and checks that it is refused or handled; "POSITIVE" when something allowed is done and works. Every case has one, whatever its testType.`;
+
+export const draftReplySchema = z.preprocess(splitNegativeType, z.object({
   // Drop a bad entry, not the whole list.
   requirementCodes: z
     .array(z.unknown())
@@ -116,11 +124,12 @@ export const draftReplySchema = z.object({
   expectedResult: textOrList,
   openQuestions: textOrList,
   testType: z.enum(TEST_TYPES).catch("FUNCTIONAL"),
+  polarity: z.enum(CASE_POLARITIES).nullable().catch(null),
   priority: z.enum(PRIORITIES).catch("MEDIUM"),
 })
   // The prompts ask for gaps in openQuestions; a marker left in the text
   // anyway is moved there.
-  .transform(splitOpenQuestions);
+  .transform(splitOpenQuestions));
 
 /** Keep the items that parse; one malformed entry should not sink a batch. */
 export function parseItems<T>(
@@ -509,11 +518,12 @@ Rules:
 - expectedResult: the observable outcome a tester can check.
 - openQuestions: what the PO must confirm before this case can pass or fail for sure — a message, limit or rule the requirements leave open. One per line starting "- "; empty when there are none. Never write "(confirm with PO)" or similar in the other fields: the expected result states only what to check.
 - testType: one of ${TEST_TYPES.join(", ")}.
+- ${POLARITY_RULE}
 - priority: one of ${PRIORITIES.join(", ")}, by business impact.
 - Write in the same language as the requirements.
 
 Answer with JSON only, in exactly this shape:
-{"testCases":[{"requirementCodes":[""],"module":"","subModule":"","title":"","preconditions":"","steps":[""],"expectedResult":"","openQuestions":"","testType":"FUNCTIONAL","priority":"MEDIUM"}]}`;
+{"testCases":[{"requirementCodes":[""],"module":"","subModule":"","title":"","preconditions":"","steps":[""],"expectedResult":"","openQuestions":"","testType":"FUNCTIONAL","polarity":"POSITIVE","priority":"MEDIUM"}]}`;
 }
 
 /** Past this, a background is cut short; the requirements matter more. */
@@ -809,6 +819,7 @@ defineJob("GENERATE_TEST_CASES", async (job) => {
             expectedResult: testCase.expectedResult ?? null,
             openQuestions: testCase.openQuestions ?? null,
             testType: testCase.testType,
+            polarity: testCase.polarity,
             priority: testCase.priority,
             platform: input.platform,
             // A case the model did not tie to a code still came from this

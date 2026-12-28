@@ -322,6 +322,8 @@ export type TestCaseDraftDto = {
   /** What the PO still has to confirm, one per line ("- …"). */
   openQuestions: string | null;
   testType: TestType;
+  /** Positive or negative; null when not labelled. */
+  polarity: CasePolarity | null;
   priority: Priority;
   platform: Platform;
   /** `verified`: the PO confirmed it; a draft becomes a case only once all are. */

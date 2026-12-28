@@ -1,4 +1,4 @@
-import type { Platform, Priority, TestType } from "@prisma/client";
+import type { CasePolarity, Platform, Priority, TestType } from "@prisma/client";
 
 /**
  * Header matching for imported sheets.
@@ -16,6 +16,7 @@ export const CANONICAL_FIELDS = [
   "steps",
   "expectedResult",
   "testType",
+  "polarity",
   "priority",
   "platform",
 ] as const;
@@ -94,6 +95,7 @@ const HEADER_ALIASES: Record<CanonicalField, string[]> = {
     "testlevel",
     "kind",
   ],
+  polarity: ["posneg", "polarity", "positivenegative", "positiveornegative"],
   priority: [
     "priority",
     "prioritylevel",
@@ -203,11 +205,6 @@ const TEST_TYPE_ALIASES: Record<string, TestType> = {
   ux: "UI",
   visual: "UI",
   layout: "UI",
-  negative: "NEGATIVE",
-  invalid: "NEGATIVE",
-  errorhandling: "NEGATIVE",
-  edgecase: "NEGATIVE",
-  boundary: "NEGATIVE",
   integration: "INTEGRATION",
   e2e: "INTEGRATION",
   endtoend: "INTEGRATION",
@@ -242,6 +239,29 @@ export function parseTestType(value: unknown): TestType {
   const key = normalizeHeader(value.toString());
   if (!key) return "FUNCTIONAL";
   return TEST_TYPE_ALIASES[key] ?? "FUNCTIONAL";
+}
+
+const POLARITY_ALIASES: Record<string, CasePolarity> = {
+  positive: "POSITIVE",
+  pos: "POSITIVE",
+  happypath: "POSITIVE",
+  negative: "NEGATIVE",
+  neg: "NEGATIVE",
+  abnormal: "NEGATIVE",
+  invalid: "NEGATIVE",
+  errorhandling: "NEGATIVE",
+  edgecase: "NEGATIVE",
+  boundary: "NEGATIVE",
+};
+
+/**
+ * Positive or negative, from a Pos / Neg cell or a Test Type one: many sheets,
+ * and those exported while Negative was a test type, say it there. Null when
+ * the cell says neither.
+ */
+export function parsePolarity(value: unknown): CasePolarity | null {
+  if (value === null || value === undefined) return null;
+  return POLARITY_ALIASES[normalizeHeader(value.toString())] ?? null;
 }
 
 const PRIORITY_ALIASES: Record<string, Priority> = {

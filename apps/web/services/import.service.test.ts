@@ -43,7 +43,7 @@ describe("parseWorkbook", () => {
     expect(parsed.rows.map((r) => r.tcId)).toEqual(["TC-1", "TC-2"]);
   });
 
-  it("takes the cases under an Abnormal section as negative ones, when the sheet has no Test Type", () => {
+  it("takes the cases under an Abnormal section as negative ones, unless the row says otherwise", () => {
     const header = ["No", "Test Case ID", "Test Activity", "Test Scenario", "Test Case Description"];
     const parsed = parseWorkbook(
       workbook({
@@ -59,9 +59,9 @@ describe("parseWorkbook", () => {
         ],
       }),
     );
-    expect(parsed.rows.map((r) => [r.tcId, r.testType, r.title, r.preconditions])).toEqual([
-      ["Nb-1", "FUNCTIONAL", "Valid credentials", "Gets a token"],
-      ["Ab-1", "NEGATIVE", "Wrong secret", "Is refused"],
+    expect(parsed.rows.map((r) => [r.tcId, r.testType, r.polarity, r.title, r.preconditions])).toEqual([
+      ["Nb-1", "FUNCTIONAL", null, "Valid credentials", "Gets a token"],
+      ["Ab-1", "FUNCTIONAL", "NEGATIVE", "Wrong secret", "Is refused"],
     ]);
   });
 
@@ -102,6 +102,26 @@ describe("parseWorkbook", () => {
       workbook({ Cases: [["TC ID", "Title", "Test Type"], ["A-1", "GET /users", "API"]] }),
     );
     expect(parsed.rows[0]!.platform).toBe("API");
+  });
+
+  it("reads Pos / Neg, or a Test Type that says Negative", () => {
+    const parsed = parseWorkbook(
+      workbook({
+        Cases: [
+          ["TC ID", "Title", "Test Type", "Pos / Neg"],
+          ["A-1", "Wrong password", "Negative", ""],
+          ["A-2", "No access", "Security", "Negative"],
+          ["A-3", "Sign in", "Functional", "Positive"],
+          ["A-4", "Sign out", "Functional", ""],
+        ],
+      }),
+    );
+    expect(parsed.rows.map((r) => [r.testType, r.polarity])).toEqual([
+      ["FUNCTIONAL", "NEGATIVE"],
+      ["SECURITY", "NEGATIVE"],
+      ["FUNCTIONAL", "POSITIVE"],
+      ["FUNCTIONAL", null],
+    ]);
   });
 
   it("refuses a sheet with no recognisable header", () => {

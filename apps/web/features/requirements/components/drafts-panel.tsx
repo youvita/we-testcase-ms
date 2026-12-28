@@ -45,6 +45,7 @@ import { OpenQuestions } from "@/components/shared/open-questions";
 import { AskPoDialog } from "@/features/comments/components/ask-po-dialog";
 import { PaginationControls } from "@/components/shared/pagination-controls";
 import {
+  PolarityBadge,
   PriorityBadge,
   TestTypeBadge,
 } from "@/components/shared/priority-badge";
@@ -57,7 +58,10 @@ import {
   TEST_TYPE_LABELS,
 } from "@/lib/constants";
 import {
+  CASE_POLARITIES,
+  CASE_POLARITY_LABELS,
   normalizeTcIdPrefix,
+  type CasePolarity,
   type DraftReviewResult,
   type Platform,
   type PoQuestionDto,
@@ -489,6 +493,7 @@ export function DraftsPanel({
                               {draft.subModule}
                             </Badge>
                           )}
+                          {draft.polarity && <PolarityBadge polarity={draft.polarity} />}
                           <TestTypeBadge testType={draft.testType} />
                           <PriorityBadge priority={draft.priority} />
                           <DraftSource draft={draft} />
@@ -716,6 +721,7 @@ function DraftEditDialog({
         expectedResult: draft.expectedResult ?? "",
         openQuestions: draft.openQuestions ?? "",
         testType: draft.testType,
+        polarity: draft.polarity,
         priority: draft.priority,
         platform: draft.platform,
         tcIdPrefix: draft.tcIdPrefix ?? "",
@@ -799,7 +805,28 @@ function DraftEditDialog({
                 project&apos;s existing TC-{normalizeTcIdPrefix(form.tcIdPrefix) ?? draft?.defaultTcIdPrefix} cases.
               </p>
             </div>
-            <div className="grid gap-4 sm:grid-cols-3">
+            <div className="grid gap-4 sm:grid-cols-4">
+              <div className="space-y-2">
+                <Label htmlFor="draft-polarity">Pos / Neg</Label>
+                <Select
+                  value={form.polarity ?? "NONE"}
+                  onValueChange={(value) =>
+                    setForm({ ...form, polarity: value === "NONE" ? null : (value as CasePolarity) })
+                  }
+                >
+                  <SelectTrigger id="draft-polarity">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="NONE">Not labelled</SelectItem>
+                    {CASE_POLARITIES.map((option) => (
+                      <SelectItem key={option} value={option}>
+                        {CASE_POLARITY_LABELS[option]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
               <div className="space-y-2">
                 <Label>Test type</Label>
                 <Select
