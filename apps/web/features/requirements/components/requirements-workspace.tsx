@@ -22,7 +22,7 @@ import { ApiError, api, errorMessage } from "@/utils/api-client";
 
 import { AiJobList, REQUIREMENT_JOBS_QUERY, isSubscriptionError } from "./ai-job-list";
 import { CoverageDialog } from "./coverage-dialog";
-import { DocumentsPanel } from "./documents-panel";
+import { DocumentsPanel, type CheckState } from "./documents-panel";
 import { DraftsPanel } from "./drafts-panel";
 import { ExploreAppDialog, type SignInCase } from "./explore-app-dialog";
 import { ImpactDialog } from "./impact-dialog";
@@ -245,15 +245,13 @@ export function RequirementsWorkspace({
   const activeDocIds = new Set(
     jobs.filter((job) => isActive(job) && job.kind === "EXTRACT_REQUIREMENTS" && job.docId).map((job) => job.docId!),
   );
-  const checkingDocIds = new Set(
-    jobs.filter((job) => isActive(job) && job.kind === "CHECK_IMPACT" && job.docId).map((job) => job.docId!),
-  );
-  // An impact check works out the coverage as well.
-  const coveringDocIds = new Set(
-    jobs
-      .filter((job) => isActive(job) && (job.kind === "CHECK_COVERAGE" || job.kind === "CHECK_IMPACT") && job.docId)
-      .map((job) => job.docId!),
-  );
+  /** Documents with a check of this kind going, and whether it runs or waits behind the person's other jobs. */
+  const checksOf = (kind: AiJobDto["kind"]) =>
+    new Map<string, CheckState>(
+      jobs.flatMap((job) =>
+        isActive(job) && job.kind === kind && job.docId ? [[job.docId, job.status === "QUEUED" ? "waiting" : "running"]] : [],
+      ),
+    );
   const generating = jobs.some(
     (job) => isActive(job) && job.kind === "GENERATE_TEST_CASES",
   );
@@ -313,10 +311,10 @@ export function RequirementsWorkspace({
             docs={docs}
             canManage={canManage}
             activeDocIds={activeDocIds}
-            checkingDocIds={checkingDocIds}
+            impactChecks={checksOf("CHECK_IMPACT")}
             hasTestCases={hasTestCases}
             onOpenImpact={setImpactOf}
-            coveringDocIds={coveringDocIds}
+            coverageChecks={checksOf("CHECK_COVERAGE")}
             onOpenCoverage={setCoverageOf}
             startAi={startAi}
             onIaImported={openIa}
