@@ -607,7 +607,10 @@ automated; iOS and Android come later (they need emulators or devices).
    case's script at the start of every Web case, so "create a customer" needs
    no login steps of its own; *Run one at a time, in order* is for cases that
    build on each other's data. Each result comes back with a screenshot, a trace
-   (open at trace.playwright.dev) and, on failure, a video.
+   (open at trace.playwright.dev) and, on failure, a video. A Web result also
+   gets a marked screenshot when there is an element to point at: *Where it
+   failed*, boxed in red, or *Where it passed*, the last element the script
+   checked that is still on screen, boxed in green.
 4. **Draft scripts** — a new or edited script is a *draft* until it passes
    once (or QA marks it verified). A draft's failure is shown on the run but
    not recorded on the case, since the script itself may be what is wrong; a

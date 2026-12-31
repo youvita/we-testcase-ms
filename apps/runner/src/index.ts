@@ -150,7 +150,32 @@ import * as savedFs from "node:fs";
 // and the result lists every step that failed — as a tester running the case
 // by hand would. An action that cannot be done (a button that is not there)
 // still stops it. expect.soft and expect.poll work as before.
-const expect = stopAtFirst.configure({ soft: true });
+//
+// It also notes each element a check is about, for the mark on a pass. Only
+// noted, never called through: a wrapper around the check itself would put
+// its own line in the error instead of the script's. "Not there" checks have
+// no element to show.
+const checked = [];
+const isLocator = (value) => typeof value?.boundingBox === "function" && typeof value?.count === "function";
+const noting = (check) =>
+  new Proxy(check, {
+    apply(target, self, args) {
+      const matchers = Reflect.apply(target, self, args);
+      if (!isLocator(args[0])) return matchers;
+      return new Proxy(matchers, {
+        get(all, key) {
+          if (typeof key === "string" && key.startsWith("to") && key !== "toBeHidden") checked.push(args[0]);
+          return Reflect.get(all, key);
+        },
+      });
+    },
+    get(target, key) {
+      if (key === "soft") return noting(target.soft);
+      if (key === "configure") return (options) => noting(target.configure(options));
+      return Reflect.get(target, key);
+    },
+  });
+const expect = noting(stopAtFirst.configure({ soft: true }));
 
 const env = ${JSON.stringify(env)};
 const vars = ${JSON.stringify(job.environment.vars)};
@@ -507,6 +532,60 @@ test.afterEach(async ({ page }, testInfo) => {
   }
 });
 
+// An element as a tester would say it: getByRole("button", { name: "Save" })
+// is “Save” button.
+const inWords = (expression) => {
+  const quotedName = expression.match(/name:\\s*(?:'([^']*)'|"([^"]*)"|\\/([^/]*)\\/)/) ??
+    expression.match(/^(?!getByRole)\\w+\\(\\s*(?:'([^']*)'|"([^"]*)"|\\/([^/]*)\\/)/);
+  const name = quotedName ? quotedName.slice(1).find(Boolean) : null;
+  const ROLES = { searchbox: "search field", textbox: "field", combobox: "dropdown", listbox: "list", checkbox: "checkbox", radio: "option", menuitem: "menu item", img: "image", alert: "message" };
+  const rawRole = expression.match(/^getByRole\\(\\s*['"](\\w+)/)?.[1];
+  const role = rawRole ? (ROLES[rawRole] ?? rawRole) : null;
+  return [name ? "“" + name + "”" : null, role].filter(Boolean).join(" ") || expression.slice(0, 80);
+};
+
+// One more screenshot, with a box drawn around an element and a note on it.
+const attachMarked = async (page, testInfo, { box, label, color, name }) => {
+  await page.evaluate(
+    ({ box, label, color }) => {
+      const mark = document.createElement("div");
+      mark.id = "__wtc_mark";
+      mark.style.cssText =
+        "position:fixed;inset:0;pointer-events:none;z-index:2147483647;font:600 13px/1.35 system-ui,sans-serif";
+      if (box) {
+        const ring = document.createElement("div");
+        ring.style.cssText =
+          "position:absolute;border:3px solid " + color + ";border-radius:6px;box-shadow:0 0 0 4px " + color + "40";
+        ring.style.left = box.x - 5 + "px";
+        ring.style.top = box.y - 5 + "px";
+        ring.style.width = box.width + 10 + "px";
+        ring.style.height = box.height + 10 + "px";
+        mark.appendChild(ring);
+      }
+      const note = document.createElement("div");
+      note.textContent = label;
+      note.style.cssText =
+        "position:absolute;max-width:60%;padding:6px 10px;border-radius:6px;color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.25);background:" + color;
+      if (box) {
+        note.style.left = Math.max(4, box.x - 5) + "px";
+        note.style.top = (box.y > 44 ? box.y - 40 : box.y + box.height + 10) + "px";
+      } else {
+        note.style.left = "50%";
+        note.style.top = "16px";
+        note.style.transform = "translateX(-50%)";
+      }
+      mark.appendChild(note);
+      document.documentElement.appendChild(mark);
+    },
+    { box, label: mask(label), color },
+  );
+  await testInfo.attach("capture 99 " + name, {
+    body: await page.screenshot({ timeout: 5000 }),
+    contentType: "image/png",
+  });
+  await page.evaluate(() => document.getElementById("__wtc_mark")?.remove());
+};
+
 // Where it failed, marked on the page: the element the failing step was
 // about, boxed in red — or, when it is not on the page at all, a note saying
 // so. Read from Playwright's own message ("waiting for getByRole(…)",
@@ -527,55 +606,46 @@ test.afterEach(async ({ page }, testInfo) => {
   } catch {
     return;
   }
-  const quotedName = expression.match(/name:\\s*(?:'([^']*)'|"([^"]*)"|\\/([^/]*)\\/)/) ??
-    expression.match(/^\\w+\\(\\s*(?:'([^']*)'|"([^"]*)"|\\/([^/]*)\\/)/);
-  const name = quotedName ? quotedName.slice(1).find(Boolean) : null;
-  const ROLES = { searchbox: "search field", textbox: "field", combobox: "dropdown", listbox: "list", checkbox: "checkbox", radio: "option", menuitem: "menu item", img: "image", alert: "message" };
-  const rawRole = expression.match(/^getByRole\\(\\s*['"](\\w+)/)?.[1];
-  const role = rawRole ? (ROLES[rawRole] ?? rawRole) : null;
-  const what = [name ? "“" + name + "”" : null, role].filter(Boolean).join(" ") || expression.slice(0, 80);
   try {
     const count = await locator.count();
     if (count) await locator.first().scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => {});
     const box = count ? await locator.first().boundingBox() : null;
-    await page.evaluate(
-      ({ box, label }) => {
-        const mark = document.createElement("div");
-        mark.id = "__wtc_mark";
-        mark.style.cssText =
-          "position:fixed;inset:0;pointer-events:none;z-index:2147483647;font:600 13px/1.35 system-ui,sans-serif";
-        if (box) {
-          const ring = document.createElement("div");
-          ring.style.cssText =
-            "position:absolute;border:3px solid #dc2626;border-radius:6px;box-shadow:0 0 0 4px rgba(220,38,38,.25)";
-          ring.style.left = box.x - 5 + "px";
-          ring.style.top = box.y - 5 + "px";
-          ring.style.width = box.width + 10 + "px";
-          ring.style.height = box.height + 10 + "px";
-          mark.appendChild(ring);
-        }
-        const note = document.createElement("div");
-        note.textContent = label;
-        note.style.cssText =
-          "position:absolute;max-width:60%;padding:6px 10px;border-radius:6px;background:#dc2626;color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.25)";
-        if (box) {
-          note.style.left = Math.max(4, box.x - 5) + "px";
-          note.style.top = (box.y > 44 ? box.y - 40 : box.y + box.height + 10) + "px";
-        } else {
-          note.style.left = "50%";
-          note.style.top = "16px";
-          note.style.transform = "translateX(-50%)";
-        }
-        mark.appendChild(note);
-        document.documentElement.appendChild(mark);
-      },
-      { box, label: (box ? "Failed here: " : "Not on this page: ") + what },
-    );
-    await testInfo.attach("capture 99 Where it failed", {
-      body: await page.screenshot({ timeout: 5000 }),
-      contentType: "image/png",
+    await attachMarked(page, testInfo, {
+      box,
+      label: (box ? "Failed here: " : "Not on this page: ") + inWords(expression),
+      color: "#dc2626",
+      name: "Where it failed",
     });
-    await page.evaluate(() => document.getElementById("__wtc_mark")?.remove());
+  } catch {
+    // A page that is gone has nothing to mark.
+  }
+});
+
+// Where it passed: the last element the script checked that is still on the
+// screen, boxed in green. A check of the whole page, or of no element at all
+// (an address, a value), has nothing to point at and gets no extra screenshot.
+test.afterEach(async ({}, testInfo) => {
+  if (testInfo.status !== "passed" || testInfo.expectedStatus !== "passed") return;
+  // Drawing must not turn a pass that took most of its time into a timeout.
+  testInfo.setTimeout(testInfo.timeout + 15000);
+  try {
+    for (const locator of checked.slice(-10).reverse()) {
+      const element = locator.first();
+      // The element's own page: it may be in a tab the script opened.
+      const page = locator.page();
+      if (page.isClosed() || !(await element.isVisible().catch(() => false))) continue;
+      await element.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => {});
+      const box = await element.boundingBox({ timeout: 2000 }).catch(() => null);
+      const view = page.viewportSize();
+      if (!box || (view && box.width >= view.width * 0.9 && box.height >= view.height * 0.9)) continue;
+      await attachMarked(page, testInfo, {
+        box,
+        label: "Passed: " + inWords(String(locator)),
+        color: "#15803d",
+        name: "Where it passed",
+      });
+      return;
+    }
   } catch {
     // A page that is gone has nothing to mark.
   }
