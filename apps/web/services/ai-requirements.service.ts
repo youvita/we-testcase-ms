@@ -510,12 +510,15 @@ ${requirements}
 
 Rules:
 - Each case checks one thing, and its title says what, e.g. "Login rejects a wrong password with an error message".
+- A flow over several screens is not one thing: each case is about one screen or action of it. Its steps go through the earlier screens to get there, but its expected result does not check them again. What one action leads to is one case: the screen it opens and what that screen shows go together, never two cases with the same steps.
+- One case is one user in one session. Where another kind of user sees something different, that is another case.
+- Keep to the number of cases above, the most important first. Within it, being short never drops a message or on-screen text the acceptance criteria give: the case for that screen checks it.
 - requirementCodes: the codes above that the case verifies.
 - module: the feature area, a short name.
 - ${SUB_MODULE_RULE}
-- preconditions: state and data needed before step 1 — accounts, roles, existing records.
-- steps: an array of concrete steps for this platform, with the test data in them, e.g. "Enter \\"user@test.com\\" in Email".
-- expectedResult: the observable outcome a tester can check.
+- preconditions: state and data needed before step 1 — accounts, roles, existing records. Never a screen in the middle of a flow ("is on the Verify popup"): getting there is steps. Describe an account by what it is ("a Main User with a phone and no email"), here and in the steps; never make up a username, password or ID for it.
+- steps: an array of concrete steps for this platform, with the test data in them, e.g. "Enter \\"user@test.com\\" in Email". Someone who does not know the product can follow them: step 1 opens a page or screen that can be opened directly (the login page, or a menu page for a signed-in user), and no action on the way is left out. One short line each; filling in a form and submitting it can be one. Looking at the result is not a step: never "Read the text" or "Check the buttons".
+- expectedResult: an array of what the tester sees after the last step, one short check each, usually 1 to 4: only what the title is about, not every detail of the screen. Give messages, limits, amounts and formats exactly as the requirements do; shorten the words around them, never the values.
 - openQuestions: what the PO must confirm before this case can pass or fail for sure — a message, limit or rule the requirements leave open. One per line starting "- "; empty when there are none. Never write "(confirm with PO)" or similar in the other fields: the expected result states only what to check.
 - testType: one of ${TEST_TYPES.join(", ")}.
 - ${POLARITY_RULE}
@@ -523,7 +526,7 @@ Rules:
 - Write in the same language as the requirements.
 
 Answer with JSON only, in exactly this shape:
-{"testCases":[{"requirementCodes":[""],"module":"","subModule":"","title":"","preconditions":"","steps":[""],"expectedResult":"","openQuestions":"","testType":"FUNCTIONAL","polarity":"POSITIVE","priority":"MEDIUM"}]}`;
+{"testCases":[{"requirementCodes":[""],"module":"","subModule":"","title":"","preconditions":"","steps":[""],"expectedResult":[""],"openQuestions":"","testType":"FUNCTIONAL","polarity":"POSITIVE","priority":"MEDIUM"}]}`;
 }
 
 /** Past this, a background is cut short; the requirements matter more. */
