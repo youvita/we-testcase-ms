@@ -68,7 +68,7 @@ async function main() {
         preconditions: "Signed in; the account has a balance above the daily limit.",
         steps: "1. Open Transfer\n2. Enter an amount above the remaining daily limit\n3. Submit",
         expectedResult: "The transfer is refused and the remaining limit is shown.",
-        testType: "NEGATIVE", priority: "HIGH", platform: "WEB", requirementIds: ["guide-req-3"], projectId: project.id,
+        testType: "FUNCTIONAL", polarity: "NEGATIVE", priority: "HIGH", platform: "WEB", requirementIds: ["guide-req-3"], projectId: project.id,
       },
     });
     await prisma.poQuestion.create({
